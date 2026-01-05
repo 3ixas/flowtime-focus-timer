@@ -1,0 +1,100 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /*
+   * Flowtime Design System - Dark mode only
+   * Colors converted to HSL for shadcn/ui compatibility
+   */
+  :root {
+    /* Background: Deep Space palette */
+    --background: 240 9% 2%;           /* #050506 - base */
+    --background-deep: 240 20% 1%;     /* #020203 - deepest */
+    --background-elevated: 240 9% 4%;  /* #0a0a0c - elevated */
+
+    /* Foreground: Off-white text */
+    --foreground: 240 6% 93%;          /* #EDEDEF - primary */
+    --foreground-muted: 220 6% 57%;    /* #8A8F98 - muted */
+    --foreground-subtle: 0 0% 100% / 0.6; /* 60% white - subtle */
+
+    /* Accent: Indigo */
+    --accent: 234 55% 60%;             /* #5E6AD2 - primary */
+    --accent-bright: 234 58% 63%;      /* #6872D9 - hover */
+    --accent-foreground: 0 0% 100%;    /* white text on accent */
+
+    /* Component tokens (shadcn compatibility) */
+    --card: 240 9% 2%;
+    --card-foreground: 240 6% 93%;
+    --popover: 240 9% 4%;
+    --popover-foreground: 240 6% 93%;
+    --primary: 234 55% 60%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 0 0% 100% / 0.05;
+    --secondary-foreground: 240 6% 93%;
+    --muted: 240 9% 4%;
+    --muted-foreground: 220 6% 57%;
+    --destructive: 0 62% 50%;
+    --destructive-foreground: 0 0% 100%;
+
+    /* Borders */
+    --border: 0 0% 100% / 0.06;
+    --border-hover: 0 0% 100% / 0.10;
+    --border-accent: 234 55% 60% / 0.30;
+    --input: 0 0% 100% / 0.10;
+    --ring: 234 55% 60%;
+
+    /* Radius */
+    --radius: 0.5rem;
+
+    /* Charts */
+    --chart-1: 234 55% 60%;
+    --chart-2: 234 58% 63%;
+    --chart-3: 234 50% 50%;
+    --chart-4: 234 45% 45%;
+    --chart-5: 234 40% 40%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background-base text-foreground antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+
+  /* Accessibility: Respect reduced motion preference */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  /* Gradient text utility */
+  .text-gradient {
+    @apply bg-gradient-to-b from-white via-white/95 to-white/70 bg-clip-text text-transparent;
+  }
+
+  /* Accent gradient text */
+  .text-gradient-accent {
+    @apply bg-gradient-to-r from-accent via-indigo-400 to-accent bg-clip-text text-transparent;
+  }
+
+  /* Focus ring per design system */
+  .focus-ring {
+    @apply focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background-base;
+  }
+}
