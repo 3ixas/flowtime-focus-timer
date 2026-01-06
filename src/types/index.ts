@@ -21,5 +21,16 @@ export interface CompletedSession {
 
 /**
  * Timer state for UI rendering
+ *
+ * Flow: stopped → running → results → break → break-complete → stopped
  */
-export type TimerState = 'stopped' | 'running' | 'paused';
+export type TimerState = 'stopped' | 'running' | 'paused' | 'results' | 'break' | 'break-complete';
+
+/**
+ * Break calculation result shown after focus session ends
+ */
+export interface BreakCalculation {
+  focusDuration: number;      // seconds - actual time focused
+  calculatedBreak: number;    // seconds - focusDuration / 5, rounded up to nearest minute
+  editedFocusDuration: number | null; // seconds - if user manually adjusted
+}

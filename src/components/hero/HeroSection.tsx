@@ -4,25 +4,39 @@ import { useTimer } from '@/hooks/useTimer';
 import { TimerDisplay } from '@/components/timer/TimerDisplay';
 import { TimerControls } from '@/components/timer/TimerControls';
 import { TaskNameInput } from '@/components/timer/TaskNameInput';
+import { BreakResultsScreen } from '@/components/results/BreakResultsScreen';
 
 export function HeroSection() {
   const {
     elapsedSeconds,
     timerState,
     taskName,
+    breakCalculation,
     start,
-    stop,
+    endSession,
     setTaskName,
+    updateFocusDuration,
+    startBreak,
   } = useTimer();
 
   const isRunning = timerState === 'running';
+  const showResults = timerState === 'results';
 
-  const handleStop = () => {
-    const duration = stop();
-    // For now, just log the duration
-    // In Feature 2, this will transition to results screen
-    console.log(`Session ended: ${duration} seconds`);
-  };
+  // Show results screen after ending a focus session
+  if (showResults && breakCalculation) {
+    return (
+      <section className="min-h-screen flex flex-col items-center justify-center px-4 py-20 relative">
+        <div className="w-full max-w-4xl mx-auto">
+          <BreakResultsScreen
+            taskName={taskName}
+            breakCalculation={breakCalculation}
+            onStartBreak={startBreak}
+            onUpdateDuration={updateFocusDuration}
+          />
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="min-h-screen flex flex-col items-center justify-center px-4 py-20">
@@ -54,7 +68,7 @@ export function HeroSection() {
           <TimerControls
             timerState={timerState}
             onStart={start}
-            onStop={handleStop}
+            onStop={endSession}
           />
         </div>
 
