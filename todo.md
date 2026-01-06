@@ -1,0 +1,182 @@
+# Flowtime Focus Timer - Project To-Do List
+
+> This file tracks all tasks across the project. Check off items as they're completed.
+
+---
+
+## Project Setup
+
+- [x] Initialize Next.js 14 with App Router and TypeScript
+- [x] Configure Tailwind CSS with design system tokens
+- [x] Set up shadcn/ui component library
+- [x] Customize Button, Input, Sheet components for design system
+- [x] Configure Inter font and dark theme
+- [x] Add `prefers-reduced-motion` support in globals.css
+
+---
+
+## Feature 1: Focus Session Timer
+
+### Components
+- [x] Build 4-layer background system (gradient, noise, blobs, grid)
+- [x] Create root layout with metadata and font configuration
+- [x] Create Header component with navigation
+- [x] Build TimerDisplay component with HH:MM:SS format
+- [x] Build TimerControls (Start/End session buttons)
+- [x] Add TaskNameInput component for optional task labeling
+- [x] Create FlowtimeDrawer with 3-step technique explainer
+- [x] Compose HeroSection bringing all timer components together
+
+### Logic & State
+- [x] Implement useTimer hook with timestamp-diffing for accuracy
+- [x] Add localStorage persistence for active sessions
+- [x] Create type definitions (ActiveSession, CompletedSession, TimerState)
+- [x] Build storage utility functions (get/set/clear active session)
+
+### Accessibility
+- [x] Add aria-live regions for screen reader announcements
+- [x] Add role="timer" to TimerDisplay
+- [x] Implement focus rings per design system
+- [x] Add motion-reduce classes to animated elements
+
+---
+
+## Feature 2: Automatic Break Calculator
+
+### State & Types
+- [ ] Add `'results'` to TimerState type in `src/types/index.ts`
+- [ ] Add break calculation types (focusDuration, calculatedBreak, editedDuration)
+- [ ] Extend useTimer hook with results state handling
+
+### Components
+- [ ] Create `src/components/results/` directory
+- [ ] Build BreakResultsScreen component
+  - [ ] "You focused for X minutes" display (large, celebratory)
+  - [ ] "Take a Y minute break" calculated display
+  - [ ] "Start Break" primary button
+  - [ ] "Edit duration" link
+- [ ] Build DurationEditor component
+  - [ ] Editable work time input (minutes)
+  - [ ] Real-time break recalculation as user types
+  - [ ] Save/Cancel actions
+
+### Logic
+- [ ] Implement break calculation: `Math.ceil(workTime / 5)` minutes
+- [ ] Wire up "End Session" → results screen transition
+- [ ] Save completed session to localStorage history on "Start Break"
+
+### Integration
+- [ ] Update HeroSection to conditionally render results screen
+- [ ] Handle state transition: 'running' → 'results' → 'break'
+
+---
+
+## Feature 3: Break Timer
+
+### State & Types
+- [ ] Add `'break'` and `'break-complete'` to TimerState type
+- [ ] Track breakStartTime, breakDuration in state
+- [ ] Implement countdown logic (different from up-counting)
+
+### Components
+- [ ] Create `src/components/break/` directory
+- [ ] Build BreakTimerScreen component
+  - [ ] Countdown display (MM:SS format)
+  - [ ] Reuse TimerDisplay with countdown mode
+  - [ ] "Skip Break" secondary button
+- [ ] Build BreakCompleteScreen component
+  - [ ] "Break complete. Ready to focus again?"
+  - [ ] "Start New Session" primary button
+- [ ] Build AudioToggle component (mute/unmute)
+
+### Audio System
+- [ ] Find/create break chime sound file (.mp3)
+- [ ] Create `src/lib/audio.ts` - Audio utilities
+- [ ] Create `src/hooks/useAudioChime.ts` - Web Audio API wrapper
+- [ ] Implement Safari autoplay restriction handling
+- [ ] Pre-load audio buffer on mount
+
+### Integration
+- [ ] Update HeroSection to conditionally render break screens
+- [ ] Handle state transitions: 'results' → 'break' → 'break-complete' → 'stopped'
+- [ ] Update completed session with actual break duration taken
+
+### Notifications (Optional Enhancement)
+- [ ] Request browser notification permission
+- [ ] Show "Break complete!" notification at 00:00
+
+---
+
+## Feature 4: Session History & Stats
+
+### Routing & Layout
+- [ ] Create `src/app/history/page.tsx` route
+- [ ] Add "History" navigation link to Header component
+- [ ] Design page layout with metrics dashboard + session list
+
+### Components
+- [ ] Create `src/components/history/` directory
+- [ ] Build MetricsDashboard component
+  - [ ] Today's total focus time
+  - [ ] Current daily streak display
+  - [ ] Weekly bar chart (Mon-Sun)
+- [ ] Build WeeklyChart component
+  - [ ] Bar chart with focus time per day
+  - [ ] Use design system gradient colors
+- [ ] Build SessionList component
+  - [ ] Chronological order (most recent first)
+  - [ ] Task name (or "Untitled session")
+  - [ ] Duration (Xm or Xh Ym format)
+  - [ ] Timestamp (Today/Yesterday, HH:MM AM/PM)
+- [ ] Build SessionCard component
+  - [ ] Expandable detail view
+  - [ ] Show break duration taken
+- [ ] Build EmptyState component
+  - [ ] "No sessions yet. Start your first focus session!"
+
+### State & Logic
+- [ ] Create `src/hooks/useSessionHistory.ts`
+- [ ] Create `src/lib/stats.ts` - Calculation utilities
+  - [ ] Calculate daily streak (any session = streak continues)
+  - [ ] Calculate today's total focus time
+  - [ ] Group sessions by day for chart data
+- [ ] Add history query helpers to `src/lib/storage.ts`
+
+---
+
+## Feature 5: Session Recovery
+
+### Components
+- [ ] Create `src/components/recovery/` directory
+- [ ] Build SessionRecoveryModal component
+  - [ ] Variant A (< 5 min elapsed): "Your session is still running. Continue?"
+    - [ ] [Resume] button
+    - [ ] [End Session] button
+  - [ ] Variant B (≥ 5 min elapsed): "Session paused at Xm. End or Discard?"
+    - [ ] [End Session at Xm] button
+    - [ ] [Discard Session] button
+
+### Logic
+- [ ] Add recovery flow detection on page mount
+- [ ] Calculate elapsed time from stored startTime
+- [ ] Branch UI based on elapsed duration threshold (5 minutes)
+- [ ] Handle resume flow (continue timer from stored time)
+- [ ] Handle end flow (save to history, show results)
+- [ ] Handle discard flow (clear localStorage, reset to stopped)
+
+### Integration
+- [ ] Update useTimer hook with recovery state handling
+- [ ] Integrate modal into HeroSection or page.tsx
+- [ ] Ensure modal appears before main timer UI on recovery
+
+---
+
+## Bugs & Issues
+
+*None tracked yet*
+
+---
+
+## Technical Debt & Improvements
+
+*None tracked yet*
