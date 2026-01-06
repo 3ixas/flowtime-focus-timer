@@ -1,26 +1,50 @@
 'use client';
 
+import { useCallback } from 'react';
 import { useTimer } from '@/hooks/useTimer';
+import { useAudioChime } from '@/hooks/useAudioChime';
 import { TimerDisplay } from '@/components/timer/TimerDisplay';
 import { TimerControls } from '@/components/timer/TimerControls';
 import { TaskNameInput } from '@/components/timer/TaskNameInput';
 import { BreakResultsScreen } from '@/components/results/BreakResultsScreen';
+import { BreakTimerScreen } from '@/components/break/BreakTimerScreen';
+import { BreakCompleteScreen } from '@/components/break/BreakCompleteScreen';
+import { AudioToggle } from '@/components/break/AudioToggle';
 
 export function HeroSection() {
+  const { playChime, isMuted, toggleMute, unlockAudio } = useAudioChime();
+
+  // Callback for when break timer completes
+  const handleBreakComplete = useCallback(() => {
+    playChime();
+  }, [playChime]);
+
   const {
     elapsedSeconds,
     timerState,
     taskName,
     breakCalculation,
+    breakRemainingSeconds,
     start,
     endSession,
     setTaskName,
     updateFocusDuration,
     startBreak,
-  } = useTimer();
+    skipBreak,
+    startNewSession,
+    reset,
+  } = useTimer({ onBreakComplete: handleBreakComplete });
 
   const isRunning = timerState === 'running';
   const showResults = timerState === 'results';
+  const showBreak = timerState === 'break';
+  const showBreakComplete = timerState === 'break-complete';
+
+  // Unlock audio on first user interaction (for Safari)
+  const handleStartBreak = useCallback(() => {
+    unlockAudio();
+    startBreak();
+  }, [unlockAudio, startBreak]);
 
   // Show results screen after ending a focus session
   if (showResults && breakCalculation) {
@@ -30,8 +54,40 @@ export function HeroSection() {
           <BreakResultsScreen
             taskName={taskName}
             breakCalculation={breakCalculation}
-            onStartBreak={startBreak}
+            onStartBreak={handleStartBreak}
             onUpdateDuration={updateFocusDuration}
+          />
+        </div>
+      </section>
+    );
+  }
+
+  // Show break countdown timer
+  if (showBreak) {
+    return (
+      <section className="min-h-screen flex flex-col items-center justify-center px-4 py-20 relative">
+        {/* Audio toggle in top right */}
+        <div className="absolute top-4 right-4">
+          <AudioToggle isMuted={isMuted} onToggle={toggleMute} />
+        </div>
+        <div className="w-full max-w-4xl mx-auto">
+          <BreakTimerScreen
+            remainingSeconds={breakRemainingSeconds}
+            onSkipBreak={skipBreak}
+          />
+        </div>
+      </section>
+    );
+  }
+
+  // Show break complete screen
+  if (showBreakComplete) {
+    return (
+      <section className="min-h-screen flex flex-col items-center justify-center px-4 py-20 relative">
+        <div className="w-full max-w-4xl mx-auto">
+          <BreakCompleteScreen
+            onStartNewSession={startNewSession}
+            onReset={reset}
           />
         </div>
       </section>
