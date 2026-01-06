@@ -99,7 +99,7 @@
 ### Integration
 - [x] Update HeroSection to conditionally render break screens
 - [x] Handle state transitions: 'results' → 'break' → 'break-complete' → 'stopped'
-- [ ] Update completed session with actual break duration taken
+- [x] Update completed session with actual break duration taken
 
 ### Notifications (Optional Enhancement)
 - [ ] Request browser notification permission

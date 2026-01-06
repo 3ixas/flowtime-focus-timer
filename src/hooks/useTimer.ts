@@ -8,7 +8,9 @@ import {
   clearActiveSession,
   updateActiveSessionTaskName,
   generateSessionId,
+  addToSessionHistory,
 } from '@/lib/storage';
+import type { CompletedSession } from '@/types';
 
 interface UseTimerOptions {
   onBreakComplete?: () => void; // Callback when break timer reaches 0
@@ -82,6 +84,14 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
   // Break timer state
   const [breakRemainingSeconds, setBreakRemainingSeconds] = useState(0);
   const [breakEndTime, setBreakEndTime] = useState<number | null>(null);
+  const [breakStartTimestamp, setBreakStartTimestamp] = useState<number | null>(null);
+
+  // Pending session data (saved when focus ends, used when saving to history)
+  const [pendingSession, setPendingSession] = useState<{
+    id: string;
+    taskName: string;
+    focusDuration: number;
+  } | null>(null);
 
   // Recovery state
   const [needsRecovery, setNeedsRecovery] = useState(false);
@@ -97,6 +107,25 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     const now = Date.now();
     return Math.floor((now - start) / 1000);
   }, []);
+
+  /**
+   * Save pending session to history with actual break duration taken
+   * Called when transitioning out of break/results flow
+   */
+  const saveToHistory = useCallback((actualBreakDuration: number) => {
+    if (!pendingSession) return;
+
+    const completedSession: CompletedSession = {
+      id: pendingSession.id,
+      taskName: pendingSession.taskName,
+      duration: pendingSession.focusDuration,
+      breakDuration: actualBreakDuration,
+      timestamp: new Date().toISOString(),
+    };
+
+    addToSessionHistory(completedSession);
+    setPendingSession(null);
+  }, [pendingSession]);
 
   // Check for existing session on mount - show recovery modal instead of auto-resuming
   useEffect(() => {
@@ -193,6 +222,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
   /**
    * End the focus session and transition to results screen
    * Does NOT reset state - preserves elapsed time and task name for results display
+   * Stores pending session data for later saving to history
    */
   const endSession = useCallback(() => {
     const finalSeconds = elapsedSeconds;
@@ -202,6 +232,13 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
       clearInterval(intervalRef.current);
       intervalRef.current = null;
     }
+
+    // Store pending session data (will be saved to history after break)
+    setPendingSession({
+      id: activeSession?.id || generateSessionId(),
+      taskName: taskName,
+      focusDuration: finalSeconds,
+    });
 
     // Clear active session from localStorage (session is now "ended", not "active")
     clearActiveSession();
@@ -217,7 +254,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     // Transition to results screen (keep elapsed and taskName for display)
     setTimerState('results');
     setActiveSessionState(null);
-  }, [elapsedSeconds]);
+  }, [elapsedSeconds, activeSession, taskName]);
 
   /**
    * Update the focus duration manually (user edited)
@@ -238,13 +275,16 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
   /**
    * Start the break countdown timer
    * Transitions from results to break state
+   * Records break start time to calculate actual break duration later
    */
   const startBreak = useCallback(() => {
     if (!breakCalculation) return;
 
     const breakDuration = breakCalculation.calculatedBreak;
-    const endTime = Date.now() + breakDuration * 1000;
+    const now = Date.now();
+    const endTime = now + breakDuration * 1000;
 
+    setBreakStartTimestamp(now);
     setBreakEndTime(endTime);
     setBreakRemainingSeconds(breakDuration);
     setTimerState('break');
@@ -265,12 +305,20 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
 
   /**
    * Start a new focus session from break-complete state
+   * Saves the completed session to history with actual break duration taken
    */
   const startNewSession = useCallback(() => {
+    // Calculate actual break duration taken
+    if (breakStartTimestamp) {
+      const actualBreak = Math.floor((Date.now() - breakStartTimestamp) / 1000);
+      saveToHistory(actualBreak);
+    }
+
     // Clear break state
     setBreakCalculation(null);
     setBreakRemainingSeconds(0);
     setBreakEndTime(null);
+    setBreakStartTimestamp(null);
 
     // Start new session
     const newSession: ActiveSession = {
@@ -285,12 +333,25 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     setElapsedSeconds(0);
     setTaskNameState('');
     setTimerState('running');
-  }, []);
+  }, [breakStartTimestamp, saveToHistory]);
 
   /**
    * Reset everything back to stopped state
+   * Saves pending session to history if one exists (with actual break taken, or 0 if no break)
    */
   const reset = useCallback(() => {
+    // Save pending session if one exists
+    if (pendingSession) {
+      if (breakStartTimestamp) {
+        // User took some break time before resetting
+        const actualBreak = Math.floor((Date.now() - breakStartTimestamp) / 1000);
+        saveToHistory(actualBreak);
+      } else {
+        // User skipped break entirely (reset from results screen)
+        saveToHistory(0);
+      }
+    }
+
     // Clear focus timer interval
     if (intervalRef.current) {
       clearInterval(intervalRef.current);
@@ -309,7 +370,9 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     setBreakCalculation(null);
     setBreakRemainingSeconds(0);
     setBreakEndTime(null);
-  }, []);
+    setBreakStartTimestamp(null);
+    setPendingSession(null);
+  }, [pendingSession, breakStartTimestamp, saveToHistory]);
 
   const setTaskName = useCallback((name: string) => {
     setTaskNameState(name);
@@ -338,11 +401,19 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
   /**
    * End the recovered session and show results
    * Uses the elapsed time from when the session was recovered
+   * Stores pending session data for later saving to history
    */
   const endRecoveredSession = useCallback(() => {
     if (!recoveryInfo) return;
 
     const { elapsedSeconds: recoveredElapsed, session } = recoveryInfo;
+
+    // Store pending session data (will be saved to history after break)
+    setPendingSession({
+      id: session.id,
+      taskName: session.taskName,
+      focusDuration: recoveredElapsed,
+    });
 
     // Clear active session from localStorage
     clearActiveSession();
