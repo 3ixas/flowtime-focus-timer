@@ -10,6 +10,7 @@ import { BreakResultsScreen } from '@/components/results/BreakResultsScreen';
 import { BreakTimerScreen } from '@/components/break/BreakTimerScreen';
 import { BreakCompleteScreen } from '@/components/break/BreakCompleteScreen';
 import { AudioToggle } from '@/components/break/AudioToggle';
+import { SessionRecoveryModal } from '@/components/recovery/SessionRecoveryModal';
 
 export function HeroSection() {
   const { playChime, isMuted, toggleMute, unlockAudio } = useAudioChime();
@@ -25,6 +26,8 @@ export function HeroSection() {
     taskName,
     breakCalculation,
     breakRemainingSeconds,
+    needsRecovery,
+    recoveryInfo,
     start,
     endSession,
     setTaskName,
@@ -33,18 +36,34 @@ export function HeroSection() {
     skipBreak,
     startNewSession,
     reset,
+    resumeSession,
+    endRecoveredSession,
+    discardSession,
   } = useTimer({ onBreakComplete: handleBreakComplete });
+
+  // Unlock audio on first user interaction (for Safari)
+  // NOTE: All hooks must be called before any conditional returns (Rules of Hooks)
+  const handleStartBreak = useCallback(() => {
+    unlockAudio();
+    startBreak();
+  }, [unlockAudio, startBreak]);
 
   const isRunning = timerState === 'running';
   const showResults = timerState === 'results';
   const showBreak = timerState === 'break';
   const showBreakComplete = timerState === 'break-complete';
 
-  // Unlock audio on first user interaction (for Safari)
-  const handleStartBreak = useCallback(() => {
-    unlockAudio();
-    startBreak();
-  }, [unlockAudio, startBreak]);
+  // Show recovery modal if there's a session to recover
+  if (needsRecovery && recoveryInfo) {
+    return (
+      <SessionRecoveryModal
+        recoveryInfo={recoveryInfo}
+        onResume={resumeSession}
+        onEnd={endRecoveredSession}
+        onDiscard={discardSession}
+      />
+    );
+  }
 
   // Show results screen after ending a focus session
   if (showResults && breakCalculation) {

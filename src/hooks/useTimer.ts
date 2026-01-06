@@ -14,6 +14,13 @@ interface UseTimerOptions {
   onBreakComplete?: () => void; // Callback when break timer reaches 0
 }
 
+export interface RecoveryInfo {
+  session: ActiveSession;
+  elapsedSeconds: number;
+  elapsedMinutes: number;
+  isStale: boolean; // true if >= 5 minutes elapsed
+}
+
 interface UseTimerReturn {
   // State
   elapsedSeconds: number;
@@ -22,6 +29,10 @@ interface UseTimerReturn {
   activeSession: ActiveSession | null;
   breakCalculation: BreakCalculation | null;
   breakRemainingSeconds: number; // Countdown for break timer
+
+  // Recovery state
+  needsRecovery: boolean;
+  recoveryInfo: RecoveryInfo | null;
 
   // Actions
   start: () => void;
@@ -32,6 +43,11 @@ interface UseTimerReturn {
   skipBreak: () => void; // Skip break and go to break-complete
   startNewSession: () => void; // Start fresh session from break-complete
   reset: () => void; // Go back to stopped state
+
+  // Recovery actions
+  resumeSession: () => void; // Continue from where user left off
+  endRecoveredSession: () => void; // End the recovered session and show results
+  discardSession: () => void; // Discard the recovered session entirely
 }
 
 /**
@@ -51,6 +67,9 @@ function calculateBreakDuration(focusSeconds: number): number {
   return breakMinutes * 60; // Return as seconds
 }
 
+// Threshold for "stale" session (5 minutes)
+const STALE_SESSION_THRESHOLD = 5 * 60; // seconds
+
 export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
   const { onBreakComplete } = options;
 
@@ -64,6 +83,10 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
   const [breakRemainingSeconds, setBreakRemainingSeconds] = useState(0);
   const [breakEndTime, setBreakEndTime] = useState<number | null>(null);
 
+  // Recovery state
+  const [needsRecovery, setNeedsRecovery] = useState(false);
+  const [recoveryInfo, setRecoveryInfo] = useState<RecoveryInfo | null>(null);
+
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
   const breakIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const onBreakCompleteRef = useRef(onBreakComplete);
@@ -75,15 +98,22 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     return Math.floor((now - start) / 1000);
   }, []);
 
-  // Check for existing session on mount
+  // Check for existing session on mount - show recovery modal instead of auto-resuming
   useEffect(() => {
     const existing = getActiveSession();
     if (existing && !existing.isBreak) {
-      setActiveSessionState(existing);
-      setTaskNameState(existing.taskName);
       const elapsed = calculateElapsed(existing.startTime);
-      setElapsedSeconds(elapsed);
-      setTimerState('running');
+      const elapsedMinutes = Math.floor(elapsed / 60);
+      const isStale = elapsed >= STALE_SESSION_THRESHOLD;
+
+      // Set recovery state - don't auto-resume
+      setRecoveryInfo({
+        session: existing,
+        elapsedSeconds: elapsed,
+        elapsedMinutes,
+        isStale,
+      });
+      setNeedsRecovery(true);
     }
   }, [calculateElapsed]);
 
@@ -286,6 +316,67 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     updateActiveSessionTaskName(name);
   }, []);
 
+  /**
+   * Resume a recovered session - continue from where user left off
+   */
+  const resumeSession = useCallback(() => {
+    if (!recoveryInfo) return;
+
+    const { session } = recoveryInfo;
+    const elapsed = calculateElapsed(session.startTime);
+
+    setActiveSessionState(session);
+    setTaskNameState(session.taskName);
+    setElapsedSeconds(elapsed);
+    setTimerState('running');
+
+    // Clear recovery state
+    setNeedsRecovery(false);
+    setRecoveryInfo(null);
+  }, [recoveryInfo, calculateElapsed]);
+
+  /**
+   * End the recovered session and show results
+   * Uses the elapsed time from when the session was recovered
+   */
+  const endRecoveredSession = useCallback(() => {
+    if (!recoveryInfo) return;
+
+    const { elapsedSeconds: recoveredElapsed, session } = recoveryInfo;
+
+    // Clear active session from localStorage
+    clearActiveSession();
+
+    // Set the elapsed time and task name for results display
+    setElapsedSeconds(recoveredElapsed);
+    setTaskNameState(session.taskName);
+
+    // Calculate break time based on recovered elapsed time
+    const calculation: BreakCalculation = {
+      focusDuration: recoveredElapsed,
+      calculatedBreak: calculateBreakDuration(recoveredElapsed),
+      editedFocusDuration: null,
+    };
+    setBreakCalculation(calculation);
+
+    // Go to results screen
+    setTimerState('results');
+
+    // Clear recovery state
+    setNeedsRecovery(false);
+    setRecoveryInfo(null);
+  }, [recoveryInfo]);
+
+  /**
+   * Discard the recovered session entirely
+   */
+  const discardSession = useCallback(() => {
+    clearActiveSession();
+    setNeedsRecovery(false);
+    setRecoveryInfo(null);
+    setTimerState('stopped');
+  }, []);
+
   return {
     elapsedSeconds,
     timerState,
@@ -293,6 +384,8 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     activeSession,
     breakCalculation,
     breakRemainingSeconds,
+    needsRecovery,
+    recoveryInfo,
     start,
     endSession,
     setTaskName,
@@ -301,5 +394,8 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     skipBreak,
     startNewSession,
     reset,
+    resumeSession,
+    endRecoveredSession,
+    discardSession,
   };
 }

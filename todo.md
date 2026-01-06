@@ -144,30 +144,30 @@
 
 ---
 
-## Feature 5: Session Recovery
+## Feature 5: Session Recovery ✅
 
 ### Components
-- [ ] Create `src/components/recovery/` directory
-- [ ] Build SessionRecoveryModal component
-  - [ ] Variant A (< 5 min elapsed): "Your session is still running. Continue?"
-    - [ ] [Resume] button
-    - [ ] [End Session] button
-  - [ ] Variant B (≥ 5 min elapsed): "Session paused at Xm. End or Discard?"
-    - [ ] [End Session at Xm] button
-    - [ ] [Discard Session] button
+- [x] Create `src/components/recovery/` directory
+- [x] Build SessionRecoveryModal component
+  - [x] Variant A (< 5 min elapsed): "Your session is still running. Continue?"
+    - [x] [Resume] button
+    - [x] [End Session] button
+  - [x] Variant B (≥ 5 min elapsed): "Session paused at Xm. End or Discard?"
+    - [x] [End Session at Xm] button
+    - [x] [Discard Session] button
 
 ### Logic
-- [ ] Add recovery flow detection on page mount
-- [ ] Calculate elapsed time from stored startTime
-- [ ] Branch UI based on elapsed duration threshold (5 minutes)
-- [ ] Handle resume flow (continue timer from stored time)
-- [ ] Handle end flow (save to history, show results)
-- [ ] Handle discard flow (clear localStorage, reset to stopped)
+- [x] Add recovery flow detection on page mount
+- [x] Calculate elapsed time from stored startTime
+- [x] Branch UI based on elapsed duration threshold (5 minutes)
+- [x] Handle resume flow (continue timer from stored time)
+- [x] Handle end flow (save to history, show results)
+- [x] Handle discard flow (clear localStorage, reset to stopped)
 
 ### Integration
-- [ ] Update useTimer hook with recovery state handling
-- [ ] Integrate modal into HeroSection or page.tsx
-- [ ] Ensure modal appears before main timer UI on recovery
+- [x] Update useTimer hook with recovery state handling
+- [x] Integrate modal into HeroSection or page.tsx
+- [x] Ensure modal appears before main timer UI on recovery
 
 ---
 
@@ -179,6 +179,7 @@
 - [x] Write useTimer hook tests (13 tests)
 - [x] Write break calculation tests (9 tests)
 - [x] Write break timer state tests (12 tests)
+- [x] Write session recovery tests (8 tests)
 
 ---
 
