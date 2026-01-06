@@ -1,5 +1,6 @@
+/// <reference types="vitest/globals" />
 import '@testing-library/jest-dom';
-import { vi } from 'vitest';
+import { vi, beforeEach } from 'vitest';
 
 // Mock localStorage
 const localStorageMock = {

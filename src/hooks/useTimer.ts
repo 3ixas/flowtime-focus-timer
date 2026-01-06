@@ -10,6 +10,10 @@ import {
   generateSessionId,
 } from '@/lib/storage';
 
+interface UseTimerOptions {
+  onBreakComplete?: () => void; // Callback when break timer reaches 0
+}
+
 interface UseTimerReturn {
   // State
   elapsedSeconds: number;
@@ -17,13 +21,16 @@ interface UseTimerReturn {
   taskName: string;
   activeSession: ActiveSession | null;
   breakCalculation: BreakCalculation | null;
+  breakRemainingSeconds: number; // Countdown for break timer
 
   // Actions
   start: () => void;
   endSession: () => void; // Transitions to results screen
   setTaskName: (name: string) => void;
   updateFocusDuration: (minutes: number) => void; // Manual edit
-  startBreak: () => void; // Transitions from results to break
+  startBreak: () => void; // Transitions from results to break countdown
+  skipBreak: () => void; // Skip break and go to break-complete
+  startNewSession: () => void; // Start fresh session from break-complete
   reset: () => void; // Go back to stopped state
 }
 
@@ -44,14 +51,22 @@ function calculateBreakDuration(focusSeconds: number): number {
   return breakMinutes * 60; // Return as seconds
 }
 
-export function useTimer(): UseTimerReturn {
+export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
+  const { onBreakComplete } = options;
+
   const [timerState, setTimerState] = useState<TimerState>('stopped');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [taskName, setTaskNameState] = useState('');
   const [activeSession, setActiveSessionState] = useState<ActiveSession | null>(null);
   const [breakCalculation, setBreakCalculation] = useState<BreakCalculation | null>(null);
 
+  // Break timer state
+  const [breakRemainingSeconds, setBreakRemainingSeconds] = useState(0);
+  const [breakEndTime, setBreakEndTime] = useState<number | null>(null);
+
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
+  const breakIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const onBreakCompleteRef = useRef(onBreakComplete);
 
   // Calculate elapsed time from stored start time
   const calculateElapsed = useCallback((startTime: string): number => {
@@ -72,7 +87,12 @@ export function useTimer(): UseTimerReturn {
     }
   }, [calculateElapsed]);
 
-  // Timer tick effect
+  // Keep callback ref updated
+  useEffect(() => {
+    onBreakCompleteRef.current = onBreakComplete;
+  }, [onBreakComplete]);
+
+  // Timer tick effect for focus timer (count up)
   useEffect(() => {
     if (timerState === 'running' && activeSession) {
       // Update immediately
@@ -90,6 +110,40 @@ export function useTimer(): UseTimerReturn {
       };
     }
   }, [timerState, activeSession, calculateElapsed]);
+
+  // Break countdown effect (count down)
+  useEffect(() => {
+    if (timerState === 'break' && breakEndTime !== null) {
+      const updateRemaining = () => {
+        const remaining = Math.max(0, Math.ceil((breakEndTime - Date.now()) / 1000));
+        setBreakRemainingSeconds(remaining);
+
+        if (remaining <= 0) {
+          // Break is complete
+          if (breakIntervalRef.current) {
+            clearInterval(breakIntervalRef.current);
+            breakIntervalRef.current = null;
+          }
+          setTimerState('break-complete');
+          setBreakEndTime(null);
+          // Trigger callback for audio chime
+          onBreakCompleteRef.current?.();
+        }
+      };
+
+      // Update immediately
+      updateRemaining();
+
+      // Then update every second
+      breakIntervalRef.current = setInterval(updateRemaining, 1000);
+
+      return () => {
+        if (breakIntervalRef.current) {
+          clearInterval(breakIntervalRef.current);
+        }
+      };
+    }
+  }, [timerState, breakEndTime]);
 
   const start = useCallback(() => {
     const newSession: ActiveSession = {
@@ -152,25 +206,70 @@ export function useTimer(): UseTimerReturn {
   }, []);
 
   /**
-   * Start the break timer (will be implemented in Feature 3)
-   * For now, transitions to stopped state
+   * Start the break countdown timer
+   * Transitions from results to break state
    */
   const startBreak = useCallback(() => {
-    // TODO: Feature 3 will implement actual break countdown
-    // For now, just reset to stopped
-    setTimerState('stopped');
+    if (!breakCalculation) return;
+
+    const breakDuration = breakCalculation.calculatedBreak;
+    const endTime = Date.now() + breakDuration * 1000;
+
+    setBreakEndTime(endTime);
+    setBreakRemainingSeconds(breakDuration);
+    setTimerState('break');
+  }, [breakCalculation]);
+
+  /**
+   * Skip the break and go directly to break-complete
+   */
+  const skipBreak = useCallback(() => {
+    if (breakIntervalRef.current) {
+      clearInterval(breakIntervalRef.current);
+      breakIntervalRef.current = null;
+    }
+    setBreakEndTime(null);
+    setBreakRemainingSeconds(0);
+    setTimerState('break-complete');
+  }, []);
+
+  /**
+   * Start a new focus session from break-complete state
+   */
+  const startNewSession = useCallback(() => {
+    // Clear break state
+    setBreakCalculation(null);
+    setBreakRemainingSeconds(0);
+    setBreakEndTime(null);
+
+    // Start new session
+    const newSession: ActiveSession = {
+      id: generateSessionId(),
+      startTime: new Date().toISOString(),
+      taskName: '',
+      isBreak: false,
+    };
+
+    setActiveSession(newSession);
+    setActiveSessionState(newSession);
     setElapsedSeconds(0);
     setTaskNameState('');
-    setBreakCalculation(null);
+    setTimerState('running');
   }, []);
 
   /**
    * Reset everything back to stopped state
    */
   const reset = useCallback(() => {
+    // Clear focus timer interval
     if (intervalRef.current) {
       clearInterval(intervalRef.current);
       intervalRef.current = null;
+    }
+    // Clear break timer interval
+    if (breakIntervalRef.current) {
+      clearInterval(breakIntervalRef.current);
+      breakIntervalRef.current = null;
     }
     clearActiveSession();
     setTimerState('stopped');
@@ -178,6 +277,8 @@ export function useTimer(): UseTimerReturn {
     setElapsedSeconds(0);
     setTaskNameState('');
     setBreakCalculation(null);
+    setBreakRemainingSeconds(0);
+    setBreakEndTime(null);
   }, []);
 
   const setTaskName = useCallback((name: string) => {
@@ -191,11 +292,14 @@ export function useTimer(): UseTimerReturn {
     taskName,
     activeSession,
     breakCalculation,
+    breakRemainingSeconds,
     start,
     endSession,
     setTaskName,
     updateFocusDuration,
     startBreak,
+    skipBreak,
+    startNewSession,
     reset,
   };
 }
