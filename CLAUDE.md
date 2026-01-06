@@ -1,5 +1,15 @@
 # Flowtime Focus Timer - Claude Development Guide
 
+## About the Developer
+I'm a junior software engineer with limited coding experience, looking to continuously learn and become more technical. When making changes, please explain:
+- **Why** we're making architectural decisions
+- **What** patterns or techniques are being used
+- **How** the pieces fit together
+
+This project is both a product build and a learning journey.
+
+---
+
 ## Project Goal
 Build a web-based Flowtime Technique timer that lets users track focus sessions with up-counting timer, automatic break calculation (work time ÷ 5), and session history—all without user accounts.
 
@@ -128,3 +138,26 @@ Start with Feature 1 (Focus Session Timer) from `project-spec.md`:
 5. Style according to design system
 
 Let's build something beautiful.
+
+---
+
+## Lessons Learned
+
+### Feature 1: Focus Session Timer
+
+**Project Setup**
+- When initializing Next.js in a directory with existing files, use a temp directory and copy files over—`create-next-app` refuses to run in non-empty directories
+- shadcn/ui init modifies `tailwind.config.ts` to use CSS variables—plan for this when setting up custom design tokens
+
+**Timer Implementation**
+- Timestamp diffing (`Date.now() - startTime`) is essential for accuracy—`setInterval` alone drifts ~15ms/minute
+- Store `startTime` in localStorage immediately on session start for persistence across tab closes
+
+**Design System**
+- Convert hex colors to HSL for shadcn/ui compatibility (uses `hsl(var(--color))` pattern)
+- The 4-layer background system (gradient → noise → blobs → grid) creates depth without complexity
+- `motion-reduce:animate-none` on animated elements respects user preferences
+
+**Commit Hygiene**
+- User prefers clean commits without "Generated with Claude Code" or "Co-Authored-By" lines
+- Logical commit grouping: infrastructure → UI library → feature code
