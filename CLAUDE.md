@@ -292,3 +292,32 @@ Let's build something beautiful.
 - Use Sharp package with SVG input for programmatic icon generation
 - Generate all sizes from one script: 192x192, 512x512, apple-touch-icon (180x180)
 - Add `generate-icons` npm script for reproducibility
+
+### Sprint 3: Enhanced Analytics
+
+**Personal Records Stats**
+- `calculateLongestSession`: Simple `Math.max(...array.map())` for finding max
+- `calculateTotalFocusTime`: Classic `reduce()` accumulator pattern
+- `calculateBestStreak`: Sliding window algorithm—tracks current vs max while iterating through sorted dates
+- All three functions return 0 for empty arrays (handle edge cases early)
+
+**Time Range Toggle Pattern**
+- State lifted to parent (`MetricsDashboard`) and passed down to chart
+- `useMemo` for expensive chart data calculations—recompute only when dependencies change
+- Helper function to convert between type shapes (`weeklyToChartData`)
+
+**Generic Chart Component**
+- Created `ChartDataPoint` interface to unify weekly/monthly/all-time data
+- `FocusChart` adapts bar widths and label density based on data length
+- Use `style={{ gap }}` with computed values for responsive spacing
+
+**Heatmap Calendar**
+- 52 weeks × 7 days = CSS Grid with flex columns
+- Quartile-based intensity: sort non-zero values, find 25th/50th/75th percentiles
+- `Map<string, number>` for O(1) date lookups when aggregating sessions
+- Fixed tooltip positioning with `position: fixed` and mouse coordinates
+
+**Type Evolution**
+- Added `ChartDataPoint` to `types/index.ts` alongside deprecated `WeeklyDataPoint`
+- Keep old types for backward compatibility, mark with `@deprecated` JSDoc
+- Export types from stats.ts for convenience, but canonical definition in types/

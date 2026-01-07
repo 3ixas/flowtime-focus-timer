@@ -241,23 +241,27 @@
 
 ---
 
-### Sprint 3: Enhanced Analytics 📈
+### Sprint 3: Enhanced Analytics ✅
 
-#### Time Range Toggle
-- [ ] Create `src/components/analytics/TimeRangeToggle.tsx`
-- [ ] Extend WeeklyChart to support monthly data
-- [ ] Add date range calculations to stats.ts
+#### Time Range Toggle ✅
+- [x] Create `src/components/analytics/TimeRangeToggle.tsx`
+- [x] Create `src/components/analytics/FocusChart.tsx` (flexible chart)
+- [x] Add `getMonthlyData()` and `getAllTimeData()` to stats.ts
+- [x] Add `ChartDataPoint` type to types/index.ts
 
-#### Personal Records
-- [ ] Create `src/components/analytics/PersonalRecords.tsx`
-- [ ] Calculate: longest session, best streak, total hours all-time
-- [ ] Display in MetricsDashboard or separate section
+#### Personal Records ✅
+- [x] Add `calculateLongestSession()`, `calculateTotalFocusTime()`, `calculateBestStreak()` to stats.ts
+- [x] Add tests for all three stat functions (21 tests)
+- [x] Display in MetricsDashboard as second row of MetricCards
+- [x] Expose stats via `useSessionHistory` hook
 
-#### Focus Heatmap
-- [ ] Create `src/components/analytics/FocusHeatmap.tsx`
-- [ ] CSS Grid calendar layout (GitHub-style)
-- [ ] Intensity colors based on daily focus time
-- [ ] Tooltip on hover showing date and duration
+#### Focus Heatmap ✅
+- [x] Create `src/components/analytics/FocusHeatmap.tsx`
+- [x] Add `getHeatmapData()` with quartile-based intensity calculation
+- [x] CSS Grid calendar layout (GitHub-style, 52 weeks)
+- [x] Intensity colors (5 levels) based on daily focus time
+- [x] Tooltip on hover showing date and duration
+- [x] Expose `heatmapWeeks` via `useSessionHistory` hook
 
 ---
 
