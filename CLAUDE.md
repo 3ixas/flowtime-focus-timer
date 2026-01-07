@@ -263,3 +263,32 @@ Let's build something beautiful.
 - Pure functions for data transformation (`sessionsToCSV`) are easy to test
 - Browser-specific code (`downloadFile`) isolated for potential future server-side use
 - UI component (`ExportButton`) is a thin wrapper that delegates to utilities
+
+### Version 2: PWA & Installability
+
+**Manual Service Worker vs. Plugins**
+- `next-pwa` and `@ducanh2912/next-pwa` had ESM import issues with Next.js 14
+- Manual service worker gives full control over caching without build dependencies
+- Place `sw.js` in `public/` folder for direct serving
+
+**Service Worker Caching Strategies**
+- **NetworkFirst** for HTML pages: Try network, fall back to cache for offline
+- **CacheFirst** for static assets: Serve from cache instantly, update in background
+- Use `self.skipWaiting()` and `self.clients.claim()` for immediate activation
+- Clean up old caches in `activate` event to prevent storage bloat
+
+**PWA Manifest Requirements**
+- `display: "standalone"` removes browser chrome
+- Icons need `"purpose": "any maskable"` for adaptive icons
+- `theme_color` and `background_color` should match your design system
+
+**Install Prompt UX**
+- Capture `beforeinstallprompt` event and prevent default
+- Store deferred prompt, show custom UI, call `prompt()` when user clicks
+- Remember dismissal in localStorage to avoid nagging (7 days)
+- Check `display-mode: standalone` to detect if already installed
+
+**Icon Generation**
+- Use Sharp package with SVG input for programmatic icon generation
+- Generate all sizes from one script: 192x192, 512x512, apple-touch-icon (180x180)
+- Add `generate-icons` npm script for reproducibility

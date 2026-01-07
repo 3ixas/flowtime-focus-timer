@@ -220,23 +220,24 @@
 
 ---
 
-### Sprint 2: PWA & Installability 📱
+### Sprint 2: PWA & Installability ✅
 
-#### PWA Setup
-- [ ] Create `public/manifest.json`
-- [ ] Add app icons (192x192, 512x512)
-- [ ] Configure `next-pwa` plugin
-- [ ] Add meta tags for iOS Safari
+#### PWA Setup ✅
+- [x] Create `public/manifest.json`
+- [x] Add app icons (192x192, 512x512) via generate-icons script
+- [x] Create manual service worker (`public/sw.js`)
+- [x] Add meta tags for iOS Safari (viewport, appleWebApp)
 
-#### Install Experience
-- [ ] Create `src/components/install/InstallPrompt.tsx`
-- [ ] Detect install availability
-- [ ] Show subtle install CTA
+#### Install Experience ✅
+- [x] Create `src/components/install/InstallPrompt.tsx`
+- [x] Detect install availability via `beforeinstallprompt` event
+- [x] Show subtle install CTA with dismiss memory (7 days)
 
-#### Offline Support
-- [ ] Configure service worker caching strategy
-- [ ] Cache app shell and static assets
-- [ ] Show offline indicator when disconnected
+#### Offline Support ✅
+- [x] Create `src/hooks/useServiceWorker.ts` for SW registration
+- [x] Implement caching strategies (NetworkFirst for pages, CacheFirst for assets)
+- [x] Create `src/components/install/OfflineIndicator.tsx`
+- [x] Add `PWAProvider` component to wrap app
 
 ---
 
