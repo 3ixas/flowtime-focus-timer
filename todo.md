@@ -307,7 +307,7 @@
 
 ### Testing & QA
 
-- [ ] Add tests for keyboard shortcuts hook
+- [x] Add tests for keyboard shortcuts hook
 - [ ] Add tests for notification permission handling
 - [ ] Add tests for export functionality
 - [ ] Test PWA installation flow on Chrome, Safari, Firefox
