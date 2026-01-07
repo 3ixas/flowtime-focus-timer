@@ -4,6 +4,7 @@ import { useSessionHistory } from '@/hooks/useSessionHistory';
 import { MetricsDashboard } from './MetricsDashboard';
 import { SessionList } from './SessionList';
 import { EmptyState } from './EmptyState';
+import { ExportButton } from './ExportButton';
 
 /**
  * Main content component for the history page
@@ -30,6 +31,12 @@ export function HistoryPageContent() {
   // Main content
   return (
     <div className="space-y-8">
+      {/* Header with export action */}
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold text-foreground">Your Focus History</h2>
+        <ExportButton sessions={sessions} />
+      </div>
+
       <MetricsDashboard
         todaysFocusTime={todaysFocusTime}
         dailyStreak={dailyStreak}
