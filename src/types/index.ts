@@ -37,9 +37,22 @@ export interface BreakCalculation {
 
 /**
  * Data point for weekly focus chart
+ * @deprecated Use ChartDataPoint instead for new code
  */
 export interface WeeklyDataPoint {
   day: string;      // "Mon", "Tue", etc.
   duration: number; // total focus time in seconds
   date: Date;       // actual date for this data point
+}
+
+/**
+ * Generic data point for focus charts (works with any time range)
+ */
+export interface ChartDataPoint {
+  /** Display label for this data point */
+  label: string;
+  /** Total duration in seconds */
+  duration: number;
+  /** The date this data point represents */
+  date: Date;
 }

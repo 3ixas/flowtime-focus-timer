@@ -1,4 +1,73 @@
-import type { CompletedSession, WeeklyDataPoint } from '@/types';
+import type { CompletedSession, WeeklyDataPoint, ChartDataPoint } from '@/types';
+
+// ============================================================
+// Personal Records Stats
+// ============================================================
+
+/**
+ * Find the longest single session ever recorded
+ * @param sessions - Array of completed sessions
+ * @returns Duration in seconds of the longest session (0 if no sessions)
+ */
+export function calculateLongestSession(sessions: CompletedSession[]): number {
+  if (sessions.length === 0) return 0;
+  return Math.max(...sessions.map((s) => s.duration));
+}
+
+/**
+ * Calculate total focus time across all sessions
+ * @param sessions - Array of completed sessions
+ * @returns Total duration in seconds
+ */
+export function calculateTotalFocusTime(sessions: CompletedSession[]): number {
+  return sessions.reduce((sum, s) => sum + s.duration, 0);
+}
+
+/**
+ * Calculate the best (highest) daily streak ever achieved
+ *
+ * This differs from calculateDailyStreak which only returns the CURRENT streak.
+ * This function scans all historical data to find the maximum consecutive days.
+ *
+ * @param sessions - Array of completed sessions
+ * @returns Highest streak ever achieved (in days)
+ */
+export function calculateBestStreak(sessions: CompletedSession[]): number {
+  if (sessions.length === 0) return 0;
+
+  // Get unique dates sorted ascending (oldest first)
+  const uniqueDates = Array.from(
+    new Set(sessions.map((s) => new Date(s.timestamp).toDateString()))
+  )
+    .map((dateStr) => new Date(dateStr))
+    .sort((a, b) => a.getTime() - b.getTime());
+
+  if (uniqueDates.length === 0) return 0;
+  if (uniqueDates.length === 1) return 1;
+
+  let maxStreak = 1;
+  let currentStreak = 1;
+
+  for (let i = 1; i < uniqueDates.length; i++) {
+    const prevDate = uniqueDates[i - 1];
+    const currDate = uniqueDates[i];
+    const diffMs = currDate.getTime() - prevDate.getTime();
+    const diffDays = Math.round(diffMs / (24 * 60 * 60 * 1000));
+
+    if (diffDays === 1) {
+      currentStreak++;
+      maxStreak = Math.max(maxStreak, currentStreak);
+    } else {
+      currentStreak = 1;
+    }
+  }
+
+  return maxStreak;
+}
+
+// ============================================================
+// Current Stats
+// ============================================================
 
 /**
  * Calculate total focus time for today
@@ -103,6 +172,199 @@ export function getWeeklyData(sessions: CompletedSession[]): WeeklyDataPoint[] {
 
   return weekData;
 }
+
+// ============================================================
+// Time Range Data
+// ============================================================
+
+/**
+ * Get monthly focus data for the last 30 days
+ * @param sessions - Array of completed sessions
+ * @returns Array of 30 data points (one per day)
+ */
+export function getMonthlyData(sessions: CompletedSession[]): ChartDataPoint[] {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  // Create 30 days of buckets (today at index 29, 29 days ago at index 0)
+  const monthData: ChartDataPoint[] = [];
+  for (let i = 29; i >= 0; i--) {
+    const date = new Date(today);
+    date.setDate(date.getDate() - i);
+    monthData.push({
+      label: date.getDate().toString(), // Just the day number: "1", "15", etc.
+      duration: 0,
+      date,
+    });
+  }
+
+  // Sum durations for each day
+  sessions.forEach((session) => {
+    const sessionDate = new Date(session.timestamp);
+    sessionDate.setHours(0, 0, 0, 0);
+
+    const dayIndex = monthData.findIndex(
+      (d) => d.date.toDateString() === sessionDate.toDateString()
+    );
+
+    if (dayIndex !== -1) {
+      monthData[dayIndex].duration += session.duration;
+    }
+  });
+
+  return monthData;
+}
+
+/**
+ * Get all-time focus data grouped by week
+ * Shows the last 12 weeks of data
+ * @param sessions - Array of completed sessions
+ * @returns Array of up to 12 data points (one per week)
+ */
+export function getAllTimeData(sessions: CompletedSession[]): ChartDataPoint[] {
+  const today = new Date();
+  const startOfCurrentWeek = getStartOfWeek(today);
+
+  // Create 12 weeks of buckets
+  const weeklyData: ChartDataPoint[] = [];
+  for (let i = 11; i >= 0; i--) {
+    const weekStart = new Date(startOfCurrentWeek);
+    weekStart.setDate(weekStart.getDate() - i * 7);
+
+    // Format label as "Jan 1" (start of week)
+    const label = weekStart.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+    });
+
+    weeklyData.push({
+      label,
+      duration: 0,
+      date: weekStart,
+    });
+  }
+
+  // Sum durations for each week
+  sessions.forEach((session) => {
+    const sessionDate = new Date(session.timestamp);
+
+    const weekIndex = weeklyData.findIndex((w) => {
+      const weekStart = w.date;
+      const weekEnd = new Date(weekStart);
+      weekEnd.setDate(weekEnd.getDate() + 7);
+      return sessionDate >= weekStart && sessionDate < weekEnd;
+    });
+
+    if (weekIndex !== -1) {
+      weeklyData[weekIndex].duration += session.duration;
+    }
+  });
+
+  return weeklyData;
+}
+
+// ============================================================
+// Heatmap Data
+// ============================================================
+
+/**
+ * Data point for the focus heatmap calendar
+ */
+export interface HeatmapDataPoint {
+  /** The date for this cell */
+  date: Date;
+  /** Total focus duration in seconds */
+  duration: number;
+  /** Intensity level (0-4) for coloring */
+  intensity: 0 | 1 | 2 | 3 | 4;
+}
+
+/**
+ * Get heatmap data for the last 52 weeks (1 year)
+ *
+ * Returns a 2D structure: array of weeks, each containing 7 days.
+ * Intensity is calculated using quartiles of non-zero values.
+ *
+ * @param sessions - Array of completed sessions
+ * @returns Object with weeks array and metadata
+ */
+export function getHeatmapData(sessions: CompletedSession[]): {
+  weeks: HeatmapDataPoint[][];
+  maxDuration: number;
+} {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  // Find the Sunday that starts the week containing today
+  const dayOfWeek = today.getDay(); // 0 = Sunday
+  const endDate = new Date(today);
+  endDate.setDate(endDate.getDate() + (6 - dayOfWeek)); // Move to Saturday
+
+  // Go back 52 weeks (364 days) from the end date
+  const startDate = new Date(endDate);
+  startDate.setDate(startDate.getDate() - 363); // 52 weeks = 364 days
+
+  // Create a map of date -> duration for quick lookup
+  const durationByDate = new Map<string, number>();
+  sessions.forEach((session) => {
+    const sessionDate = new Date(session.timestamp);
+    sessionDate.setHours(0, 0, 0, 0);
+    const dateKey = sessionDate.toISOString().split('T')[0];
+    durationByDate.set(
+      dateKey,
+      (durationByDate.get(dateKey) || 0) + session.duration
+    );
+  });
+
+  // Collect all non-zero durations to calculate quartiles
+  const nonZeroDurations: number[] = [];
+  durationByDate.forEach((duration) => {
+    if (duration > 0) nonZeroDurations.push(duration);
+  });
+  nonZeroDurations.sort((a, b) => a - b);
+
+  // Calculate quartile thresholds
+  const q1 = nonZeroDurations[Math.floor(nonZeroDurations.length * 0.25)] || 0;
+  const q2 = nonZeroDurations[Math.floor(nonZeroDurations.length * 0.5)] || 0;
+  const q3 = nonZeroDurations[Math.floor(nonZeroDurations.length * 0.75)] || 0;
+  const maxDuration = nonZeroDurations[nonZeroDurations.length - 1] || 0;
+
+  // Helper to calculate intensity level
+  function getIntensity(duration: number): 0 | 1 | 2 | 3 | 4 {
+    if (duration === 0) return 0;
+    if (duration <= q1) return 1;
+    if (duration <= q2) return 2;
+    if (duration <= q3) return 3;
+    return 4;
+  }
+
+  // Build weeks array (52 weeks, 7 days each)
+  const weeks: HeatmapDataPoint[][] = [];
+  const currentDate = new Date(startDate);
+
+  for (let week = 0; week < 52; week++) {
+    const weekData: HeatmapDataPoint[] = [];
+    for (let day = 0; day < 7; day++) {
+      const dateKey = currentDate.toISOString().split('T')[0];
+      const duration = durationByDate.get(dateKey) || 0;
+
+      weekData.push({
+        date: new Date(currentDate),
+        duration,
+        intensity: getIntensity(duration),
+      });
+
+      currentDate.setDate(currentDate.getDate() + 1);
+    }
+    weeks.push(weekData);
+  }
+
+  return { weeks, maxDuration };
+}
+
+// ============================================================
+// Formatting Helpers
+// ============================================================
 
 /**
  * Format duration in seconds to a short readable format
