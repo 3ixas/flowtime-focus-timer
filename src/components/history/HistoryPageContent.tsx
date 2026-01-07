@@ -5,14 +5,24 @@ import { MetricsDashboard } from './MetricsDashboard';
 import { SessionList } from './SessionList';
 import { EmptyState } from './EmptyState';
 import { ExportButton } from './ExportButton';
+import { FocusHeatmap } from '../analytics/FocusHeatmap';
 
 /**
  * Main content component for the history page
  * Client component that uses the useSessionHistory hook
  */
 export function HistoryPageContent() {
-  const { sessions, isLoading, todaysFocusTime, dailyStreak, weeklyData } =
-    useSessionHistory();
+  const {
+    sessions,
+    isLoading,
+    todaysFocusTime,
+    dailyStreak,
+    weeklyData,
+    longestSession,
+    totalFocusTime,
+    bestStreak,
+    heatmapWeeks,
+  } = useSessionHistory();
 
   // Loading state
   if (isLoading) {
@@ -38,10 +48,15 @@ export function HistoryPageContent() {
       </div>
 
       <MetricsDashboard
+        sessions={sessions}
         todaysFocusTime={todaysFocusTime}
         dailyStreak={dailyStreak}
         weeklyData={weeklyData}
+        longestSession={longestSession}
+        totalFocusTime={totalFocusTime}
+        bestStreak={bestStreak}
       />
+      <FocusHeatmap weeks={heatmapWeeks} />
       <SessionList sessions={sessions} />
     </div>
   );
