@@ -196,7 +196,7 @@
 
 ## Version 2: Polish & Launch Readiness 🚀
 
-### Sprint 1: Foundation Polish ⌨️
+### Sprint 1: Foundation Polish ✅
 
 #### Keyboard Shortcuts ✅
 - [x] Create `src/hooks/useKeyboardShortcuts.ts`
@@ -205,18 +205,18 @@
 - [x] Add keyboard indicator in Header
 - [x] Prevent shortcut conflicts with input fields
 
-#### Browser Notifications
-- [ ] Create `src/hooks/useNotifications.ts`
-- [ ] Request permission on first break completion
-- [ ] Show notification when break timer ends
-- [ ] Store user preference in localStorage
-- [ ] Handle permission denied gracefully
+#### Browser Notifications ✅
+- [x] Create `src/hooks/useNotifications.ts`
+- [x] Request permission on first break start (non-intrusive timing)
+- [x] Show notification when break timer ends
+- [x] Store user preference in localStorage
+- [x] Handle permission denied gracefully
 
-#### Export to CSV
-- [ ] Create `src/lib/export.ts` with CSV generation
-- [ ] Build `src/components/history/ExportButton.tsx`
-- [ ] Add export button to History page
-- [ ] Include columns: Date, Task, Focus Duration, Break Duration
+#### Export to CSV ✅
+- [x] Create `src/lib/export.ts` with CSV generation
+- [x] Build `src/components/history/ExportButton.tsx`
+- [x] Add export button to History page
+- [x] Include columns: Date, Task, Focus Duration, Break Duration
 
 ---
 

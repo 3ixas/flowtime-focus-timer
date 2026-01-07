@@ -229,3 +229,37 @@ Let's build something beautiful.
 - Header button triggers shortcuts modal in HeroSection via synthetic keyboard event
 - `window.dispatchEvent(new KeyboardEvent('keydown', { key: '?' }))` lets existing hook handle it
 - Avoids prop drilling or context complexity for simple one-off communication
+
+### Version 2: Browser Notifications
+
+**Notification API Permissions**
+- Three states: `default` (not asked), `granted`, `denied`
+- Once `denied`, the browser won't show the permission prompt again—handle gracefully
+- Request permission at a contextually relevant moment (first break start), not on page load
+
+**Non-Intrusive Timing**
+- Requesting permission on page load feels aggressive and often gets denied
+- Wait until user has engaged with the app (started a session, reached break)
+- This increases permission grant rates and respects user attention
+
+**Notification Options**
+- Don't include `icon` or `badge` until PWA setup—missing icons cause silent failures
+- `notification.onclick` handler can focus the window and close the notification
+- Auto-close with `setTimeout` prevents notification buildup
+
+### Version 2: Export to CSV
+
+**CSV Generation**
+- Escape fields containing commas, quotes, or newlines by wrapping in quotes
+- Double any quotes inside the value: `"` becomes `""`
+- Include both human-readable and raw data columns for flexibility
+
+**Browser File Downloads**
+- `Blob` + `URL.createObjectURL` pattern works across all modern browsers
+- Create temporary `<a>` element, set `download` attribute, programmatically click
+- Clean up with `URL.revokeObjectURL` to free memory
+
+**Separation of Concerns**
+- Pure functions for data transformation (`sessionsToCSV`) are easy to test
+- Browser-specific code (`downloadFile`) isolated for potential future server-side use
+- UI component (`ExportButton`) is a thin wrapper that delegates to utilities
