@@ -2,16 +2,22 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { HelpCircle, BarChart3 } from 'lucide-react';
+import { HelpCircle, BarChart3, Keyboard } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FlowtimeDrawer } from '@/components/flowtime-drawer/FlowtimeDrawer';
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 
 export function Header() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const pathname = usePathname();
 
   const isHistoryPage = pathname === '/history';
+
+  // Trigger keyboard shortcuts modal via synthetic event
+  const handleShowShortcuts = useCallback(() => {
+    // Dispatch a '?' key event that the useKeyboardShortcuts hook will catch
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '?' }));
+  }, []);
 
   return (
     <header className="fixed top-0 left-0 right-0 z-50">
@@ -41,6 +47,18 @@ export function Header() {
               <BarChart3 className="w-4 h-4" />
               <span className="hidden sm:inline">History</span>
             </Link>
+          </Button>
+
+          {/* Keyboard shortcuts button */}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleShowShortcuts}
+            className="text-foreground-muted hover:text-foreground gap-1.5"
+            title="Keyboard shortcuts (?)"
+          >
+            <Keyboard className="w-4 h-4" />
+            <span className="hidden sm:inline text-xs opacity-70">?</span>
           </Button>
 
           {/* Help drawer trigger */}
