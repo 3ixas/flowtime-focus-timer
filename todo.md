@@ -102,8 +102,7 @@
 - [x] Update completed session with actual break duration taken
 
 ### Notifications (Optional Enhancement)
-- [ ] Request browser notification permission
-- [ ] Show "Break complete!" notification at 00:00
+- [x] Moved to Version 2 Sprint 1 (Browser Notifications feature)
 
 ---
 
@@ -192,3 +191,125 @@
 ## Technical Debt & Improvements
 
 *None tracked yet*
+
+---
+
+## Version 2: Polish & Launch Readiness 🚀
+
+### Sprint 1: Foundation Polish ⌨️
+
+#### Keyboard Shortcuts
+- [ ] Create `src/hooks/useKeyboardShortcuts.ts`
+- [ ] Build `src/components/shortcuts/ShortcutsModal.tsx`
+- [ ] Implement shortcuts: Space (start/stop), Escape (end), ? (help), H (history)
+- [ ] Add keyboard indicator in Header
+- [ ] Prevent shortcut conflicts with input fields
+
+#### Browser Notifications
+- [ ] Create `src/hooks/useNotifications.ts`
+- [ ] Request permission on first break completion
+- [ ] Show notification when break timer ends
+- [ ] Store user preference in localStorage
+- [ ] Handle permission denied gracefully
+
+#### Export to CSV
+- [ ] Create `src/lib/export.ts` with CSV generation
+- [ ] Build `src/components/history/ExportButton.tsx`
+- [ ] Add export button to History page
+- [ ] Include columns: Date, Task, Focus Duration, Break Duration
+
+---
+
+### Sprint 2: PWA & Installability 📱
+
+#### PWA Setup
+- [ ] Create `public/manifest.json`
+- [ ] Add app icons (192x192, 512x512)
+- [ ] Configure `next-pwa` plugin
+- [ ] Add meta tags for iOS Safari
+
+#### Install Experience
+- [ ] Create `src/components/install/InstallPrompt.tsx`
+- [ ] Detect install availability
+- [ ] Show subtle install CTA
+
+#### Offline Support
+- [ ] Configure service worker caching strategy
+- [ ] Cache app shell and static assets
+- [ ] Show offline indicator when disconnected
+
+---
+
+### Sprint 3: Enhanced Analytics 📈
+
+#### Time Range Toggle
+- [ ] Create `src/components/analytics/TimeRangeToggle.tsx`
+- [ ] Extend WeeklyChart to support monthly data
+- [ ] Add date range calculations to stats.ts
+
+#### Personal Records
+- [ ] Create `src/components/analytics/PersonalRecords.tsx`
+- [ ] Calculate: longest session, best streak, total hours all-time
+- [ ] Display in MetricsDashboard or separate section
+
+#### Focus Heatmap
+- [ ] Create `src/components/analytics/FocusHeatmap.tsx`
+- [ ] CSS Grid calendar layout (GitHub-style)
+- [ ] Intensity colors based on daily focus time
+- [ ] Tooltip on hover showing date and duration
+
+---
+
+### Sprint 4: Productivity Features 🏷️
+
+#### Task Tags/Categories
+- [ ] Add `Tag` interface to `src/types/index.ts`
+- [ ] Create `src/components/tags/TagPicker.tsx`
+- [ ] Create `src/components/tags/TagBadge.tsx`
+- [ ] Create `src/components/tags/TagManager.tsx`
+- [ ] Add tag storage functions to storage.ts
+- [ ] Filter history by tag
+
+#### Custom Break Ratios
+- [ ] Create `src/app/settings/page.tsx`
+- [ ] Create `src/components/settings/BreakRatioSelector.tsx`
+- [ ] Store preference in localStorage
+- [ ] Update useTimer to use custom ratio
+
+#### Session Notes
+- [ ] Add `notes` field to CompletedSession type
+- [ ] Add optional notes input after session ends
+- [ ] Display notes in SessionCard expanded view
+
+---
+
+### Sprint 5: Delight & Polish ✨
+
+#### Sound Options
+- [ ] Create `src/components/settings/SoundOptions.tsx`
+- [ ] Add 3-4 chime sound choices
+- [ ] Volume slider control
+- [ ] Preview sounds before selecting
+
+#### Animation Polish
+- [ ] Add celebration animation on session complete
+- [ ] Micro-interactions on button hovers
+- [ ] Smooth page transitions
+- [ ] Loading states with skeletons
+
+#### Settings Page
+- [ ] Consolidate all preferences into Settings page
+- [ ] Break ratio, sounds, notifications toggle
+- [ ] Link from Header navigation
+
+---
+
+### Testing & QA
+
+- [ ] Add tests for keyboard shortcuts hook
+- [ ] Add tests for notification permission handling
+- [ ] Add tests for export functionality
+- [ ] Test PWA installation flow on Chrome, Safari, Firefox
+- [ ] Lighthouse audit: target 95+ on all metrics
+- [ ] Cross-browser testing
+- [ ] Mobile responsiveness audit
