@@ -107,40 +107,40 @@
 
 ---
 
-## Feature 4: Session History & Stats
+## Feature 4: Session History & Stats ✅
 
 ### Routing & Layout
-- [ ] Create `src/app/history/page.tsx` route
-- [ ] Add "History" navigation link to Header component
-- [ ] Design page layout with metrics dashboard + session list
+- [x] Create `src/app/history/page.tsx` route
+- [x] Add "History" navigation link to Header component
+- [x] Design page layout with metrics dashboard + session list
 
 ### Components
-- [ ] Create `src/components/history/` directory
-- [ ] Build MetricsDashboard component
-  - [ ] Today's total focus time
-  - [ ] Current daily streak display
-  - [ ] Weekly bar chart (Mon-Sun)
-- [ ] Build WeeklyChart component
-  - [ ] Bar chart with focus time per day
-  - [ ] Use design system gradient colors
-- [ ] Build SessionList component
-  - [ ] Chronological order (most recent first)
-  - [ ] Task name (or "Untitled session")
-  - [ ] Duration (Xm or Xh Ym format)
-  - [ ] Timestamp (Today/Yesterday, HH:MM AM/PM)
-- [ ] Build SessionCard component
-  - [ ] Expandable detail view
-  - [ ] Show break duration taken
-- [ ] Build EmptyState component
-  - [ ] "No sessions yet. Start your first focus session!"
+- [x] Create `src/components/history/` directory
+- [x] Build MetricsDashboard component
+  - [x] Today's total focus time
+  - [x] Current daily streak display
+  - [x] Weekly bar chart (Mon-Sun)
+- [x] Build WeeklyChart component
+  - [x] Bar chart with focus time per day
+  - [x] Use design system gradient colors
+- [x] Build SessionList component
+  - [x] Chronological order (most recent first)
+  - [x] Task name (or "Untitled session")
+  - [x] Duration (Xm or Xh Ym format)
+  - [x] Timestamp (Today/Yesterday, HH:MM AM/PM)
+- [x] Build SessionCard component
+  - [x] Expandable detail view
+  - [x] Show break duration taken
+- [x] Build EmptyState component
+  - [x] "No sessions yet. Start your first focus session!"
 
 ### State & Logic
-- [ ] Create `src/hooks/useSessionHistory.ts`
-- [ ] Create `src/lib/stats.ts` - Calculation utilities
-  - [ ] Calculate daily streak (any session = streak continues)
-  - [ ] Calculate today's total focus time
-  - [ ] Group sessions by day for chart data
-- [ ] Add history query helpers to `src/lib/storage.ts`
+- [x] Create `src/hooks/useSessionHistory.ts`
+- [x] Create `src/lib/stats.ts` - Calculation utilities
+  - [x] Calculate daily streak (any session = streak continues)
+  - [x] Calculate today's total focus time
+  - [x] Group sessions by day for chart data
+- [x] Add history query helpers to `src/lib/storage.ts`
 
 ---
 

@@ -1,34 +1,60 @@
 'use client';
 
-import { HelpCircle } from 'lucide-react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { HelpCircle, BarChart3 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FlowtimeDrawer } from '@/components/flowtime-drawer/FlowtimeDrawer';
 import { useState } from 'react';
 
 export function Header() {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const pathname = usePathname();
+
+  const isHistoryPage = pathname === '/history';
 
   return (
     <header className="fixed top-0 left-0 right-0 z-50">
       <nav className="container mx-auto px-4 py-4 flex items-center justify-between">
-        {/* Logo */}
-        <div className="flex items-center gap-2">
-          <span className="text-lg font-semibold text-foreground">
+        {/* Logo - links to home */}
+        <Link
+          href="/"
+          className="flex items-center gap-2 focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background-base focus-visible:outline-none rounded-lg"
+        >
+          <span className="text-lg font-semibold text-foreground hover:text-foreground/80 transition-colors duration-200">
             Flowtime
           </span>
-        </div>
+        </Link>
 
-        {/* Navigation */}
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setDrawerOpen(true)}
-          className="text-foreground-muted hover:text-foreground gap-1.5"
-        >
-          <HelpCircle className="w-4 h-4" />
-          <span className="hidden sm:inline">What is Flowtime?</span>
-          <span className="sm:hidden">Learn</span>
-        </Button>
+        {/* Navigation items */}
+        <div className="flex items-center gap-2">
+          {/* History link */}
+          <Button
+            variant="ghost"
+            size="sm"
+            asChild
+            className={`text-foreground-muted hover:text-foreground gap-1.5 ${
+              isHistoryPage ? 'text-foreground bg-white/[0.06]' : ''
+            }`}
+          >
+            <Link href="/history">
+              <BarChart3 className="w-4 h-4" />
+              <span className="hidden sm:inline">History</span>
+            </Link>
+          </Button>
+
+          {/* Help drawer trigger */}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setDrawerOpen(true)}
+            className="text-foreground-muted hover:text-foreground gap-1.5"
+          >
+            <HelpCircle className="w-4 h-4" />
+            <span className="hidden sm:inline">What is Flowtime?</span>
+            <span className="sm:hidden">Help</span>
+          </Button>
+        </div>
       </nav>
 
       <FlowtimeDrawer open={drawerOpen} onOpenChange={setDrawerOpen} />

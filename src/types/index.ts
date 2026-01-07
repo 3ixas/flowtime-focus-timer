@@ -34,3 +34,12 @@ export interface BreakCalculation {
   calculatedBreak: number;    // seconds - focusDuration / 5, rounded up to nearest minute
   editedFocusDuration: number | null; // seconds - if user manually adjusted
 }
+
+/**
+ * Data point for weekly focus chart
+ */
+export interface WeeklyDataPoint {
+  day: string;      // "Mon", "Tue", etc.
+  duration: number; // total focus time in seconds
+  date: Date;       // actual date for this data point
+}
