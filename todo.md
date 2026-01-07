@@ -198,12 +198,12 @@
 
 ### Sprint 1: Foundation Polish ⌨️
 
-#### Keyboard Shortcuts
-- [ ] Create `src/hooks/useKeyboardShortcuts.ts`
-- [ ] Build `src/components/shortcuts/ShortcutsModal.tsx`
-- [ ] Implement shortcuts: Space (start/stop), Escape (end), ? (help), H (history)
-- [ ] Add keyboard indicator in Header
-- [ ] Prevent shortcut conflicts with input fields
+#### Keyboard Shortcuts ✅
+- [x] Create `src/hooks/useKeyboardShortcuts.ts`
+- [x] Build `src/components/shortcuts/ShortcutsModal.tsx`
+- [x] Implement shortcuts: Space (progress flow), Escape (end), ? (help), H (history), N (new session)
+- [x] Add keyboard indicator in Header
+- [x] Prevent shortcut conflicts with input fields
 
 #### Browser Notifications
 - [ ] Create `src/hooks/useNotifications.ts`

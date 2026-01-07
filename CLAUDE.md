@@ -161,3 +161,71 @@ Let's build something beautiful.
 **Commit Hygiene**
 - User prefers clean commits without "Generated with Claude Code" or "Co-Authored-By" lines
 - Logical commit grouping: infrastructure → UI library → feature code
+
+### Feature 2: Automatic Break Calculator
+
+**State Machine Design**
+- Timer states form a clear flow: `stopped → running → results → break → break-complete → stopped`
+- Each state renders a different screen component, keeping UI logic clean
+- The `TimerState` type enforces valid states at compile time
+
+**Break Calculation**
+- Formula: `Math.ceil(focusDuration / 5 / 60) * 60` — divide by 5, round up to nearest minute, convert back to seconds
+- Allow manual editing of focus duration, which recalculates break in real-time
+
+### Feature 3: Break Timer & Audio
+
+**Web Audio API**
+- Pre-load audio buffers on component mount for instant playback
+- Safari requires user interaction before audio can play—unlock audio context on first button click
+- Provide synthesized fallback chime if MP3 fails to load
+
+**Countdown Timer Pattern**
+- Store `breakEndTime` (absolute timestamp) rather than remaining seconds
+- Calculate remaining from `breakEndTime - Date.now()` each tick for accuracy
+- Same timestamp-diffing principle as the focus timer, just in reverse
+
+### Feature 4: Session History & Stats
+
+**Pure CSS Charts**
+- Built WeeklyChart with CSS Grid and percentage-based bar heights—no charting library needed
+- Gradient backgrounds on bars using design system accent colors
+- Hover tooltips with `group` and `group-hover:opacity-100` pattern
+
+**Streak Calculation**
+- Daily streak = count of consecutive calendar days with at least one session
+- Use `Set` of date strings (YYYY-MM-DD) for efficient lookups
+- TypeScript `Set` iteration: use `Array.from(set)` instead of spread operator to avoid `downlevelIteration` errors
+
+**Expandable Cards**
+- CSS Grid animation for smooth expand/collapse: `grid-template-rows: 0fr` → `1fr`
+- Inner content needs `overflow: hidden` and `min-height: 0` for the animation to work
+
+### Feature 5: Session Recovery
+
+**Recovery Modal Logic**
+- Check localStorage on mount for orphaned active sessions
+- "Stale" threshold: 5 minutes—if elapsed time exceeds this, offer "End" or "Discard" instead of "Resume"
+- Calculate elapsed time from stored `startTime` to show accurate duration in modal
+
+**Pending Session Pattern**
+- Store session data when focus ends, but don't save to history until break flow completes
+- This captures the *actual* break duration taken (user might skip or let it run)
+- `pendingSession` state holds id, taskName, focusDuration until `saveToHistory()` is called
+
+### Version 2: Keyboard Shortcuts
+
+**Global Keyboard Hook**
+- Use `useEffect` with `window.addEventListener('keydown', handler)`
+- Check `event.target` to skip shortcuts when user is typing in input fields
+- Ignore events with modifier keys (Cmd/Ctrl/Alt) to not conflict with browser shortcuts
+
+**State-Aware Shortcuts**
+- Same key (Space) does different actions based on `timerState`
+- Creates intuitive "progress through flow" UX—user can complete entire cycle with Space bar
+- Export `SHORTCUTS` constant for help modal to display
+
+**Cross-Component Communication**
+- Header button triggers shortcuts modal in HeroSection via synthetic keyboard event
+- `window.dispatchEvent(new KeyboardEvent('keydown', { key: '?' }))` lets existing hook handle it
+- Avoids prop drilling or context complexity for simple one-off communication
