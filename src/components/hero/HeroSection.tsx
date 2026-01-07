@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useState, useRef } from 'react';
 import { useTimer } from '@/hooks/useTimer';
 import { useAudioChime } from '@/hooks/useAudioChime';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
+import { useNotifications } from '@/hooks/useNotifications';
 import { TimerDisplay } from '@/components/timer/TimerDisplay';
 import { TimerControls } from '@/components/timer/TimerControls';
 import { TaskNameInput } from '@/components/timer/TaskNameInput';
@@ -17,11 +18,19 @@ import { ShortcutsModal } from '@/components/shortcuts/ShortcutsModal';
 export function HeroSection() {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const { playChime, isMuted, toggleMute, unlockAudio } = useAudioChime();
+  const { requestPermission, showNotification, permission } = useNotifications();
+
+  // Track if we've already requested notification permission
+  const hasRequestedPermission = useRef(false);
 
   // Callback for when break timer completes
   const handleBreakComplete = useCallback(() => {
     playChime();
-  }, [playChime]);
+    showNotification('Break Complete!', {
+      body: 'Time to focus again. You\'ve got this! 💪',
+      tag: 'break-complete', // Prevents duplicate notifications
+    });
+  }, [playChime, showNotification]);
 
   const {
     elapsedSeconds,
@@ -45,11 +54,19 @@ export function HeroSection() {
   } = useTimer({ onBreakComplete: handleBreakComplete });
 
   // Unlock audio on first user interaction (for Safari)
+  // Also request notification permission on first break (non-intrusive timing)
   // NOTE: All hooks must be called before any conditional returns (Rules of Hooks)
   const handleStartBreak = useCallback(() => {
     unlockAudio();
+
+    // Request notification permission on first break start (if not already asked)
+    if (!hasRequestedPermission.current && permission === 'default') {
+      hasRequestedPermission.current = true;
+      requestPermission(); // Fire and forget - don't block the break
+    }
+
     startBreak();
-  }, [unlockAudio, startBreak]);
+  }, [unlockAudio, startBreak, permission, requestPermission]);
 
   const isRunning = timerState === 'running';
   const showResults = timerState === 'results';
