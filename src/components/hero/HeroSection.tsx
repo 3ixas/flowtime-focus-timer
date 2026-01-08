@@ -14,6 +14,7 @@ import { BreakCompleteScreen } from '@/components/break/BreakCompleteScreen';
 import { AudioToggle } from '@/components/break/AudioToggle';
 import { SessionRecoveryModal } from '@/components/recovery/SessionRecoveryModal';
 import { ShortcutsModal } from '@/components/shortcuts/ShortcutsModal';
+import { TagPicker } from '@/components/tags';
 
 export function HeroSection() {
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -36,6 +37,7 @@ export function HeroSection() {
     elapsedSeconds,
     timerState,
     taskName,
+    tags,
     breakCalculation,
     breakRemainingSeconds,
     needsRecovery,
@@ -43,6 +45,7 @@ export function HeroSection() {
     start,
     endSession,
     setTaskName,
+    setTags,
     updateFocusDuration,
     startBreak,
     skipBreak,
@@ -162,12 +165,16 @@ export function HeroSection() {
             <TimerDisplay seconds={elapsedSeconds} isRunning={isRunning} />
           </div>
 
-          {/* Task Name Input - shown when running */}
+          {/* Task Name Input & Tag Picker - shown when running */}
           {isRunning && (
-            <div className="animate-in fade-in slide-in-from-bottom-4 duration-300">
+            <div className="animate-in fade-in slide-in-from-bottom-4 duration-300 flex flex-col gap-3">
               <TaskNameInput
                 value={taskName}
                 onChange={setTaskName}
+              />
+              <TagPicker
+                selectedTagIds={tags}
+                onChange={setTags}
               />
             </div>
           )}

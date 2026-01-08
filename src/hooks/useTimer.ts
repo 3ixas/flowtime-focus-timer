@@ -7,6 +7,7 @@ import {
   setActiveSession,
   clearActiveSession,
   updateActiveSessionTaskName,
+  updateActiveSessionTags,
   generateSessionId,
   addToSessionHistory,
 } from '@/lib/storage';
@@ -28,6 +29,7 @@ interface UseTimerReturn {
   elapsedSeconds: number;
   timerState: TimerState;
   taskName: string;
+  tags: string[]; // Current session's tag IDs
   activeSession: ActiveSession | null;
   breakCalculation: BreakCalculation | null;
   breakRemainingSeconds: number; // Countdown for break timer
@@ -40,6 +42,7 @@ interface UseTimerReturn {
   start: () => void;
   endSession: () => void; // Transitions to results screen
   setTaskName: (name: string) => void;
+  setTags: (tagIds: string[]) => void; // Update session tags
   updateFocusDuration: (minutes: number) => void; // Manual edit
   startBreak: () => void; // Transitions from results to break countdown
   skipBreak: () => void; // Skip break and go to break-complete
@@ -78,6 +81,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
   const [timerState, setTimerState] = useState<TimerState>('stopped');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [taskName, setTaskNameState] = useState('');
+  const [tags, setTagsState] = useState<string[]>([]);
   const [activeSession, setActiveSessionState] = useState<ActiveSession | null>(null);
   const [breakCalculation, setBreakCalculation] = useState<BreakCalculation | null>(null);
 
@@ -219,6 +223,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     setActiveSessionState(newSession);
     setElapsedSeconds(0);
     setTaskNameState('');
+    setTagsState([]);
     setTimerState('running');
   }, []);
 
@@ -337,6 +342,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     setActiveSessionState(newSession);
     setElapsedSeconds(0);
     setTaskNameState('');
+    setTagsState([]);
     setTimerState('running');
   }, [breakStartTimestamp, saveToHistory]);
 
@@ -372,6 +378,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     setActiveSessionState(null);
     setElapsedSeconds(0);
     setTaskNameState('');
+    setTagsState([]);
     setBreakCalculation(null);
     setBreakRemainingSeconds(0);
     setBreakEndTime(null);
@@ -382,6 +389,13 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
   const setTaskName = useCallback((name: string) => {
     setTaskNameState(name);
     updateActiveSessionTaskName(name);
+  }, []);
+
+  const setTags = useCallback((tagIds: string[]) => {
+    setTagsState(tagIds);
+    updateActiveSessionTags(tagIds);
+    // Also update local activeSession state to keep in sync
+    setActiveSessionState((prev) => prev ? { ...prev, tagIds } : null);
   }, []);
 
   /**
@@ -395,6 +409,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
 
     setActiveSessionState(session);
     setTaskNameState(session.taskName);
+    setTagsState(session.tagIds || []);
     setElapsedSeconds(elapsed);
     setTimerState('running');
 
@@ -458,6 +473,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     elapsedSeconds,
     timerState,
     taskName,
+    tags,
     activeSession,
     breakCalculation,
     breakRemainingSeconds,
@@ -466,6 +482,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     start,
     endSession,
     setTaskName,
+    setTags,
     updateFocusDuration,
     startBreak,
     skipBreak,
