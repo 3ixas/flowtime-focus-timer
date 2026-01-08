@@ -267,13 +267,19 @@
 
 ### Sprint 4: Productivity Features 🏷️
 
-#### Task Tags/Categories
-- [ ] Add `Tag` interface to `src/types/index.ts`
-- [ ] Create `src/components/tags/TagPicker.tsx`
-- [ ] Create `src/components/tags/TagBadge.tsx`
-- [ ] Create `src/components/tags/TagManager.tsx`
-- [ ] Add tag storage functions to storage.ts
-- [ ] Filter history by tag
+#### Task Tags/Categories ✅
+- [x] Add `Tag` interface to `src/types/index.ts`
+- [x] Add `tagIds: string[]` to ActiveSession and CompletedSession
+- [x] Add `TAGS` storage key and `TAG_COLORS` palette to constants.ts
+- [x] Add tag CRUD functions to storage.ts (getTags, addTag, updateTag, deleteTag)
+- [x] Write tests for tag storage functions (13 tests)
+- [x] Create `src/components/tags/TagBadge.tsx` (display pill component)
+- [x] Create `src/components/tags/TagPicker.tsx` (multi-select dropdown)
+- [x] Create `src/components/tags/TagManager.tsx` (CRUD modal)
+- [x] Add `tags` and `setTags` to useTimer hook
+- [x] Add TagPicker to HeroSection (below TaskNameInput when running)
+- [x] Display tags on SessionCard in history
+- [x] Add tag filter dropdown to SessionList
 
 #### Custom Break Ratios
 - [ ] Create `src/app/settings/page.tsx`

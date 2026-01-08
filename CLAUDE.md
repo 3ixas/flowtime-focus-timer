@@ -339,3 +339,45 @@ Let's build something beautiful.
 - Performance scores can fluctuate 20-40 points between runs due to environment factors
 - Accessibility, Best Practices, SEO are deterministic—based on structural checks
 - Clear `.next` cache and rebuild when testing changes to viewport meta tags
+
+### Sprint 4: Task Tags/Categories
+
+**Relational Data in localStorage**
+- Tags stored separately in `flowtime_tags` key with their own `Tag` interface (id, name, color)
+- Sessions reference tags by `tagIds: string[]` array—many-to-many relationship
+- `getTagById(id)` for resolving tag IDs to full objects when displaying
+- Filter out deleted tags gracefully: `tagIds.map(getTagById).filter(Boolean)`
+
+**Backwards Compatibility**
+- Existing sessions don't have `tagIds` field—default to empty array: `session.tagIds || []`
+- Type narrowing with `filter((tag): tag is NonNullable<typeof tag> => tag !== undefined)`
+- No migration needed—graceful degradation handles missing fields
+
+**Custom Modal Pattern**
+- Built custom modal without UI library Dialog component
+- Body scroll lock: `document.body.style.overflow = 'hidden'` when open
+- Escape key handling via `useEffect` with `keydown` listener
+- Backdrop click to close with separate overlay div
+- Focus auto-traps in modal via `autoFocus` on first input
+
+**Multi-Select Dropdown UX**
+- TagPicker uses checkboxes for multi-select (unlike single-select filter dropdown)
+- Selected tags displayed as TagBadges in trigger button
+- "Manage Tags" opens TagManager modal for CRUD operations
+- Click-outside-to-close pattern with `mousedown` event listener
+
+**State Lifting for Tags**
+- `useTimer` hook manages `tags` state alongside `taskName`
+- `setTags` callback updates both local state and localStorage via `updateActiveSessionTags`
+- Tags flow through: `start()` → `activeSession.tagIds` → `pendingSession.tagIds` → `CompletedSession.tagIds`
+
+**Filter Dropdown Pattern**
+- Single-select filter (different from multi-select TagPicker)
+- `filterTagId` state holds selected tag ID or null for "all"
+- `useMemo` for filtered sessions—only recomputes when sessions or filter changes
+- Empty state message adapts: "No sessions with this tag" vs "No sessions yet"
+
+**TypeScript as const Tuple Gotcha**
+- `TAG_COLORS` defined with `as const` creates narrow literal types
+- `useState(TAG_COLORS[0])` infers type as `"#EF4444"` not `string`
+- Fix: Explicit type annotation `useState<string>(TAG_COLORS[0])`
