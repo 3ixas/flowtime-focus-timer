@@ -321,3 +321,21 @@ Let's build something beautiful.
 - Added `ChartDataPoint` to `types/index.ts` alongside deprecated `WeeklyDataPoint`
 - Keep old types for backward compatibility, mark with `@deprecated` JSDoc
 - Export types from stats.ts for convenience, but canonical definition in types/
+
+### Testing & QA
+
+**Mocking Browser APIs in Vitest**
+- `Notification` API requires class-based mock, not `vi.fn()`, because it's instantiated with `new`
+- Track instances in array: `mockNotificationInstances.push(this)` in constructor
+- Use static properties for `permission` and `requestPermission` since they're class-level
+
+**Lighthouse Accessibility Fixes**
+- Remove `user-scalable=no` and `maximum-scale=1` from viewport—allows users to zoom
+- Add `aria-label` to icon-only buttons for screen reader accessibility
+- Mark decorative icons as `aria-hidden="true"` so they're skipped by assistive tech
+- When visible text differs from accessible name (e.g., "Help" vs "What is Flowtime?"), use `sr-only` class for consistent accessible name
+
+**Lighthouse Score Variability**
+- Performance scores can fluctuate 20-40 points between runs due to environment factors
+- Accessibility, Best Practices, SEO are deterministic—based on structural checks
+- Clear `.next` cache and rebuild when testing changes to viewport meta tags

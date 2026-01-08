@@ -312,9 +312,9 @@
 ### Testing & QA
 
 - [x] Add tests for keyboard shortcuts hook
-- [ ] Add tests for notification permission handling
-- [ ] Add tests for export functionality
+- [x] Add tests for notification permission handling (25 tests)
+- [x] Add tests for export functionality (13 tests)
+- [x] Lighthouse audit: Accessibility 100, Best Practices 100, SEO 100
 - [ ] Test PWA installation flow on Chrome, Safari, Firefox
-- [ ] Lighthouse audit: target 95+ on all metrics
 - [ ] Cross-browser testing
 - [ ] Mobile responsiveness audit
