@@ -22,6 +22,7 @@ function createSession(
     duration,
     breakDuration: Math.ceil(duration / 5),
     timestamp: date.toISOString(),
+    tagIds: [],
   };
 }
 

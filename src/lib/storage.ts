@@ -1,5 +1,5 @@
 import { STORAGE_KEYS } from './constants';
-import type { ActiveSession, CompletedSession } from '@/types';
+import type { ActiveSession, CompletedSession, Tag } from '@/types';
 
 /**
  * Type-safe localStorage helpers for session persistence
@@ -80,4 +80,84 @@ export function generateSessionId(): string {
     return crypto.randomUUID();
   }
   return `${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
+}
+
+/**
+ * Update tags on the active session
+ */
+export function updateActiveSessionTags(tagIds: string[]): void {
+  const session = getActiveSession();
+  if (session) {
+    setActiveSession({ ...session, tagIds });
+  }
+}
+
+// ============================================================
+// Tag Storage Functions
+// ============================================================
+
+/**
+ * Get all tags from localStorage
+ */
+export function getTags(): Tag[] {
+  if (typeof window === 'undefined') return [];
+
+  try {
+    const data = localStorage.getItem(STORAGE_KEYS.TAGS);
+    if (!data) return [];
+    return JSON.parse(data) as Tag[];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Save all tags to localStorage (internal helper)
+ */
+function saveTags(tags: Tag[]): void {
+  if (typeof window === 'undefined') return;
+
+  try {
+    localStorage.setItem(STORAGE_KEYS.TAGS, JSON.stringify(tags));
+  } catch (error) {
+    console.error('Failed to save tags:', error);
+  }
+}
+
+/**
+ * Add a new tag
+ */
+export function addTag(tag: Tag): void {
+  const tags = getTags();
+  tags.push(tag);
+  saveTags(tags);
+}
+
+/**
+ * Update an existing tag by ID
+ */
+export function updateTag(updatedTag: Tag): void {
+  const tags = getTags();
+  const index = tags.findIndex((t) => t.id === updatedTag.id);
+  if (index !== -1) {
+    tags[index] = updatedTag;
+    saveTags(tags);
+  }
+}
+
+/**
+ * Delete a tag by ID
+ */
+export function deleteTag(id: string): void {
+  const tags = getTags();
+  const filtered = tags.filter((t) => t.id !== id);
+  saveTags(filtered);
+}
+
+/**
+ * Get a single tag by ID
+ */
+export function getTagById(id: string): Tag | undefined {
+  const tags = getTags();
+  return tags.find((t) => t.id === id);
 }

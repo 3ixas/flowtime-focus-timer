@@ -1,4 +1,13 @@
 /**
+ * Tag for categorizing focus sessions
+ */
+export interface Tag {
+  id: string;        // UUID
+  name: string;      // e.g., "Work", "Learning", "Deep Focus"
+  color: string;     // Hex color for visual distinction
+}
+
+/**
  * Active session stored in localStorage while timer is running
  */
 export interface ActiveSession {
@@ -6,6 +15,7 @@ export interface ActiveSession {
   startTime: string;    // ISO 8601 timestamp
   taskName: string;     // User-provided task name (can be empty)
   isBreak: boolean;     // true if this is a break session
+  tagIds: string[];     // Tag IDs assigned to this session
 }
 
 /**
@@ -17,6 +27,7 @@ export interface CompletedSession {
   duration: number;     // seconds
   breakDuration: number; // seconds
   timestamp: string;    // ISO 8601 - when session was completed
+  tagIds: string[];     // Tag IDs assigned to this session
 }
 
 /**

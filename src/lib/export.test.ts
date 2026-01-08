@@ -22,6 +22,7 @@ describe('Export Utilities', () => {
           duration: 1800, // 30 minutes
           breakDuration: 360, // 6 minutes
           timestamp: '2024-01-15T14:30:00.000Z',
+          tagIds: [],
         },
       ];
 
@@ -48,6 +49,7 @@ describe('Export Utilities', () => {
           duration: 3661, // 1 hour, 1 minute, 1 second
           breakDuration: 732, // 12 minutes
           timestamp: '2024-01-15T14:30:00.000Z',
+          tagIds: [],
         },
       ];
 
@@ -65,6 +67,7 @@ describe('Export Utilities', () => {
           duration: 600,
           breakDuration: 120,
           timestamp: '2024-01-15T14:30:00.000Z',
+          tagIds: [],
         },
       ];
 
@@ -81,6 +84,7 @@ describe('Export Utilities', () => {
           duration: 600,
           breakDuration: 120,
           timestamp: '2024-01-15T14:30:00.000Z',
+          tagIds: [],
         },
       ];
 
@@ -98,6 +102,7 @@ describe('Export Utilities', () => {
           duration: 600,
           breakDuration: 120,
           timestamp: '2024-01-15T14:30:00.000Z',
+          tagIds: [],
         },
       ];
 
@@ -115,6 +120,7 @@ describe('Export Utilities', () => {
           duration: 1800,
           breakDuration: 360,
           timestamp: '2024-01-15T10:00:00.000Z',
+          tagIds: [],
         },
         {
           id: 'test-2',
@@ -122,6 +128,7 @@ describe('Export Utilities', () => {
           duration: 2700,
           breakDuration: 540,
           timestamp: '2024-01-15T14:00:00.000Z',
+          tagIds: [],
         },
       ];
 
@@ -141,6 +148,7 @@ describe('Export Utilities', () => {
           duration: 45, // 45 seconds
           breakDuration: 0,
           timestamp: '2024-01-15T14:30:00.000Z',
+          tagIds: [],
         },
       ];
 
@@ -187,8 +195,9 @@ describe('Export Utilities', () => {
 
       downloadFile('test', 'my-file.csv', 'text/csv');
 
-      expect(capturedLink?.download).toBe('my-file.csv');
-      expect(capturedLink?.href).toBe('blob:test-url');
+      expect(capturedLink).not.toBeNull();
+      expect(capturedLink!.download).toBe('my-file.csv');
+      expect(capturedLink!.href).toBe('blob:test-url');
     });
   });
 
@@ -229,6 +238,7 @@ describe('Export Utilities', () => {
           duration: 600,
           breakDuration: 120,
           timestamp: '2024-01-15T14:30:00.000Z',
+          tagIds: [],
         },
       ];
 
@@ -247,6 +257,7 @@ describe('Export Utilities', () => {
           duration: 1800,
           breakDuration: 360,
           timestamp: '2024-01-15T14:30:00.000Z',
+          tagIds: [],
         },
       ];
 

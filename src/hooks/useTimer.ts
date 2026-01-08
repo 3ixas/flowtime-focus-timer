@@ -91,6 +91,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     id: string;
     taskName: string;
     focusDuration: number;
+    tagIds: string[];
   } | null>(null);
 
   // Recovery state
@@ -121,6 +122,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
       duration: pendingSession.focusDuration,
       breakDuration: actualBreakDuration,
       timestamp: new Date().toISOString(),
+      tagIds: pendingSession.tagIds,
     };
 
     addToSessionHistory(completedSession);
@@ -210,6 +212,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
       startTime: new Date().toISOString(),
       taskName: '',
       isBreak: false,
+      tagIds: [],
     };
 
     setActiveSession(newSession);
@@ -238,6 +241,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
       id: activeSession?.id || generateSessionId(),
       taskName: taskName,
       focusDuration: finalSeconds,
+      tagIds: activeSession?.tagIds || [],
     });
 
     // Clear active session from localStorage (session is now "ended", not "active")
@@ -326,6 +330,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
       startTime: new Date().toISOString(),
       taskName: '',
       isBreak: false,
+      tagIds: [],
     };
 
     setActiveSession(newSession);
@@ -413,6 +418,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
       id: session.id,
       taskName: session.taskName,
       focusDuration: recoveredElapsed,
+      tagIds: session.tagIds || [],
     });
 
     // Clear active session from localStorage
