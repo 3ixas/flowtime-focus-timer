@@ -13,6 +13,7 @@ export default defineConfig({
     hookTimeout: 30000,
     isolate: false,
     fileParallelism: false,
+    pool: 'forks', // Use forks instead of threads to avoid worker timeout issues
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
