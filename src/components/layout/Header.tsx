@@ -43,8 +43,8 @@ export function Header() {
               isHistoryPage ? 'text-foreground bg-white/[0.06]' : ''
             }`}
           >
-            <Link href="/history">
-              <BarChart3 className="w-4 h-4" />
+            <Link href="/history" aria-label="View session history">
+              <BarChart3 className="w-4 h-4" aria-hidden="true" />
               <span className="hidden sm:inline">History</span>
             </Link>
           </Button>
@@ -56,8 +56,9 @@ export function Header() {
             onClick={handleShowShortcuts}
             className="text-foreground-muted hover:text-foreground gap-1.5"
             title="Keyboard shortcuts (?)"
+            aria-label="Show keyboard shortcuts"
           >
-            <Keyboard className="w-4 h-4" />
+            <Keyboard className="w-4 h-4" aria-hidden="true" />
             <span className="hidden sm:inline text-xs opacity-70">?</span>
           </Button>
 
@@ -68,9 +69,9 @@ export function Header() {
             onClick={() => setDrawerOpen(true)}
             className="text-foreground-muted hover:text-foreground gap-1.5"
           >
-            <HelpCircle className="w-4 h-4" />
-            <span className="hidden sm:inline">What is Flowtime?</span>
-            <span className="sm:hidden">Help</span>
+            <HelpCircle className="w-4 h-4" aria-hidden="true" />
+            <span className="sr-only sm:not-sr-only">What is Flowtime?</span>
+            <span className="sm:hidden" aria-hidden="true">Help</span>
           </Button>
         </div>
       </nav>
