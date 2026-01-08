@@ -3,6 +3,8 @@
 import { ChevronDown } from 'lucide-react';
 import type { CompletedSession } from '@/types';
 import { formatDurationShort, formatRelativeDate } from '@/lib/stats';
+import { getTagById } from '@/lib/storage';
+import { TagBadge } from '@/components/tags';
 
 interface SessionCardProps {
   session: CompletedSession;
@@ -20,6 +22,11 @@ export function SessionCard({ session, isExpanded, onToggle }: SessionCardProps)
   const timestampDisplay = formatRelativeDate(session.timestamp);
   const breakDisplay = formatDurationShort(session.breakDuration);
 
+  // Resolve tag IDs to tag objects (filtering out deleted tags)
+  const sessionTags = (session.tagIds || [])
+    .map((id) => getTagById(id))
+    .filter((tag): tag is NonNullable<typeof tag> => tag !== undefined);
+
   return (
     <div
       className={`bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-white/[0.06] rounded-xl overflow-hidden transition-all duration-200 ease-expo-out ${
@@ -33,10 +40,17 @@ export function SessionCard({ session, isExpanded, onToggle }: SessionCardProps)
         aria-expanded={isExpanded}
         aria-controls={`session-details-${session.id}`}
       >
-        {/* Task name */}
+        {/* Task name and tags */}
         <div className="flex-1 min-w-0">
           <p className="text-foreground font-medium truncate">{displayName}</p>
           <p className="text-xs text-foreground-muted">{timestampDisplay}</p>
+          {sessionTags.length > 0 && (
+            <div className="flex flex-wrap gap-1 mt-1.5">
+              {sessionTags.map((tag) => (
+                <TagBadge key={tag.id} tag={tag} size="sm" />
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Duration */}
