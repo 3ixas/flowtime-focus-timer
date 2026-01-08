@@ -1,15 +1,5 @@
 # Flowtime Focus Timer - Claude Development Guide
 
-## About the Developer
-I'm a junior software engineer with limited coding experience, looking to continuously learn and become more technical. When making changes, please explain:
-- **Why** we're making architectural decisions
-- **What** patterns or techniques are being used
-- **How** the pieces fit together
-
-This project is both a product build and a learning journey.
-
----
-
 ## Project Goal
 Build a web-based Flowtime Technique timer that lets users track focus sessions with up-counting timer, automatic break calculation (work time ÷ 5), and session history—all without user accounts.
 
