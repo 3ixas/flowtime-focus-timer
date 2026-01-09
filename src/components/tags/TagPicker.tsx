@@ -165,10 +165,11 @@ export function TagPicker({
                             </svg>
                           )}
                         </span>
-                        {/* Color indicator */}
+                        {/* Color indicator - decorative, tag name provides accessible info */}
                         <span
                           className="w-3 h-3 rounded-full"
                           style={{ backgroundColor: tag.color }}
+                          aria-hidden="true"
                         />
                         {/* Tag name */}
                         <span className="text-foreground">{tag.name}</span>

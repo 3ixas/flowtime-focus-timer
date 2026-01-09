@@ -37,6 +37,8 @@ export function TagBadge({
         ${sizeClasses[size]}
       `}
       style={{ borderLeftColor: tag.color }}
+      role="status"
+      aria-label={`Tag: ${tag.name}`}
     >
       <span className="truncate max-w-[120px]">{tag.name}</span>
       {removable && onRemove && (
