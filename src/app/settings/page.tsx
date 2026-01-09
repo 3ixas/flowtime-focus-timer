@@ -1,0 +1,55 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { ArrowLeft } from 'lucide-react';
+import { Header } from '@/components/layout/Header';
+import { BackgroundLayers } from '@/components/hero/BackgroundLayers';
+import { BreakRatioSelector } from '@/components/settings/BreakRatioSelector';
+
+export const metadata: Metadata = {
+  title: 'Settings | Flowtime Focus Timer',
+  description: 'Customize your Flowtime Focus Timer preferences.',
+};
+
+export default function SettingsPage() {
+  return (
+    <main className="relative min-h-screen">
+      <BackgroundLayers />
+      <Header />
+
+      {/* Page content */}
+      <section className="pt-24 pb-12 px-4">
+        <div className="w-full max-w-md mx-auto">
+          {/* Back link */}
+          <Link
+            href="/"
+            className="
+              inline-flex items-center gap-1.5 text-sm text-foreground-muted
+              hover:text-foreground transition-colors duration-200 mb-6
+              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded
+            "
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back to Timer
+          </Link>
+
+          {/* Page header */}
+          <div className="mb-8 animate-in fade-in slide-in-from-bottom-4 duration-500 motion-reduce:animate-none">
+            <h1 className="text-3xl sm:text-4xl font-semibold text-gradient mb-2">
+              Settings
+            </h1>
+            <p className="text-foreground-muted">
+              Customize your focus timer experience.
+            </p>
+          </div>
+
+          {/* Settings content */}
+          <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 delay-150 motion-reduce:animate-none">
+            <div className="bg-gradient-to-b from-white/[0.08] to-white/[0.02] border border-white/[0.06] rounded-2xl p-6 shadow-card">
+              <BreakRatioSelector />
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}
