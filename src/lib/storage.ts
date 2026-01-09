@@ -3,6 +3,7 @@ import {
   DEFAULT_BREAK_RATIO,
   DEFAULT_AUDIO_VOLUME,
   DEFAULT_NOTIFICATIONS_ENABLED,
+  MAX_HISTORY_SESSIONS,
 } from './constants';
 import type { ActiveSession, CompletedSession, Tag, UserSettings } from '@/types';
 
@@ -69,7 +70,7 @@ export function addToSessionHistory(session: CompletedSession): void {
     // Add new session at the beginning
     history.unshift(session);
     // Keep only the most recent MAX_HISTORY_SESSIONS
-    const trimmed = history.slice(0, 1000);
+    const trimmed = history.slice(0, MAX_HISTORY_SESSIONS);
     localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(trimmed));
   } catch (error) {
     console.error('Failed to save session to history:', error);
