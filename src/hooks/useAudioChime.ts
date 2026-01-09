@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { getAudioVolume } from '@/lib/storage';
 
 const MUTE_STORAGE_KEY = 'flowtime_audio_muted';
 const AUDIO_FILE_PATH = '/audio/break-complete.mp3';
@@ -16,8 +17,10 @@ interface UseAudioChimeReturn {
 /**
  * Creates a pleasant bell-like chime using Web Audio API synthesis
  * This provides a fallback when no audio file is available
+ * @param audioContext - The Web Audio API context
+ * @param volume - Volume level from 0 to 1 (defaults to 0.7)
  */
-function createSynthesizedChime(audioContext: AudioContext): void {
+function createSynthesizedChime(audioContext: AudioContext, volume: number = 0.7): void {
   const now = audioContext.currentTime;
 
   // Create two oscillators for a richer sound (fundamental + harmonic)
@@ -33,8 +36,9 @@ function createSynthesizedChime(audioContext: AudioContext): void {
   osc2.type = 'sine';
 
   // Volume envelope - quick attack, gradual decay (bell-like)
+  // Scale by user's volume setting
   gainNode.gain.setValueAtTime(0, now);
-  gainNode.gain.linearRampToValueAtTime(0.3, now + 0.01); // Quick attack
+  gainNode.gain.linearRampToValueAtTime(0.3 * volume, now + 0.01); // Quick attack
   gainNode.gain.exponentialRampToValueAtTime(0.01, now + 1.5); // Gradual decay
 
   // Connect the audio graph
@@ -146,12 +150,12 @@ export function useAudioChime(): UseAudioChimeReturn {
   }, [getAudioContext]);
 
   // Play the MP3 buffer through Web Audio API
-  const playAudioBuffer = useCallback((ctx: AudioContext, buffer: AudioBuffer) => {
+  const playAudioBuffer = useCallback((ctx: AudioContext, buffer: AudioBuffer, volume: number) => {
     const source = ctx.createBufferSource();
     const gainNode = ctx.createGain();
 
     source.buffer = buffer;
-    gainNode.gain.setValueAtTime(0.7, ctx.currentTime); // Slightly reduce volume
+    gainNode.gain.setValueAtTime(volume, ctx.currentTime);
 
     source.connect(gainNode);
     gainNode.connect(ctx.destination);
@@ -170,13 +174,16 @@ export function useAudioChime(): UseAudioChimeReturn {
       await ctx.resume();
     }
 
+    // Get user's volume setting (0-100) and convert to 0-1 range
+    const volume = getAudioVolume() / 100;
+
     // Try to play the MP3 file first
     const buffer = await loadAudioFile(ctx);
     if (buffer) {
-      playAudioBuffer(ctx, buffer);
+      playAudioBuffer(ctx, buffer, volume);
     } else {
       // Fall back to synthesized chime
-      createSynthesizedChime(ctx);
+      createSynthesizedChime(ctx, volume);
     }
   }, [isMuted, getAudioContext, loadAudioFile, playAudioBuffer]);
 
