@@ -40,6 +40,16 @@ export const BREAK_RATIO_OPTIONS = [3, 4, 5, 6, 7, 8] as const;
 export const BREAK_RATIO = DEFAULT_BREAK_RATIO;
 
 /**
+ * Default audio volume for break chime (0-100)
+ */
+export const DEFAULT_AUDIO_VOLUME = 70;
+
+/**
+ * Default notifications enabled state
+ */
+export const DEFAULT_NOTIFICATIONS_ENABLED = true;
+
+/**
  * Maximum sessions to store in history (auto-prune older)
  */
 export const MAX_HISTORY_SESSIONS = 1000;

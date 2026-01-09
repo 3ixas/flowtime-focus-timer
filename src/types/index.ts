@@ -75,4 +75,8 @@ export interface ChartDataPoint {
 export interface UserSettings {
   /** Break calculation ratio (work time ÷ ratio = break time). Default: 5 */
   breakRatio: number;
+  /** Audio volume for break chime (0-100). Default: 70 */
+  audioVolume: number;
+  /** Whether browser notifications are enabled. Default: true */
+  notificationsEnabled: boolean;
 }

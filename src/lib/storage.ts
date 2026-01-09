@@ -1,4 +1,9 @@
-import { STORAGE_KEYS, DEFAULT_BREAK_RATIO } from './constants';
+import {
+  STORAGE_KEYS,
+  DEFAULT_BREAK_RATIO,
+  DEFAULT_AUDIO_VOLUME,
+  DEFAULT_NOTIFICATIONS_ENABLED,
+} from './constants';
 import type { ActiveSession, CompletedSession, Tag, UserSettings } from '@/types';
 
 /**
@@ -171,22 +176,30 @@ export function getTagById(id: string): Tag | undefined {
  * Returns default values if no settings are stored
  */
 export function getSettings(): UserSettings {
+  const defaults: UserSettings = {
+    breakRatio: DEFAULT_BREAK_RATIO,
+    audioVolume: DEFAULT_AUDIO_VOLUME,
+    notificationsEnabled: DEFAULT_NOTIFICATIONS_ENABLED,
+  };
+
   if (typeof window === 'undefined') {
-    return { breakRatio: DEFAULT_BREAK_RATIO };
+    return defaults;
   }
 
   try {
     const data = localStorage.getItem(STORAGE_KEYS.SETTINGS);
     if (!data) {
-      return { breakRatio: DEFAULT_BREAK_RATIO };
+      return defaults;
     }
     const settings = JSON.parse(data) as Partial<UserSettings>;
     // Merge with defaults to handle missing fields
     return {
       breakRatio: settings.breakRatio ?? DEFAULT_BREAK_RATIO,
+      audioVolume: settings.audioVolume ?? DEFAULT_AUDIO_VOLUME,
+      notificationsEnabled: settings.notificationsEnabled ?? DEFAULT_NOTIFICATIONS_ENABLED,
     };
   } catch {
-    return { breakRatio: DEFAULT_BREAK_RATIO };
+    return defaults;
   }
 }
 
@@ -217,4 +230,36 @@ export function setBreakRatio(ratio: number): void {
  */
 export function getBreakRatio(): number {
   return getSettings().breakRatio;
+}
+
+/**
+ * Update the audio volume setting
+ */
+export function setAudioVolume(volume: number): void {
+  const settings = getSettings();
+  settings.audioVolume = volume;
+  saveSettings(settings);
+}
+
+/**
+ * Get just the audio volume (convenience function)
+ */
+export function getAudioVolume(): number {
+  return getSettings().audioVolume;
+}
+
+/**
+ * Update the notifications enabled setting
+ */
+export function setNotificationsEnabled(enabled: boolean): void {
+  const settings = getSettings();
+  settings.notificationsEnabled = enabled;
+  saveSettings(settings);
+}
+
+/**
+ * Get just the notifications enabled state (convenience function)
+ */
+export function getNotificationsEnabled(): boolean {
+  return getSettings().notificationsEnabled;
 }
