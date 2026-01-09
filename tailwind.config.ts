@@ -98,7 +98,8 @@ const config: Config = {
   		animation: {
   			'float-slow': 'float 10s ease-in-out infinite',
   			'float-medium': 'float 8s ease-in-out infinite',
-  			'pulse-glow': 'pulse-glow 4s ease-in-out infinite'
+  			'pulse-glow': 'pulse-glow 4s ease-in-out infinite',
+  			'celebrate-pulse': 'celebrate-pulse 1.5s ease-out forwards'
   		},
   		keyframes: {
   			float: {
@@ -115,6 +116,20 @@ const config: Config = {
   				},
   				'50%': {
   					opacity: '0.15'
+  				}
+  			},
+  			'celebrate-pulse': {
+  				'0%': {
+  					boxShadow: '0 0 0 0 rgba(94, 106, 210, 0.5)',
+  					opacity: '1'
+  				},
+  				'50%': {
+  					boxShadow: '0 0 40px 20px rgba(94, 106, 210, 0.3)',
+  					opacity: '1'
+  				},
+  				'100%': {
+  					boxShadow: '0 0 0 0 rgba(94, 106, 210, 0)',
+  					opacity: '0'
   				}
   			}
   		},

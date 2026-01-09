@@ -4,6 +4,7 @@ import { useState, useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { DurationEditor } from './DurationEditor';
 import { NotesInput } from './NotesInput';
+import { CelebrationEffect } from './CelebrationEffect';
 import type { BreakCalculation } from '@/types';
 
 interface BreakResultsScreenProps {
@@ -66,8 +67,9 @@ export function BreakResultsScreen({
   };
 
   return (
-    <div className="flex flex-col items-center gap-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      {/* Task name if provided */}
+    <CelebrationEffect>
+      <div className="flex flex-col items-center gap-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+        {/* Task name if provided */}
       {taskName && (
         <p className="text-sm text-foreground-muted uppercase tracking-widest">
           {taskName}
@@ -127,14 +129,15 @@ export function BreakResultsScreen({
         </Button>
       </div>
 
-      {/* Subtle glow effect */}
-      <div
-        className="absolute inset-0 -z-10 blur-3xl opacity-15 motion-reduce:opacity-10"
-        style={{
-          background: 'radial-gradient(circle at center, rgba(94, 106, 210, 0.3) 0%, transparent 60%)',
-        }}
-        aria-hidden="true"
-      />
-    </div>
+        {/* Subtle glow effect */}
+        <div
+          className="absolute inset-0 -z-10 blur-3xl opacity-15 motion-reduce:opacity-10"
+          style={{
+            background: 'radial-gradient(circle at center, rgba(94, 106, 210, 0.3) 0%, transparent 60%)',
+          }}
+          aria-hidden="true"
+        />
+      </div>
+    </CelebrationEffect>
   );
 }
