@@ -40,12 +40,12 @@ export function Header() {
             variant="ghost"
             size="sm"
             asChild
-            className={`text-foreground-muted hover:text-foreground gap-1.5 ${
+            className={`text-foreground-muted hover:text-foreground gap-1.5 group ${
               isHistoryPage ? 'text-foreground bg-white/[0.06]' : ''
             }`}
           >
             <Link href="/history" aria-label="View session history">
-              <BarChart3 className="w-4 h-4" aria-hidden="true" />
+              <BarChart3 className="w-4 h-4 transition-transform duration-200 group-hover:scale-110 motion-reduce:transform-none" aria-hidden="true" />
               <span className="hidden sm:inline">History</span>
             </Link>
           </Button>
@@ -55,12 +55,12 @@ export function Header() {
             variant="ghost"
             size="sm"
             asChild
-            className={`text-foreground-muted hover:text-foreground gap-1.5 ${
+            className={`text-foreground-muted hover:text-foreground gap-1.5 group ${
               isSettingsPage ? 'text-foreground bg-white/[0.06]' : ''
             }`}
           >
             <Link href="/settings" aria-label="Settings">
-              <Settings className="w-4 h-4" aria-hidden="true" />
+              <Settings className="w-4 h-4 transition-transform duration-200 group-hover:scale-110 group-hover:rotate-45 motion-reduce:transform-none" aria-hidden="true" />
               <span className="hidden sm:inline">Settings</span>
             </Link>
           </Button>
@@ -70,11 +70,11 @@ export function Header() {
             variant="ghost"
             size="sm"
             onClick={handleShowShortcuts}
-            className="text-foreground-muted hover:text-foreground gap-1.5"
+            className="text-foreground-muted hover:text-foreground gap-1.5 group"
             title="Keyboard shortcuts (?)"
             aria-label="Show keyboard shortcuts"
           >
-            <Keyboard className="w-4 h-4" aria-hidden="true" />
+            <Keyboard className="w-4 h-4 transition-transform duration-200 group-hover:scale-110 motion-reduce:transform-none" aria-hidden="true" />
             <span className="hidden sm:inline text-xs opacity-70">?</span>
           </Button>
 
@@ -83,9 +83,9 @@ export function Header() {
             variant="ghost"
             size="sm"
             onClick={() => setDrawerOpen(true)}
-            className="text-foreground-muted hover:text-foreground gap-1.5"
+            className="text-foreground-muted hover:text-foreground gap-1.5 group"
           >
-            <HelpCircle className="w-4 h-4" aria-hidden="true" />
+            <HelpCircle className="w-4 h-4 transition-transform duration-200 group-hover:scale-110 motion-reduce:transform-none" aria-hidden="true" />
             <span className="sr-only sm:not-sr-only">What is Flowtime?</span>
             <span className="sm:hidden" aria-hidden="true">Help</span>
           </Button>
