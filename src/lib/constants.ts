@@ -5,6 +5,7 @@ export const STORAGE_KEYS = {
   ACTIVE_SESSION: 'flowtime_active_session',
   HISTORY: 'flowtime_history',
   TAGS: 'flowtime_tags',
+  SETTINGS: 'flowtime_settings',
 } as const;
 
 /**
@@ -23,9 +24,20 @@ export const TAG_COLORS = [
 ] as const;
 
 /**
- * Break calculation ratio (work time ÷ BREAK_RATIO = break time)
+ * Default break calculation ratio (work time ÷ ratio = break time)
  */
-export const BREAK_RATIO = 5;
+export const DEFAULT_BREAK_RATIO = 5;
+
+/**
+ * Available break ratio options for the settings UI
+ * Lower = longer breaks, Higher = shorter breaks
+ */
+export const BREAK_RATIO_OPTIONS = [3, 4, 5, 6, 7, 8] as const;
+
+/**
+ * @deprecated Use DEFAULT_BREAK_RATIO instead
+ */
+export const BREAK_RATIO = DEFAULT_BREAK_RATIO;
 
 /**
  * Maximum sessions to store in history (auto-prune older)

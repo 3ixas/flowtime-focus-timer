@@ -68,3 +68,11 @@ export interface ChartDataPoint {
   /** The date this data point represents */
   date: Date;
 }
+
+/**
+ * User preferences stored in localStorage
+ */
+export interface UserSettings {
+  /** Break calculation ratio (work time ÷ ratio = break time). Default: 5 */
+  breakRatio: number;
+}
