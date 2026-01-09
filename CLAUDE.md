@@ -440,3 +440,35 @@ Let's build something beautiful.
 - Added Settings link between History and Keyboard shortcuts
 - Used same `isSettingsPage` pattern for active state highlighting
 - Lucide `Settings` icon (gear) is universally recognized
+
+### Sprint 5: Delight & Polish
+
+**Volume Slider Component**
+- Web Audio API `GainNode.gain` uses 0-1 range, but UI slider uses 0-100 for user friendliness
+- Preview button plays chime at current slider value for instant feedback
+- Reuses audio loading logic from `useAudioChime` but with volume parameter
+- Mute detection: when volume is 0, preview button is disabled and helper text changes
+
+**Settings Consolidation**
+- Organized into sections: Timer (break ratio), Sound (volume), Notifications (toggle)
+- Each section gets its own card with section header for visual hierarchy
+- Staggered animation delays (150ms, 300ms, 450ms) create cascading reveal effect
+- Used existing notification hook's `toggleEnabled` rather than migrating to new storage
+
+**Celebration Animation**
+- CSS keyframes defined in Tailwind config alongside existing animations
+- `animation-fill-mode: forwards` ensures animation ends at final keyframe (invisible)
+- `boxShadow` animation creates expanding glow ring effect using accent color
+- `CelebrationEffect` wrapper component makes it reusable (though only used once now)
+
+**Button Micro-interactions**
+- Added `hover:scale-[1.02]` for subtle lift effect on hover
+- Primary buttons get enhanced glow shadow on hover for extra delight
+- Combined with existing `active:scale-[0.98]` creates satisfying click feedback
+- `motion-reduce:transform-none` on base class respects accessibility preferences
+
+**Icon Hover Effects**
+- `group` class on parent + `group-hover:` on child enables parent-triggered hover
+- Settings icon gets special `rotate-45` treatment (like a gear turning)
+- Consistent `duration-200` keeps animations snappy per design system
+- Each icon maintains independent transform without affecting siblings

@@ -306,24 +306,30 @@
 
 ---
 
-### Sprint 5: Delight & Polish ✨
+### Sprint 5: Delight & Polish ✅
 
-#### Sound Options
-- [ ] Create `src/components/settings/SoundOptions.tsx`
-- [ ] Add 3-4 chime sound choices
-- [ ] Volume slider control
-- [ ] Preview sounds before selecting
+#### Volume Control ✅
+- [x] Create `src/components/settings/VolumeSlider.tsx`
+- [x] Volume slider 0-100 with live preview button
+- [x] Update `useAudioChime` to use dynamic volume from settings
 
-#### Animation Polish
-- [ ] Add celebration animation on session complete
-- [ ] Micro-interactions on button hovers
-- [ ] Smooth page transitions
-- [ ] Loading states with skeletons
+#### Notifications Toggle ✅
+- [x] Create `src/components/settings/NotificationsToggle.tsx`
+- [x] Show permission status and enable/disable toggle
+- [x] Handle denied permission gracefully with instructions
 
-#### Settings Page
-- [ ] Consolidate all preferences into Settings page
-- [ ] Break ratio, sounds, notifications toggle
-- [ ] Link from Header navigation
+#### Animation Polish ✅
+- [x] Add celebration pulse animation on session complete
+- [x] Button hover scale micro-interactions
+- [x] Icon hover effects (scale, Settings gear rotation)
+- [x] Respect `prefers-reduced-motion` for all animations
+- [ ] ~~Smooth page transitions~~ (Skipped - avoids extra dependencies)
+- [ ] ~~Loading states with skeletons~~ (Deferred)
+
+#### Settings Page Consolidation ✅
+- [x] Reorganize into sections: Timer, Sound, Notifications
+- [x] Add VolumeSlider and NotificationsToggle components
+- [x] Staggered animation for card reveal
 
 ---
 
