@@ -6,7 +6,7 @@ import { MetricCard } from './MetricCard';
 import {
   formatDurationShort,
   getMonthlyData,
-  getAllTimeData,
+  getYearlyData,
 } from '@/lib/stats';
 import { TimeRangeToggle, type TimeRange } from '../analytics/TimeRangeToggle';
 import { FocusChart } from '../analytics/FocusChart';
@@ -82,8 +82,8 @@ export function MetricsDashboard({
         return weeklyToChartData(weeklyData);
       case 'month':
         return getMonthlyData(sessions);
-      case 'all':
-        return getAllTimeData(sessions);
+      case 'year':
+        return getYearlyData(sessions);
       default:
         return weeklyToChartData(weeklyData);
     }

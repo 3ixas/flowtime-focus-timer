@@ -31,7 +31,7 @@ export function FocusChart({ data, timeRange }: FocusChartProps) {
       ? 'This Week'
       : timeRange === 'month'
         ? 'Last 30 Days'
-        : 'Last 12 Weeks';
+        : 'Last 12 Months';
 
   // Determine if we should show all labels or skip some (for dense data)
   const showAllLabels = data.length <= 12;
@@ -53,13 +53,13 @@ export function FocusChart({ data, timeRange }: FocusChartProps) {
         {data.map((point, index) => {
           const heightPercent = (point.duration / maxDuration) * 100;
           const isToday = point.date.toDateString() === todayStr;
-          const isCurrentWeek =
-            timeRange === 'all' &&
-            point.date.toDateString() ===
-              getStartOfWeek(new Date()).toDateString();
+          const isCurrentMonth =
+            timeRange === 'year' &&
+            point.date.getMonth() === new Date().getMonth() &&
+            point.date.getFullYear() === new Date().getFullYear();
           const isHovered = hoveredIndex === index;
           const hasData = point.duration > 0;
-          const shouldHighlight = isToday || isCurrentWeek;
+          const shouldHighlight = isToday || isCurrentMonth;
           const showLabel = showAllLabels || index % labelInterval === 0;
 
           return (

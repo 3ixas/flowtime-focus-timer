@@ -216,51 +216,47 @@ export function getMonthlyData(sessions: CompletedSession[]): ChartDataPoint[] {
 }
 
 /**
- * Get all-time focus data grouped by week
- * Shows the last 12 weeks of data
+ * Get yearly focus data grouped by month
+ * Shows the last 12 months of data
  * @param sessions - Array of completed sessions
- * @returns Array of up to 12 data points (one per week)
+ * @returns Array of 12 data points (one per month)
  */
-export function getAllTimeData(sessions: CompletedSession[]): ChartDataPoint[] {
+export function getYearlyData(sessions: CompletedSession[]): ChartDataPoint[] {
   const today = new Date();
-  const startOfCurrentWeek = getStartOfWeek(today);
 
-  // Create 12 weeks of buckets
-  const weeklyData: ChartDataPoint[] = [];
+  // Create 12 months of buckets (current month at index 11, 11 months ago at index 0)
+  const monthlyData: ChartDataPoint[] = [];
   for (let i = 11; i >= 0; i--) {
-    const weekStart = new Date(startOfCurrentWeek);
-    weekStart.setDate(weekStart.getDate() - i * 7);
+    const monthDate = new Date(today.getFullYear(), today.getMonth() - i, 1);
 
-    // Format label as "Jan 1" (start of week)
-    const label = weekStart.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-    });
+    // Format label as "Jan", "Feb", etc.
+    const label = monthDate.toLocaleDateString('en-US', { month: 'short' });
 
-    weeklyData.push({
+    monthlyData.push({
       label,
       duration: 0,
-      date: weekStart,
+      date: monthDate,
     });
   }
 
-  // Sum durations for each week
+  // Sum durations for each month
   sessions.forEach((session) => {
     const sessionDate = new Date(session.timestamp);
+    const sessionMonth = sessionDate.getMonth();
+    const sessionYear = sessionDate.getFullYear();
 
-    const weekIndex = weeklyData.findIndex((w) => {
-      const weekStart = w.date;
-      const weekEnd = new Date(weekStart);
-      weekEnd.setDate(weekEnd.getDate() + 7);
-      return sessionDate >= weekStart && sessionDate < weekEnd;
+    const monthIndex = monthlyData.findIndex((m) => {
+      return (
+        m.date.getMonth() === sessionMonth && m.date.getFullYear() === sessionYear
+      );
     });
 
-    if (weekIndex !== -1) {
-      weeklyData[weekIndex].duration += session.duration;
+    if (monthIndex !== -1) {
+      monthlyData[monthIndex].duration += session.duration;
     }
   });
 
-  return weeklyData;
+  return monthlyData;
 }
 
 // ============================================================

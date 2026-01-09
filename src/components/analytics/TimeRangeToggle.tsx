@@ -1,6 +1,6 @@
 'use client';
 
-export type TimeRange = 'week' | 'month' | 'all';
+export type TimeRange = 'week' | 'month' | 'year';
 
 interface TimeRangeToggleProps {
   /** Currently selected time range */
@@ -12,7 +12,7 @@ interface TimeRangeToggleProps {
 const options: { value: TimeRange; label: string }[] = [
   { value: 'week', label: 'Week' },
   { value: 'month', label: 'Month' },
-  { value: 'all', label: 'All Time' },
+  { value: 'year', label: 'Year' },
 ];
 
 /**
