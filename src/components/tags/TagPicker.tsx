@@ -114,7 +114,7 @@ export function TagPicker({
           <div
             className="
               absolute z-50 top-full left-0 right-0 mt-1
-              bg-surface border border-white/10 rounded-lg
+              bg-[#1a1a1b] border border-white/10 rounded-lg
               shadow-lg overflow-hidden
             "
           >
