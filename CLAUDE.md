@@ -472,3 +472,36 @@ Let's build something beautiful.
 - Settings icon gets special `rotate-45` treatment (like a gear turning)
 - Consistent `duration-200` keeps animations snappy per design system
 - Each icon maintains independent transform without affecting siblings
+
+### Portfolio Review: Code Quality & Documentation
+
+**Dead Code Detection**
+- Lint errors for unused functions (`getStartOfWeek`) indicated leftover code from refactoring
+- When moving utility functions to centralized files (like `stats.ts`), remove duplicates from component files
+- Run `npm run lint` regularly to catch dead code early
+
+**Magic Numbers → Constants**
+- Hardcoded values like `1000` in `history.slice(0, 1000)` should use constants
+- Pattern: Define constants in `constants.ts`, import where needed for consistency
+- Makes code self-documenting and ensures single source of truth
+
+**Timezone-Safe Date Formatting**
+- `toISOString().split('T')[0]` converts to UTC, causing dates to shift near midnight
+- `toLocaleDateString('en-CA')` returns `YYYY-MM-DD` format in local timezone
+- Critical for heatmaps and any date-keyed aggregation where "today" must match user's local date
+
+**UUID Fallback Pattern**
+- `crypto.randomUUID()` not available in all environments (older Safari, some SSR contexts)
+- `generateSessionId()` utility provides fallback: `Date.now().toString(36) + Math.random().toString(36).slice(2)`
+- Reuse the same fallback pattern across codebase for consistency
+
+**Accessibility for Decorative Elements**
+- Decorative elements (color dots, visual indicators) need `aria-hidden="true"`
+- When visible text is nearby, screen readers don't need duplicate information
+- Use `role="status"` for status badges that convey state information
+
+**README Best Practices for Portfolio**
+- Architecture highlights showcase technical depth (timestamp-diffing, state machines)
+- Accurate test counts demonstrate testing discipline (verify with actual `npm test` output)
+- Project structure trees help reviewers navigate the codebase
+- Link to live demo immediately establishes the project works

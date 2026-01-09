@@ -342,3 +342,37 @@
 - [ ] Test PWA installation flow on Chrome, Safari, Firefox
 - [ ] Cross-browser testing
 - [ ] Mobile responsiveness audit
+
+---
+
+## Portfolio Review ✅
+
+> Comprehensive cleanup to make the project portfolio-ready (completed January 2026)
+
+### Code Quality Fixes ✅
+- [x] Remove unused `getStartOfWeek()` function from FocusChart.tsx (lint error)
+- [x] Use `MAX_HISTORY_SESSIONS` constant instead of hardcoded `1000` in storage.ts
+- [x] Fix duplicate threshold constant in useTimer.ts (use `SESSION_RECOVERY_THRESHOLD_MS`)
+- [x] Fix timezone bug in heatmap (`toISOString()` → `toLocaleDateString('en-CA')`)
+- [x] Add UUID fallback in TagManager using `generateSessionId()`
+
+### Accessibility Polish ✅
+- [x] Add `role="status"` and `aria-label` to TagBadge component
+- [x] Add `aria-hidden="true"` to decorative color indicators in TagPicker
+
+### Documentation ✅
+- [x] Create comprehensive README.md (192 lines)
+  - Features overview with categorized sections
+  - Tech stack table
+  - Architecture highlights (timestamp-diffing, state machine, localStorage schema)
+  - Getting started guide
+  - Testing section with test counts per module
+  - Accessibility documentation
+  - Design system overview
+  - Project structure tree
+
+### Verification ✅
+- [x] ESLint: 0 errors, 0 warnings
+- [x] TypeScript: compiles cleanly
+- [x] Tests: 189/189 passing
+- [x] Build: production build succeeds
