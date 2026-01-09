@@ -3,6 +3,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { getBreakRatio } from '@/lib/storage';
+import { DEFAULT_BREAK_RATIO } from '@/lib/constants';
 
 interface DurationEditorProps {
   initialMinutes: number;
@@ -20,17 +22,19 @@ export function DurationEditor({
   onCancel,
 }: DurationEditorProps) {
   const [minutes, setMinutes] = useState(initialMinutes.toString());
+  const [breakRatio, setBreakRatio] = useState(DEFAULT_BREAK_RATIO);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Focus input on mount
+  // Load break ratio and focus input on mount
   useEffect(() => {
+    setBreakRatio(getBreakRatio());
     inputRef.current?.focus();
     inputRef.current?.select();
   }, []);
 
-  // Calculate break time from current input
+  // Calculate break time from current input using user's ratio
   const numericMinutes = parseInt(minutes, 10) || 0;
-  const calculatedBreak = Math.ceil(numericMinutes / 5);
+  const calculatedBreak = Math.ceil(numericMinutes / breakRatio);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
