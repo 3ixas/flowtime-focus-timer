@@ -287,10 +287,19 @@
 - [ ] Store preference in localStorage
 - [ ] Update useTimer to use custom ratio
 
-#### Session Notes
-- [ ] Add `notes` field to CompletedSession type
-- [ ] Add optional notes input after session ends
-- [ ] Display notes in SessionCard expanded view
+#### Session Notes ✅
+- [x] Add `notes` field to CompletedSession type
+- [x] Add optional notes input after session ends
+- [x] Display notes in SessionCard expanded view
+
+#### UI Polish (Post-Testing Fixes) ✅
+- [x] Fix TagPicker dropdown transparency (use solid `bg-[#1a1a1b]`)
+- [x] Fix TagManager modal transparency (increase backdrop to 80%, solid modal bg)
+- [x] Fix Header z-index overlap with dropdowns (increase to z-[60])
+- [x] Change "All Time" to "Year" (12 months) - more intuitive time range
+- [x] Replace `getAllTimeData()` with `getYearlyData()` in stats.ts
+- [x] Group sessions by date in SessionList (TODAY, YESTERDAY, formatted dates)
+- [x] Fix SessionList filter dropdown transparency
 
 ---
 

@@ -1,0 +1,31 @@
+{
+  // Exclude node_modules from file watching (prevents I/O overload)
+  "files.watcherExclude": {
+    "**/node_modules/**": true,
+    "**/.next/**": true
+  },
+
+  // Exclude from search
+  "search.exclude": {
+    "**/node_modules/**": true,
+    "**/.next/**": true
+  },
+
+  // Exclude from file explorer (optional - uncomment if you want)
+  // "files.exclude": {
+  //   "**/node_modules": true
+  // },
+
+  // Code Spell Checker - ignore node_modules
+  "cSpell.ignorePaths": [
+    "node_modules",
+    ".next",
+    "package-lock.json"
+  ],
+
+  // ESLint - don't lint node_modules
+  "eslint.workingDirectories": [{ "mode": "auto" }],
+
+  // TypeScript - exclude node_modules from project
+  "typescript.tsdk": "node_modules/typescript/lib"
+}

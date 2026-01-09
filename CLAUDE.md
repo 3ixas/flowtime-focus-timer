@@ -371,3 +371,47 @@ Let's build something beautiful.
 - `TAG_COLORS` defined with `as const` creates narrow literal types
 - `useState(TAG_COLORS[0])` infers type as `"#EF4444"` not `string`
 - Fix: Explicit type annotation `useState<string>(TAG_COLORS[0])`
+
+### Sprint 4: Session Notes
+
+**Optional Field Pattern**
+- Added `notes?: string` to `CompletedSession` type—optional field for backwards compatibility
+- Existing sessions without notes field work without migration
+- Only include in saved object if non-empty: `notes: notes.trim() || undefined`
+
+**Notes Flow Architecture**
+- Notes entered on `BreakResultsScreen` (results state) after focus ends
+- Stored in separate `notes` state in `useTimer`, not in `pendingSession`
+- `saveToHistory()` reads current `notes` state when creating `CompletedSession`
+- This allows notes to be added/edited during the entire results→break flow
+
+**Placement Decision**
+- Chose `BreakResultsScreen` over `BreakCompleteScreen` for notes input
+- User just finished focusing—experience is fresh in mind
+- Natural pause point before break starts, not interrupting rest
+- Screen already shows task context (name, duration)
+
+### Sprint 4: UI Polish
+
+**Transparent Background Issues**
+- `bg-surface` CSS variable includes transparency which causes bleed-through
+- Solution: Use hardcoded opaque hex colors like `bg-[#1a1a1b]` for modals/dropdowns
+- Modal backdrops need high opacity (80%+) with `backdrop-blur-sm` for solid feel
+
+**Z-Index Stacking**
+- Header fixed at `z-50` can conflict with dropdowns at same level
+- Solution: Bump header to `z-[60]` to ensure it stays above page dropdowns
+- Dropdowns in page content use `z-50` and work correctly below header
+
+**Time Range UX**
+- "All Time" showing "Last 12 Weeks" was confusing—user expected all history
+- Changed to "Year" showing "Last 12 Months" with month labels (Jan, Feb, etc.)
+- Time ranges now progressively expand: Week (7 days) → Month (30 days) → Year (12 months)
+- `getYearlyData()` groups by calendar month, matching user mental model
+
+**Session Grouping Pattern**
+- Flat lists hard to scan—grouping by date adds visual hierarchy
+- Helper functions: `getDateLabel()` for "TODAY"/"YESTERDAY"/"JANUARY 7" format
+- `groupSessionsByDate()` returns `Map<string, CompletedSession[]>` preserving order
+- `Map` over Object because insertion order is guaranteed and iteration is cleaner
+- `Array.from(map.entries())` converts Map to array for React rendering
