@@ -1,5 +1,5 @@
-import { STORAGE_KEYS } from './constants';
-import type { ActiveSession, CompletedSession, Tag } from '@/types';
+import { STORAGE_KEYS, DEFAULT_BREAK_RATIO } from './constants';
+import type { ActiveSession, CompletedSession, Tag, UserSettings } from '@/types';
 
 /**
  * Type-safe localStorage helpers for session persistence
@@ -160,4 +160,61 @@ export function deleteTag(id: string): void {
 export function getTagById(id: string): Tag | undefined {
   const tags = getTags();
   return tags.find((t) => t.id === id);
+}
+
+// ============================================================
+// Settings Storage Functions
+// ============================================================
+
+/**
+ * Get user settings from localStorage
+ * Returns default values if no settings are stored
+ */
+export function getSettings(): UserSettings {
+  if (typeof window === 'undefined') {
+    return { breakRatio: DEFAULT_BREAK_RATIO };
+  }
+
+  try {
+    const data = localStorage.getItem(STORAGE_KEYS.SETTINGS);
+    if (!data) {
+      return { breakRatio: DEFAULT_BREAK_RATIO };
+    }
+    const settings = JSON.parse(data) as Partial<UserSettings>;
+    // Merge with defaults to handle missing fields
+    return {
+      breakRatio: settings.breakRatio ?? DEFAULT_BREAK_RATIO,
+    };
+  } catch {
+    return { breakRatio: DEFAULT_BREAK_RATIO };
+  }
+}
+
+/**
+ * Save user settings to localStorage (internal helper)
+ */
+function saveSettings(settings: UserSettings): void {
+  if (typeof window === 'undefined') return;
+
+  try {
+    localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
+  } catch (error) {
+    console.error('Failed to save settings:', error);
+  }
+}
+
+/**
+ * Update the break ratio setting
+ */
+export function setBreakRatio(ratio: number): void {
+  const settings = getSettings();
+  settings.breakRatio = ratio;
+  saveSettings(settings);
+}
+
+/**
+ * Get just the break ratio (convenience function)
+ */
+export function getBreakRatio(): number {
+  return getSettings().breakRatio;
 }
