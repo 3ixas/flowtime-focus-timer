@@ -10,7 +10,7 @@ import {
   calculateDailyStreak,
   getWeeklyData,
   getMonthlyData,
-  getAllTimeData,
+  getYearlyData,
   getHeatmapData,
 } from './stats';
 import type { CompletedSession } from '@/types';
@@ -572,7 +572,7 @@ describe('getMonthlyData', () => {
   });
 });
 
-describe('getAllTimeData', () => {
+describe('getYearlyData', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     // Set to Wednesday, Jan 15, 2025 at noon
@@ -583,44 +583,48 @@ describe('getAllTimeData', () => {
     vi.useRealTimers();
   });
 
-  it('should return 12 data points (weeks)', () => {
-    const result = getAllTimeData([]);
+  it('should return 12 data points (months)', () => {
+    const result = getYearlyData([]);
     expect(result).toHaveLength(12);
   });
 
-  it('should have "Mon D" format labels', () => {
-    const result = getAllTimeData([]);
-    // All labels should match "Mon D" pattern (e.g., "Jan 6", "Dec 30")
-    result.forEach((d) => {
-      expect(d.label).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/);
+  it('should have short month name labels', () => {
+    const result = getYearlyData([]);
+    // All labels should be short month names (e.g., "Jan", "Feb", "Dec")
+    result.forEach((d: { label: string }) => {
+      expect(d.label).toMatch(/^[A-Z][a-z]{2}$/);
     });
   });
 
-  it('should place current week at last position', () => {
-    // Today is Wed Jan 15, current week started Mon Jan 13
+  it('should place current month at last position', () => {
+    // Today is Jan 15, 2025, so January should be at index 11
     const sessions = [createSession(1800, 0)]; // today
-    const result = getAllTimeData(sessions);
+    const result = getYearlyData(sessions);
     expect(result[11].duration).toBe(1800);
+    expect(result[11].label).toBe('Jan');
   });
 
-  it('should aggregate sessions by week', () => {
-    // Sessions on different days of current week
+  it('should aggregate sessions by month', () => {
+    // Sessions on different days of current month (January)
     const sessions = [
-      createSession(1800, 0), // Wed (today)
-      createSession(900, 1), // Tue
-      createSession(600, 2), // Mon
+      createSession(1800, 0), // Jan 15 (today)
+      createSession(900, 5), // Jan 10
+      createSession(600, 10), // Jan 5
     ];
-    const result = getAllTimeData(sessions);
-    expect(result[11].duration).toBe(3300); // All in current week
+    const result = getYearlyData(sessions);
+    expect(result[11].duration).toBe(3300); // All in January
   });
 
-  it('should ignore sessions older than 12 weeks', () => {
+  it('should ignore sessions older than 12 months', () => {
     const sessions = [
       createSession(1800, 0), // today
-      createSession(3600, 100), // 100 days ago (ignored)
+      createSession(3600, 400), // 400 days ago (ignored)
     ];
-    const result = getAllTimeData(sessions);
-    const totalDuration = result.reduce((sum, d) => sum + d.duration, 0);
+    const result = getYearlyData(sessions);
+    const totalDuration = result.reduce(
+      (sum: number, d: { duration: number }) => sum + d.duration,
+      0
+    );
     expect(totalDuration).toBe(1800);
   });
 });
