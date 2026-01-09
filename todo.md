@@ -281,11 +281,14 @@
 - [x] Display tags on SessionCard in history
 - [x] Add tag filter dropdown to SessionList
 
-#### Custom Break Ratios
-- [ ] Create `src/app/settings/page.tsx`
-- [ ] Create `src/components/settings/BreakRatioSelector.tsx`
-- [ ] Store preference in localStorage
-- [ ] Update useTimer to use custom ratio
+#### Custom Break Ratios ✅
+- [x] Create `src/app/settings/page.tsx`
+- [x] Create `src/components/settings/BreakRatioSelector.tsx`
+- [x] Add `UserSettings` type and settings storage functions
+- [x] Store preference in localStorage (`flowtime_settings`)
+- [x] Update useTimer to use custom ratio from settings
+- [x] Update DurationEditor preview to use custom ratio
+- [x] Add Settings link to Header navigation
 
 #### Session Notes ✅
 - [x] Add `notes` field to CompletedSession type

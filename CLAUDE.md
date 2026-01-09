@@ -415,3 +415,28 @@ Let's build something beautiful.
 - `groupSessionsByDate()` returns `Map<string, CompletedSession[]>` preserving order
 - `Map` over Object because insertion order is guaranteed and iteration is cleaner
 - `Array.from(map.entries())` converts Map to array for React rendering
+
+### Sprint 4: Custom Break Ratios
+
+**Settings Architecture**
+- Created simple settings pattern: `getSettings()` returns `UserSettings` with defaults merged
+- Each setting has its own convenience function: `getBreakRatio()`, `setBreakRatio()`
+- Settings persisted to `flowtime_settings` localStorage key
+- Backwards compatible: missing settings fall back to defaults
+
+**Parameterizing Break Calculation**
+- Changed `calculateBreakDuration(focusSeconds)` to accept ratio: `(focusSeconds, ratio)`
+- Three call sites needed updating: `endSession()`, `updateFocusDuration()`, `endRecoveredSession()`
+- Each reads ratio fresh from `getBreakRatio()` ensuring consistency
+- No React context needed—localStorage read is synchronous and settings rarely change
+
+**Settings Page Pattern**
+- New route at `/settings` with same layout pattern as `/history`
+- `BreakRatioSelector` uses segmented control (like TimeRangeToggle) for ratio options
+- Live preview shows break times for 30/60/90 min focus durations
+- Settings persist immediately on selection (no "Save" button needed)
+
+**Header Navigation Growth**
+- Added Settings link between History and Keyboard shortcuts
+- Used same `isSettingsPage` pattern for active state highlighting
+- Lucide `Settings` icon (gear) is universally recognized
