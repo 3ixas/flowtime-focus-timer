@@ -75,13 +75,21 @@ export function SessionCard({ session, isExpanded, onToggle }: SessionCardProps)
         }`}
       >
         <div className="overflow-hidden">
-          <div className="px-4 pb-3 pt-1 border-t border-white/[0.04]">
+          <div className="px-4 pb-3 pt-1 border-t border-white/[0.04] space-y-2">
             <div className="flex items-center justify-between text-sm">
               <span className="text-foreground-muted">Break taken</span>
               <span className="text-foreground tabular-nums">
                 {breakDisplay || '0m'}
               </span>
             </div>
+            {session.notes && (
+              <div className="pt-1">
+                <p className="text-xs text-foreground-muted mb-1">Notes</p>
+                <p className="text-sm text-foreground/80 whitespace-pre-wrap">
+                  {session.notes}
+                </p>
+              </div>
+            )}
           </div>
         </div>
       </div>

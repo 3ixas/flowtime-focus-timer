@@ -38,6 +38,7 @@ export function HeroSection() {
     timerState,
     taskName,
     tags,
+    notes,
     breakCalculation,
     breakRemainingSeconds,
     needsRecovery,
@@ -46,6 +47,7 @@ export function HeroSection() {
     endSession,
     setTaskName,
     setTags,
+    setNotes,
     updateFocusDuration,
     startBreak,
     skipBreak,
@@ -109,6 +111,8 @@ export function HeroSection() {
           <BreakResultsScreen
             taskName={taskName}
             breakCalculation={breakCalculation}
+            notes={notes}
+            onNotesChange={setNotes}
             onStartBreak={handleStartBreak}
             onUpdateDuration={updateFocusDuration}
           />

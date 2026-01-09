@@ -30,6 +30,7 @@ interface UseTimerReturn {
   timerState: TimerState;
   taskName: string;
   tags: string[]; // Current session's tag IDs
+  notes: string; // Session reflection notes
   activeSession: ActiveSession | null;
   breakCalculation: BreakCalculation | null;
   breakRemainingSeconds: number; // Countdown for break timer
@@ -43,6 +44,7 @@ interface UseTimerReturn {
   endSession: () => void; // Transitions to results screen
   setTaskName: (name: string) => void;
   setTags: (tagIds: string[]) => void; // Update session tags
+  setNotes: (notes: string) => void; // Update session notes
   updateFocusDuration: (minutes: number) => void; // Manual edit
   startBreak: () => void; // Transitions from results to break countdown
   skipBreak: () => void; // Skip break and go to break-complete
@@ -96,7 +98,11 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     taskName: string;
     focusDuration: number;
     tagIds: string[];
+    notes: string;
   } | null>(null);
+
+  // Session notes (entered on results screen)
+  const [notes, setNotesState] = useState('');
 
   // Recovery state
   const [needsRecovery, setNeedsRecovery] = useState(false);
@@ -127,11 +133,13 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
       breakDuration: actualBreakDuration,
       timestamp: new Date().toISOString(),
       tagIds: pendingSession.tagIds,
+      notes: notes.trim() || undefined, // Use current notes state, only include if non-empty
     };
 
     addToSessionHistory(completedSession);
     setPendingSession(null);
-  }, [pendingSession]);
+    setNotesState(''); // Clear notes for next session
+  }, [pendingSession, notes]);
 
   // Check for existing session on mount - show recovery modal instead of auto-resuming
   useEffect(() => {
@@ -224,6 +232,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     setElapsedSeconds(0);
     setTaskNameState('');
     setTagsState([]);
+    setNotesState('');
     setTimerState('running');
   }, []);
 
@@ -247,6 +256,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
       taskName: taskName,
       focusDuration: finalSeconds,
       tagIds: activeSession?.tagIds || [],
+      notes: '', // Notes will be added on results screen
     });
 
     // Clear active session from localStorage (session is now "ended", not "active")
@@ -343,6 +353,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     setElapsedSeconds(0);
     setTaskNameState('');
     setTagsState([]);
+    setNotesState('');
     setTimerState('running');
   }, [breakStartTimestamp, saveToHistory]);
 
@@ -398,6 +409,10 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     setActiveSessionState((prev) => prev ? { ...prev, tagIds } : null);
   }, []);
 
+  const setNotes = useCallback((newNotes: string) => {
+    setNotesState(newNotes);
+  }, []);
+
   /**
    * Resume a recovered session - continue from where user left off
    */
@@ -434,6 +449,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
       taskName: session.taskName,
       focusDuration: recoveredElapsed,
       tagIds: session.tagIds || [],
+      notes: '', // Notes will be added on results screen
     });
 
     // Clear active session from localStorage
@@ -474,6 +490,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     timerState,
     taskName,
     tags,
+    notes,
     activeSession,
     breakCalculation,
     breakRemainingSeconds,
@@ -483,6 +500,7 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     endSession,
     setTaskName,
     setTags,
+    setNotes,
     updateFocusDuration,
     startBreak,
     skipBreak,

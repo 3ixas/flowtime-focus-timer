@@ -3,11 +3,14 @@
 import { useState, useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { DurationEditor } from './DurationEditor';
+import { NotesInput } from './NotesInput';
 import type { BreakCalculation } from '@/types';
 
 interface BreakResultsScreenProps {
   taskName: string;
   breakCalculation: BreakCalculation;
+  notes: string;
+  onNotesChange: (notes: string) => void;
   onStartBreak: () => void;
   onUpdateDuration: (minutes: number) => void;
 }
@@ -41,6 +44,8 @@ function formatBreakMinutes(totalSeconds: number): number {
 export function BreakResultsScreen({
   taskName,
   breakCalculation,
+  notes,
+  onNotesChange,
   onStartBreak,
   onUpdateDuration,
 }: BreakResultsScreenProps) {
@@ -107,6 +112,9 @@ export function BreakResultsScreen({
           Edit duration
         </button>
       )}
+
+      {/* Session notes */}
+      <NotesInput value={notes} onChange={onNotesChange} />
 
       {/* Start Break button */}
       <div className="mt-4">

@@ -28,6 +28,7 @@ export interface CompletedSession {
   breakDuration: number; // seconds
   timestamp: string;    // ISO 8601 - when session was completed
   tagIds: string[];     // Tag IDs assigned to this session
+  notes?: string;       // Optional reflection notes about the session
 }
 
 /**
