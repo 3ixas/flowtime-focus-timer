@@ -123,7 +123,7 @@ export function TagManager({ open, onOpenChange }: TagManagerProps) {
     >
       {/* Backdrop */}
       <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/80 backdrop-blur-sm"
         onClick={() => onOpenChange(false)}
       />
 
@@ -132,7 +132,7 @@ export function TagManager({ open, onOpenChange }: TagManagerProps) {
         ref={modalRef}
         className="
           relative z-10 w-full max-w-md mx-4
-          bg-surface border border-white/10 rounded-xl
+          bg-[#1a1a1b] border border-white/10 rounded-xl
           shadow-2xl overflow-hidden
         "
       >
