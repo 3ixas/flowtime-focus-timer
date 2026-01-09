@@ -10,6 +10,7 @@ import {
   updateActiveSessionTags,
   generateSessionId,
   addToSessionHistory,
+  getBreakRatio,
 } from '@/lib/storage';
 import type { CompletedSession } from '@/types';
 
@@ -67,10 +68,12 @@ interface UseTimerReturn {
  */
 /**
  * Calculate break duration from focus time
- * Rule: workTime ÷ 5, rounded up to nearest minute
+ * Rule: workTime ÷ ratio, rounded up to nearest minute
+ * @param focusSeconds - Focus duration in seconds
+ * @param ratio - Break ratio (default: 5, meaning workTime ÷ 5 = breakTime)
  */
-function calculateBreakDuration(focusSeconds: number): number {
-  const breakMinutes = Math.ceil(focusSeconds / 5 / 60);
+function calculateBreakDuration(focusSeconds: number, ratio: number): number {
+  const breakMinutes = Math.ceil(focusSeconds / ratio / 60);
   return breakMinutes * 60; // Return as seconds
 }
 
@@ -262,10 +265,11 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     // Clear active session from localStorage (session is now "ended", not "active")
     clearActiveSession();
 
-    // Calculate break time
+    // Calculate break time using user's configured ratio
+    const ratio = getBreakRatio();
     const calculation: BreakCalculation = {
       focusDuration: finalSeconds,
-      calculatedBreak: calculateBreakDuration(finalSeconds),
+      calculatedBreak: calculateBreakDuration(finalSeconds, ratio),
       editedFocusDuration: null,
     };
     setBreakCalculation(calculation);
@@ -277,16 +281,17 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
 
   /**
    * Update the focus duration manually (user edited)
-   * Recalculates break time automatically
+   * Recalculates break time automatically using user's configured ratio
    */
   const updateFocusDuration = useCallback((minutes: number) => {
     const editedSeconds = minutes * 60;
+    const ratio = getBreakRatio();
     setBreakCalculation((prev) => {
       if (!prev) return null;
       return {
         ...prev,
         editedFocusDuration: editedSeconds,
-        calculatedBreak: calculateBreakDuration(editedSeconds),
+        calculatedBreak: calculateBreakDuration(editedSeconds, ratio),
       };
     });
   }, []);
@@ -459,10 +464,11 @@ export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
     setElapsedSeconds(recoveredElapsed);
     setTaskNameState(session.taskName);
 
-    // Calculate break time based on recovered elapsed time
+    // Calculate break time based on recovered elapsed time using user's ratio
+    const ratio = getBreakRatio();
     const calculation: BreakCalculation = {
       focusDuration: recoveredElapsed,
-      calculatedBreak: calculateBreakDuration(recoveredElapsed),
+      calculatedBreak: calculateBreakDuration(recoveredElapsed, ratio),
       editedFocusDuration: null,
     };
     setBreakCalculation(calculation);
