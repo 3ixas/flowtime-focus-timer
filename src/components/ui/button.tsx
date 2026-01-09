@@ -5,18 +5,18 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-all duration-200 ease-expo-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background-base disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-all duration-200 ease-expo-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background-base disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 motion-reduce:transform-none",
   {
     variants: {
       variant: {
         default:
-          "bg-accent text-white shadow-accent-glow hover:bg-accent-bright active:scale-[0.98]",
+          "bg-accent text-white shadow-accent-glow hover:bg-accent-bright hover:scale-[1.02] hover:shadow-[0_0_0_1px_rgba(94,106,210,0.6),0_4px_16px_rgba(94,106,210,0.4),inset_0_1px_0_0_rgba(255,255,255,0.2)] active:scale-[0.98]",
         destructive:
-          "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90 active:scale-[0.98]",
+          "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90 hover:scale-[1.02] active:scale-[0.98]",
         outline:
-          "border border-white/10 bg-transparent text-foreground shadow-button-secondary hover:bg-surface-hover hover:border-white/20 active:scale-[0.98]",
+          "border border-white/10 bg-transparent text-foreground shadow-button-secondary hover:bg-surface-hover hover:border-white/20 hover:scale-[1.02] active:scale-[0.98]",
         secondary:
-          "bg-surface text-foreground shadow-button-secondary hover:bg-surface-hover active:scale-[0.98]",
+          "bg-surface text-foreground shadow-button-secondary hover:bg-surface-hover hover:scale-[1.02] active:scale-[0.98]",
         ghost:
           "text-foreground-muted hover:bg-surface hover:text-foreground",
         link:
