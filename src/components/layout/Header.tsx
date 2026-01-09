@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { HelpCircle, BarChart3, Keyboard } from 'lucide-react';
+import { HelpCircle, BarChart3, Keyboard, Settings } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FlowtimeDrawer } from '@/components/flowtime-drawer/FlowtimeDrawer';
 import { useState, useCallback } from 'react';
@@ -12,6 +12,7 @@ export function Header() {
   const pathname = usePathname();
 
   const isHistoryPage = pathname === '/history';
+  const isSettingsPage = pathname === '/settings';
 
   // Trigger keyboard shortcuts modal via synthetic event
   const handleShowShortcuts = useCallback(() => {
@@ -46,6 +47,21 @@ export function Header() {
             <Link href="/history" aria-label="View session history">
               <BarChart3 className="w-4 h-4" aria-hidden="true" />
               <span className="hidden sm:inline">History</span>
+            </Link>
+          </Button>
+
+          {/* Settings link */}
+          <Button
+            variant="ghost"
+            size="sm"
+            asChild
+            className={`text-foreground-muted hover:text-foreground gap-1.5 ${
+              isSettingsPage ? 'text-foreground bg-white/[0.06]' : ''
+            }`}
+          >
+            <Link href="/settings" aria-label="Settings">
+              <Settings className="w-4 h-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Settings</span>
             </Link>
           </Button>
 
