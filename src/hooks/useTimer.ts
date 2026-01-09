@@ -12,6 +12,7 @@ import {
   addToSessionHistory,
   getBreakRatio,
 } from '@/lib/storage';
+import { SESSION_RECOVERY_THRESHOLD_MS } from '@/lib/constants';
 import type { CompletedSession } from '@/types';
 
 interface UseTimerOptions {
@@ -77,8 +78,8 @@ function calculateBreakDuration(focusSeconds: number, ratio: number): number {
   return breakMinutes * 60; // Return as seconds
 }
 
-// Threshold for "stale" session (5 minutes)
-const STALE_SESSION_THRESHOLD = 5 * 60; // seconds
+// Threshold for "stale" session (5 minutes) - use constant from constants.ts
+const STALE_SESSION_THRESHOLD = SESSION_RECOVERY_THRESHOLD_MS / 1000; // Convert ms to seconds
 
 export function useTimer(options: UseTimerOptions = {}): UseTimerReturn {
   const { onBreakComplete } = options;
