@@ -305,7 +305,8 @@ export function getHeatmapData(sessions: CompletedSession[]): {
   sessions.forEach((session) => {
     const sessionDate = new Date(session.timestamp);
     sessionDate.setHours(0, 0, 0, 0);
-    const dateKey = sessionDate.toISOString().split('T')[0];
+    // Use local date string to avoid timezone issues (en-CA gives YYYY-MM-DD format)
+    const dateKey = sessionDate.toLocaleDateString('en-CA');
     durationByDate.set(
       dateKey,
       (durationByDate.get(dateKey) || 0) + session.duration
@@ -341,7 +342,7 @@ export function getHeatmapData(sessions: CompletedSession[]): {
   for (let week = 0; week < 52; week++) {
     const weekData: HeatmapDataPoint[] = [];
     for (let day = 0; day < 7; day++) {
-      const dateKey = currentDate.toISOString().split('T')[0];
+      const dateKey = currentDate.toLocaleDateString('en-CA');
       const duration = durationByDate.get(dateKey) || 0;
 
       weekData.push({
