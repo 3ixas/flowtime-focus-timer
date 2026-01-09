@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { X, Plus, Pencil, Trash2, Check } from 'lucide-react';
 import type { Tag } from '@/types';
-import { getTags, addTag, updateTag, deleteTag } from '@/lib/storage';
+import { getTags, addTag, updateTag, deleteTag, generateSessionId } from '@/lib/storage';
 import { TAG_COLORS } from '@/lib/constants';
 
 interface TagManagerProps {
@@ -67,7 +67,7 @@ export function TagManager({ open, onOpenChange }: TagManagerProps) {
     if (!trimmedName) return;
 
     const newTag: Tag = {
-      id: crypto.randomUUID(),
+      id: generateSessionId(), // Use fallback-safe ID generator
       name: trimmedName,
       color: newTagColor,
     };
