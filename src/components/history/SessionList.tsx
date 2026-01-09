@@ -11,6 +11,52 @@ interface SessionListProps {
 }
 
 /**
+ * Get a display label for a date (TODAY, YESTERDAY, or formatted date)
+ */
+function getDateLabel(date: Date): string {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const sessionDate = new Date(date);
+  sessionDate.setHours(0, 0, 0, 0);
+
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+
+  if (sessionDate.getTime() === today.getTime()) {
+    return 'TODAY';
+  } else if (sessionDate.getTime() === yesterday.getTime()) {
+    return 'YESTERDAY';
+  } else {
+    // Format as "JANUARY 7" for older dates
+    return sessionDate
+      .toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
+      .toUpperCase();
+  }
+}
+
+/**
+ * Group sessions by their date label
+ * Returns a Map to preserve insertion order (most recent first)
+ */
+function groupSessionsByDate(
+  sessions: CompletedSession[]
+): Map<string, CompletedSession[]> {
+  const groups = new Map<string, CompletedSession[]>();
+
+  sessions.forEach((session) => {
+    const dateLabel = getDateLabel(new Date(session.timestamp));
+
+    if (!groups.has(dateLabel)) {
+      groups.set(dateLabel, []);
+    }
+    groups.get(dateLabel)!.push(session);
+  });
+
+  return groups;
+}
+
+/**
  * List of session cards with expand/collapse state management
  * Sessions are displayed in chronological order (most recent first)
  * Includes tag filtering functionality
@@ -30,6 +76,12 @@ export function SessionList({ sessions }: SessionListProps) {
       (session.tagIds || []).includes(filterTagId)
     );
   }, [sessions, filterTagId]);
+
+  // Group filtered sessions by date
+  const groupedSessions = useMemo(
+    () => groupSessionsByDate(filteredSessions),
+    [filteredSessions]
+  );
 
   const handleToggle = (id: string) => {
     setExpandedId((current) => (current === id ? null : id));
@@ -98,7 +150,7 @@ export function SessionList({ sessions }: SessionListProps) {
                   className="
                     absolute right-0 mt-1 z-50
                     min-w-[150px] py-1
-                    bg-surface border border-white/10 rounded-lg
+                    bg-[#1a1a1b] border border-white/10 rounded-lg
                     shadow-lg
                   "
                   role="listbox"
@@ -150,8 +202,8 @@ export function SessionList({ sessions }: SessionListProps) {
         )}
       </div>
 
-      {/* Session list */}
-      <div className="space-y-2">
+      {/* Session list grouped by date */}
+      <div className="space-y-4">
         {filteredSessions.length === 0 ? (
           <p className="text-sm text-foreground-muted py-4 text-center">
             {filterTagId
@@ -160,13 +212,24 @@ export function SessionList({ sessions }: SessionListProps) {
             }
           </p>
         ) : (
-          filteredSessions.map((session) => (
-            <SessionCard
-              key={session.id}
-              session={session}
-              isExpanded={expandedId === session.id}
-              onToggle={() => handleToggle(session.id)}
-            />
+          Array.from(groupedSessions.entries()).map(([dateLabel, dateSessions]) => (
+            <div key={dateLabel} className="space-y-2">
+              {/* Date header */}
+              <h3 className="text-xs font-medium text-foreground-muted/70 tracking-wider pl-1">
+                {dateLabel}
+              </h3>
+              {/* Sessions for this date */}
+              <div className="space-y-2">
+                {dateSessions.map((session) => (
+                  <SessionCard
+                    key={session.id}
+                    session={session}
+                    isExpanded={expandedId === session.id}
+                    onToggle={() => handleToggle(session.id)}
+                  />
+                ))}
+              </div>
+            </div>
           ))
         )}
       </div>
