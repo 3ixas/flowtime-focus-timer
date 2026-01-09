@@ -120,15 +120,3 @@ export function FocusChart({ data, timeRange }: FocusChartProps) {
     </div>
   );
 }
-
-/**
- * Get the start of the week (Monday at 00:00:00)
- */
-function getStartOfWeek(date: Date): Date {
-  const d = new Date(date);
-  const day = d.getDay();
-  const diff = day === 0 ? -6 : 1 - day;
-  d.setDate(d.getDate() + diff);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
