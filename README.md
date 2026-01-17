@@ -184,10 +184,6 @@ src/
 
 This is a personal portfolio project, but suggestions are welcome! Feel free to open an issue for bugs or feature ideas.
 
-## License
-
-MIT License — see [LICENSE](./LICENSE) for details.
-
 ---
 
 Built with caffeine and focus by [Elias](https://github.com/3ixas)
