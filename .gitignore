@@ -138,9 +138,6 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
-# Claude Code local settings
-.claude/
-
 # PWA generated files (workbox)
 public/workbox-*.js
 public/workbox-*.js.map
