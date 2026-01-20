@@ -21,7 +21,7 @@ export function Header() {
   }, []);
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-[60]">
+    <header className="fixed top-0 left-0 right-0 z-[60] bg-background-base/80 backdrop-blur-md border-b border-white/[0.06]">
       <nav className="container mx-auto px-4 py-4 flex items-center justify-between">
         {/* Logo - links to home */}
         <Link
