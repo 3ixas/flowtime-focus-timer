@@ -133,7 +133,7 @@ export function BreakResultsScreen({
         <div
           className="absolute inset-0 -z-10 blur-3xl opacity-15 motion-reduce:opacity-10"
           style={{
-            background: 'radial-gradient(circle at center, rgba(94, 106, 210, 0.3) 0%, transparent 60%)',
+            background: 'radial-gradient(circle at center, rgba(196, 131, 90, 0.3) 0%, transparent 60%)',
           }}
           aria-hidden="true"
         />

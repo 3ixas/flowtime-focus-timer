@@ -41,9 +41,9 @@ export function BreakTimerScreen({
         aria-atomic="true"
         aria-label={`${minutes} minutes, ${seconds} seconds remaining`}
       >
-        <div className="flex items-baseline justify-center font-semibold tracking-tighter">
+        <div className="flex items-baseline justify-center font-display italic tracking-tight">
           {/* Minutes */}
-          <span className="text-7xl sm:text-8xl md:text-9xl text-gradient tabular-nums">
+          <span className="text-7xl sm:text-8xl md:text-9xl text-foreground tabular-nums">
             {minutes}
           </span>
           <span className="text-5xl sm:text-6xl md:text-7xl text-foreground-muted mx-1 sm:mx-2">
@@ -51,19 +51,10 @@ export function BreakTimerScreen({
           </span>
 
           {/* Seconds */}
-          <span className="text-7xl sm:text-8xl md:text-9xl text-gradient tabular-nums">
+          <span className="text-7xl sm:text-8xl md:text-9xl text-foreground tabular-nums">
             {seconds}
           </span>
         </div>
-
-        {/* Subtle glow effect */}
-        <div
-          className="absolute inset-0 -z-10 blur-3xl opacity-15 motion-reduce:opacity-10"
-          style={{
-            background: 'radial-gradient(circle at center, rgba(94, 106, 210, 0.3) 0%, transparent 60%)',
-          }}
-          aria-hidden="true"
-        />
       </div>
 
       {/* Encouragement text */}

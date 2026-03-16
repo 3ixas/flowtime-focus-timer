@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 
 interface TimerDisplayProps {
   seconds: number;
-  isRunning: boolean;
+  isRunning?: boolean;
 }
 
 /**
@@ -22,7 +22,7 @@ function formatTime(totalSeconds: number): string {
   ].join(':');
 }
 
-export function TimerDisplay({ seconds, isRunning }: TimerDisplayProps) {
+export function TimerDisplay({ seconds }: TimerDisplayProps) {
   const formattedTime = useMemo(() => formatTime(seconds), [seconds]);
   const [hours, minutes, secs] = formattedTime.split(':');
 
@@ -34,40 +34,26 @@ export function TimerDisplay({ seconds, isRunning }: TimerDisplayProps) {
       aria-atomic="true"
       aria-label={`${hours} hours, ${minutes} minutes, ${secs} seconds`}
     >
-      {/* Main timer display */}
-      <div className="flex items-baseline justify-center font-semibold tracking-tighter">
-        {/* Hours */}
-        <span className="text-7xl sm:text-8xl md:text-9xl text-gradient tabular-nums">
+      {/* Timer as typographic sculpture — serif italic numerals */}
+      <div className="flex items-baseline justify-center font-display italic tracking-tight">
+        <span className="text-7xl sm:text-8xl md:text-9xl text-foreground tabular-nums">
           {hours}
         </span>
         <span className="text-5xl sm:text-6xl md:text-7xl text-foreground-muted mx-1 sm:mx-2">
           :
         </span>
 
-        {/* Minutes */}
-        <span className="text-7xl sm:text-8xl md:text-9xl text-gradient tabular-nums">
+        <span className="text-7xl sm:text-8xl md:text-9xl text-foreground tabular-nums">
           {minutes}
         </span>
         <span className="text-5xl sm:text-6xl md:text-7xl text-foreground-muted mx-1 sm:mx-2">
           :
         </span>
 
-        {/* Seconds */}
-        <span className="text-7xl sm:text-8xl md:text-9xl text-gradient tabular-nums">
+        <span className="text-7xl sm:text-8xl md:text-9xl text-foreground tabular-nums">
           {secs}
         </span>
       </div>
-
-      {/* Subtle glow effect under timer when running */}
-      {isRunning && (
-        <div
-          className="absolute inset-0 -z-10 blur-3xl opacity-20 motion-reduce:opacity-10"
-          style={{
-            background: 'radial-gradient(circle at center, rgba(94, 106, 210, 0.4) 0%, transparent 70%)',
-          }}
-          aria-hidden="true"
-        />
-      )}
     </div>
   );
 }

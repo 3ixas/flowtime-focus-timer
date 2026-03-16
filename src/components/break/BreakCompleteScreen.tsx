@@ -53,7 +53,7 @@ export function BreakCompleteScreen({
       <div
         className="absolute inset-0 -z-10 blur-3xl opacity-10 motion-reduce:opacity-5"
         style={{
-          background: 'radial-gradient(circle at center, rgba(94, 106, 210, 0.25) 0%, transparent 50%)',
+          background: 'radial-gradient(circle at center, rgba(196, 131, 90, 0.25) 0%, transparent 50%)',
         }}
         aria-hidden="true"
       />
