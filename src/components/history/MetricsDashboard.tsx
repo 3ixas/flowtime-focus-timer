@@ -1,8 +1,6 @@
 'use client';
 
 import { useState, useMemo } from 'react';
-import { Clock, Flame, Trophy, Hourglass, Award } from 'lucide-react';
-import { MetricCard } from './MetricCard';
 import {
   formatDurationShort,
   getMonthlyData,
@@ -13,28 +11,15 @@ import { FocusChart } from '../analytics/FocusChart';
 import type { CompletedSession, WeeklyDataPoint, ChartDataPoint } from '@/types';
 
 interface MetricsDashboardProps {
-  /** All completed sessions (needed for time range calculations) */
   sessions: CompletedSession[];
-  /** Total focus time for today in seconds */
   todaysFocusTime: number;
-  /** Current daily streak (consecutive days) */
   dailyStreak: number;
-  /** Weekly focus data (Mon-Sun) - used when time range is 'week' */
   weeklyData: WeeklyDataPoint[];
-  // Personal Records
-  /** Longest single session ever (in seconds) */
   longestSession: number;
-  /** Total focus time across all sessions (in seconds) */
   totalFocusTime: number;
-  /** Best (highest) daily streak ever achieved */
   bestStreak: number;
 }
 
-/**
- * Format total hours with one decimal place
- * @param seconds - Duration in seconds
- * @returns Formatted string like "12.5h" or "0h"
- */
 function formatTotalHours(seconds: number): string {
   const hours = seconds / 3600;
   if (hours < 0.1) return '0h';
@@ -42,9 +27,6 @@ function formatTotalHours(seconds: number): string {
   return `${Math.round(hours)}h`;
 }
 
-/**
- * Convert WeeklyDataPoint to ChartDataPoint
- */
 function weeklyToChartData(weeklyData: WeeklyDataPoint[]): ChartDataPoint[] {
   return weeklyData.map((point) => ({
     label: point.day,
@@ -53,9 +35,6 @@ function weeklyToChartData(weeklyData: WeeklyDataPoint[]): ChartDataPoint[] {
   }));
 }
 
-/**
- * Dashboard section displaying key metrics and focus chart
- */
 export function MetricsDashboard({
   sessions,
   todaysFocusTime,
@@ -69,13 +48,10 @@ export function MetricsDashboard({
 
   const todayDisplay = formatDurationShort(todaysFocusTime) || '0m';
   const streakDisplay = dailyStreak.toString();
-
-  // Personal Records formatting
   const longestDisplay = formatDurationShort(longestSession) || '0m';
   const totalDisplay = formatTotalHours(totalFocusTime);
   const bestStreakDisplay = bestStreak.toString();
 
-  // Compute chart data based on selected time range
   const chartData = useMemo((): ChartDataPoint[] => {
     switch (timeRange) {
       case 'week':
@@ -91,42 +67,43 @@ export function MetricsDashboard({
 
   return (
     <div className="space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-500 motion-reduce:animate-none">
-      {/* Current stats row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <MetricCard
-          icon={Clock}
-          label="Today's Focus"
-          value={todayDisplay}
-          subtitle={todaysFocusTime > 0 ? 'Keep it up!' : 'Start a session to begin'}
-        />
-        <MetricCard
-          icon={Flame}
-          label="Daily Streak"
-          value={streakDisplay}
-          subtitle={dailyStreak === 1 ? 'day' : 'days'}
-        />
+
+      {/* Tier 1: Two spotlight stats */}
+      <div className="bg-gradient-to-b from-[rgba(240,228,208,0.08)] to-[rgba(240,228,208,0.02)] border border-foreground/[0.06] rounded-2xl shadow-card overflow-hidden">
+        <div className="grid grid-cols-2">
+          <div className="p-6 sm:p-8">
+            <p className="text-xs text-foreground-muted uppercase tracking-wider mb-3">Today&apos;s Focus</p>
+            <p className="text-4xl sm:text-5xl font-semibold tabular-nums text-foreground">{todayDisplay}</p>
+            <p className="text-sm text-foreground-muted mt-2">
+              {todaysFocusTime > 0 ? 'Keep it up!' : 'Start a session to begin'}
+            </p>
+          </div>
+          <div className="p-6 sm:p-8 border-l border-foreground/[0.06]">
+            <p className="text-xs text-foreground-muted uppercase tracking-wider mb-3">Daily Streak</p>
+            <p className="text-4xl sm:text-5xl font-semibold tabular-nums text-foreground">{streakDisplay}</p>
+            <p className="text-sm text-foreground-muted mt-2">
+              {dailyStreak === 1 ? 'day' : 'days'}
+            </p>
+          </div>
+        </div>
       </div>
 
-      {/* Personal Records row */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <MetricCard
-          icon={Trophy}
-          label="Longest Session"
-          value={longestDisplay}
-          subtitle="personal best"
-        />
-        <MetricCard
-          icon={Hourglass}
-          label="Total Focus"
-          value={totalDisplay}
-          subtitle="all time"
-        />
-        <MetricCard
-          icon={Award}
-          label="Best Streak"
-          value={bestStreakDisplay}
-          subtitle={bestStreak === 1 ? 'day' : 'days'}
-        />
+      {/* Tier 2: Three compact supporting stats */}
+      <div className="bg-gradient-to-b from-[rgba(240,228,208,0.08)] to-[rgba(240,228,208,0.02)] border border-foreground/[0.06] rounded-2xl shadow-card overflow-hidden">
+        <div className="grid grid-cols-3">
+          <div className="p-4 sm:p-5">
+            <p className="text-xs text-foreground-muted uppercase tracking-wider mb-2">Longest</p>
+            <p className="text-xl font-medium tabular-nums text-foreground">{longestDisplay}</p>
+          </div>
+          <div className="p-4 sm:p-5 border-l border-foreground/[0.06]">
+            <p className="text-xs text-foreground-muted uppercase tracking-wider mb-2">Total Focus</p>
+            <p className="text-xl font-medium tabular-nums text-foreground">{totalDisplay}</p>
+          </div>
+          <div className="p-4 sm:p-5 border-l border-foreground/[0.06]">
+            <p className="text-xs text-foreground-muted uppercase tracking-wider mb-2">Best Streak</p>
+            <p className="text-xl font-medium tabular-nums text-foreground">{bestStreakDisplay}</p>
+          </div>
+        </div>
       </div>
 
       {/* Time range toggle + chart */}
