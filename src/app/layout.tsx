@@ -1,16 +1,24 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { DM_Sans, Instrument_Serif } from "next/font/google";
 import { PWAProvider } from "@/components/install";
 import "./globals.css";
 
-const inter = Inter({
+const dmSans = DM_Sans({
   subsets: ["latin"],
-  variable: "--font-inter",
+  variable: "--font-dm-sans",
+  display: "swap",
+});
+
+const instrumentSerif = Instrument_Serif({
+  subsets: ["latin"],
+  weight: ["400"],
+  style: ["normal", "italic"],
+  variable: "--font-instrument-serif",
   display: "swap",
 });
 
 export const viewport: Viewport = {
-  themeColor: "#5E6AD2",
+  themeColor: "#C4835A",
   width: "device-width",
   initialScale: 1,
 };
@@ -48,8 +56,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
-      <body className={`${inter.variable} font-sans`}>
+    <html lang="en" className={`dark ${dmSans.variable} ${instrumentSerif.variable}`}>
+      <body className="font-sans">
         <PWAProvider>{children}</PWAProvider>
       </body>
     </html>
