@@ -4,55 +4,55 @@
 
 @layer base {
   /*
-   * Flowtime Design System - Dark mode only
-   * Colors converted to HSL for shadcn/ui compatibility
+   * Flowtime Design System — Warm Depth
+   * Deep warm charcoal tones, terracotta accent, serif display type
    */
   :root {
-    /* Background: Deep Space palette */
-    --background: 240 9% 2%;           /* #050506 - base */
-    --background-deep: 240 20% 1%;     /* #020203 - deepest */
-    --background-elevated: 240 9% 4%;  /* #0a0a0c - elevated */
+    /* Background: Warm Charcoal palette */
+    --background: 25 20% 8%;            /* #16110D - base */
+    --background-deep: 25 25% 5%;       /* #100B08 - deepest */
+    --background-elevated: 25 18% 12%;  /* #1E160F - elevated */
 
-    /* Foreground: Off-white text */
-    --foreground: 240 6% 93%;          /* #EDEDEF - primary */
-    --foreground-muted: 220 6% 57%;    /* #8A8F98 - muted */
-    --foreground-subtle: 0 0% 100% / 0.6; /* 60% white - subtle */
+    /* Foreground: Warm cream text */
+    --foreground: 35 40% 88%;           /* #F0E4D0 - primary */
+    --foreground-muted: 30 25% 55%;     /* #A0896E - muted */
+    --foreground-subtle: 35 40% 88% / 0.6; /* 60% warm cream - subtle */
 
-    /* Accent: Indigo */
-    --accent: 234 55% 60%;             /* #5E6AD2 - primary */
-    --accent-bright: 234 58% 63%;      /* #6872D9 - hover */
-    --accent-foreground: 0 0% 100%;    /* white text on accent */
+    /* Accent: Terracotta */
+    --accent: 20 45% 56%;              /* #C4835A - primary */
+    --accent-bright: 20 48% 63%;       /* #D9956A - hover */
+    --accent-foreground: 25 20% 8%;    /* dark brown on terracotta */
 
     /* Component tokens (shadcn compatibility) */
-    --card: 240 9% 2%;
-    --card-foreground: 240 6% 93%;
-    --popover: 240 9% 4%;
-    --popover-foreground: 240 6% 93%;
-    --primary: 234 55% 60%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 0 0% 100% / 0.05;
-    --secondary-foreground: 240 6% 93%;
-    --muted: 240 9% 4%;
-    --muted-foreground: 220 6% 57%;
+    --card: 25 18% 10%;
+    --card-foreground: 35 40% 88%;
+    --popover: 25 18% 12%;
+    --popover-foreground: 35 40% 88%;
+    --primary: 20 45% 56%;
+    --primary-foreground: 25 20% 8%;
+    --secondary: 35 40% 88% / 0.05;
+    --secondary-foreground: 35 40% 88%;
+    --muted: 25 15% 12%;
+    --muted-foreground: 30 25% 55%;
     --destructive: 0 62% 50%;
     --destructive-foreground: 0 0% 100%;
 
     /* Borders */
-    --border: 0 0% 100% / 0.06;
-    --border-hover: 0 0% 100% / 0.10;
-    --border-accent: 234 55% 60% / 0.30;
-    --input: 0 0% 100% / 0.10;
-    --ring: 234 55% 60%;
+    --border: 25 15% 14%;
+    --border-hover: 25 15% 18%;
+    --border-accent: 20 45% 56% / 0.30;
+    --input: 25 15% 18%;
+    --ring: 20 45% 56%;
 
     /* Radius */
     --radius: 0.5rem;
 
-    /* Charts */
-    --chart-1: 234 55% 60%;
-    --chart-2: 234 58% 63%;
-    --chart-3: 234 50% 50%;
-    --chart-4: 234 45% 45%;
-    --chart-5: 234 40% 40%;
+    /* Charts — terracotta family */
+    --chart-1: 20 45% 56%;
+    --chart-2: 20 48% 63%;
+    --chart-3: 20 42% 46%;
+    --chart-4: 20 38% 40%;
+    --chart-5: 20 34% 35%;
   }
 }
 
@@ -83,14 +83,14 @@
     text-wrap: balance;
   }
 
-  /* Gradient text utility */
+  /* Gradient text — now renders as solid warm cream */
   .text-gradient {
-    @apply bg-gradient-to-b from-white via-white/95 to-white/70 bg-clip-text text-transparent;
+    color: hsl(var(--foreground));
   }
 
-  /* Accent gradient text */
+  /* Accent text — now renders as solid terracotta */
   .text-gradient-accent {
-    @apply bg-gradient-to-r from-accent via-indigo-400 to-accent bg-clip-text text-transparent;
+    color: hsl(var(--accent));
   }
 
   /* Focus ring per design system */
