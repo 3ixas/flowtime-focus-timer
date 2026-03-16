@@ -29,8 +29,8 @@ export function SessionCard({ session, isExpanded, onToggle }: SessionCardProps)
 
   return (
     <div
-      className={`bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-white/[0.06] rounded-xl overflow-hidden transition-all duration-200 ease-expo-out ${
-        isExpanded ? 'shadow-card-hover' : 'shadow-card hover:border-white/10'
+      className={`bg-gradient-to-b from-[rgba(240,228,208,0.06)] to-[rgba(240,228,208,0.02)] border border-foreground/[0.06] rounded-xl overflow-hidden transition-all duration-200 ease-expo-out ${
+        isExpanded ? 'shadow-card-hover' : 'shadow-card hover:border-foreground/10'
       }`}
     >
       {/* Main row - always visible */}
@@ -75,7 +75,7 @@ export function SessionCard({ session, isExpanded, onToggle }: SessionCardProps)
         }`}
       >
         <div className="overflow-hidden">
-          <div className="px-4 pb-3 pt-1 border-t border-white/[0.04] space-y-2">
+          <div className="px-4 pb-3 pt-1 border-t border-foreground/[0.04] space-y-2">
             <div className="flex items-center justify-between text-sm">
               <span className="text-foreground-muted">Break taken</span>
               <span className="text-foreground tabular-nums">

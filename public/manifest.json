@@ -4,8 +4,8 @@
   "description": "Focus timer using the Flowtime Technique - work until natural stopping point, take calculated breaks",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#050506",
-  "theme_color": "#5E6AD2",
+  "background_color": "#16110D",
+  "theme_color": "#C4835A",
   "orientation": "portrait-primary",
   "icons": [
     {

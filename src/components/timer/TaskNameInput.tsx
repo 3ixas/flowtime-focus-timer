@@ -25,7 +25,7 @@ export function TaskNameInput({ value, onChange, disabled }: TaskNameInputProps)
         onChange={handleChange}
         disabled={disabled}
         placeholder="What are you working on?"
-        className="bg-surface border-white/10 text-foreground placeholder:text-foreground-muted text-center h-12 rounded-xl focus:border-accent focus:ring-accent/20"
+        className="bg-surface border-foreground/10 text-foreground placeholder:text-foreground-muted text-center h-12 rounded-xl focus:border-accent focus:ring-accent/20"
         aria-label="Task name"
         maxLength={100}
       />

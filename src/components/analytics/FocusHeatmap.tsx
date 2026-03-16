@@ -31,7 +31,7 @@ const MONTH_NAMES = [
 function getIntensityClass(intensity: 0 | 1 | 2 | 3 | 4): string {
   switch (intensity) {
     case 0:
-      return 'bg-white/[0.06]';
+      return 'bg-[rgba(240,228,208,0.06)]';
     case 1:
       return 'bg-accent/25';
     case 2:
@@ -41,7 +41,7 @@ function getIntensityClass(intensity: 0 | 1 | 2 | 3 | 4): string {
     case 4:
       return 'bg-accent';
     default:
-      return 'bg-white/[0.06]';
+      return 'bg-[rgba(240,228,208,0.06)]';
   }
 }
 
@@ -91,7 +91,7 @@ export function FocusHeatmap({ weeks }: FocusHeatmapProps) {
   };
 
   return (
-    <div className="bg-gradient-to-b from-white/[0.08] to-white/[0.02] border border-white/[0.06] rounded-2xl p-6 shadow-card">
+    <div className="bg-gradient-to-b from-[rgba(240,228,208,0.08)] to-[rgba(240,228,208,0.02)] border border-foreground/[0.06] rounded-2xl p-6 shadow-card">
       <p className="text-sm text-foreground-muted mb-4">Focus Activity</p>
 
       {/* Scrollable container for the heatmap */}
@@ -151,9 +151,9 @@ export function FocusHeatmap({ weeks }: FocusHeatmapProps) {
                         key={dayIndex}
                         className={`w-[10px] h-[10px] rounded-sm transition-all duration-150 ${getIntensityClass(day.intensity)} ${
                           isToday
-                            ? 'ring-1 ring-accent ring-offset-1 ring-offset-[#050506]'
+                            ? 'ring-1 ring-accent ring-offset-1 ring-offset-[#16110D]'
                             : ''
-                        } hover:ring-1 hover:ring-white/30`}
+                        } hover:ring-1 hover:ring-foreground/30`}
                         onMouseEnter={(e) => {
                           const rect = e.currentTarget.getBoundingClientRect();
                           setHoveredCell({
@@ -191,7 +191,7 @@ export function FocusHeatmap({ weeks }: FocusHeatmapProps) {
       {/* Tooltip */}
       {hoveredCell && (
         <div
-          className="fixed z-50 px-3 py-2 text-xs bg-[#1a1a1b] border border-white/10 rounded-lg shadow-lg pointer-events-none transform -translate-x-1/2 -translate-y-full"
+          className="fixed z-50 px-3 py-2 text-xs bg-[#1E160F] border border-foreground/10 rounded-lg shadow-lg pointer-events-none transform -translate-x-1/2 -translate-y-full"
           style={{
             left: hoveredCell.x,
             top: hoveredCell.y - 8,

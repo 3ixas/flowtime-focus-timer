@@ -24,7 +24,7 @@ export function WeeklyChart({ data }: WeeklyChartProps) {
 
   return (
     <div
-      className="bg-gradient-to-b from-white/[0.08] to-white/[0.02] border border-white/[0.06] rounded-2xl p-6 shadow-card"
+      className="bg-gradient-to-b from-[rgba(240,228,208,0.08)] to-[rgba(240,228,208,0.02)] border border-foreground/[0.06] rounded-2xl p-6 shadow-card"
       role="img"
       aria-label="Weekly focus time chart showing Monday through Sunday"
     >
@@ -63,7 +63,7 @@ export function WeeklyChart({ data }: WeeklyChartProps) {
                   className={`w-full max-w-[28px] rounded-t-md transition-all duration-300 ease-expo-out motion-reduce:transition-none ${
                     hasData
                       ? 'bg-gradient-to-t from-accent/60 to-accent'
-                      : 'bg-white/[0.06]'
+                      : 'bg-[rgba(240,228,208,0.06)]'
                   } ${isToday ? 'ring-2 ring-accent/30 ring-offset-1 ring-offset-transparent' : ''}`}
                   style={{
                     height: hasData ? `${Math.max(heightPercent, 8)}%` : '4px',

@@ -20,7 +20,7 @@ interface ShortcutsModalProps {
  */
 function KeyBadge({ children }: { children: React.ReactNode }) {
   return (
-    <kbd className="inline-flex items-center justify-center min-w-[2rem] h-7 px-2 rounded-lg bg-surface border border-white/[0.1] text-sm font-mono font-medium text-foreground shadow-sm">
+    <kbd className="inline-flex items-center justify-center min-w-[2rem] h-7 px-2 rounded-lg bg-surface border border-foreground/[0.1] text-sm font-mono font-medium text-foreground shadow-sm">
       {children}
     </kbd>
   );
@@ -47,10 +47,10 @@ export function ShortcutsModal({ open, onOpenChange }: ShortcutsModalProps) {
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="bg-background-elevated border-l border-white/[0.06] w-full sm:max-w-md overflow-y-auto">
+      <SheetContent className="bg-background-elevated border-l border-foreground/[0.06] w-full sm:max-w-md overflow-y-auto">
         <SheetHeader className="text-left">
           <SheetTitle className="text-2xl font-semibold text-foreground flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-surface flex items-center justify-center border border-white/[0.06]">
+            <div className="w-10 h-10 rounded-xl bg-surface flex items-center justify-center border border-foreground/[0.06]">
               <Keyboard className="w-5 h-5 text-accent" />
             </div>
             Keyboard Shortcuts
@@ -73,7 +73,7 @@ export function ShortcutsModal({ open, onOpenChange }: ShortcutsModalProps) {
                 {shortcuts.map((shortcut) => (
                   <div
                     key={shortcut.key}
-                    className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface/50 border border-white/[0.04]"
+                    className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface/50 border border-foreground/[0.04]"
                   >
                     <span className="text-sm text-foreground">
                       {shortcut.description}

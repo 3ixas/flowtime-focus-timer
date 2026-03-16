@@ -32,7 +32,7 @@ export function TagBadge({
     <span
       className={`
         inline-flex items-center rounded-md
-        bg-white/[0.06] text-foreground-muted
+        bg-[rgba(240,228,208,0.06)] text-foreground-muted
         border-l-2
         ${sizeClasses[size]}
       `}
@@ -49,7 +49,7 @@ export function TagBadge({
             onRemove();
           }}
           className="
-            p-0.5 rounded hover:bg-white/10
+            p-0.5 rounded hover:bg-foreground/10
             text-foreground-muted hover:text-foreground
             transition-colors duration-150
           "

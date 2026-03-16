@@ -48,7 +48,7 @@ export default function SettingsPage() {
           <div className="space-y-4">
             {/* Break Ratio Section */}
             <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 delay-150 motion-reduce:animate-none">
-              <div className="bg-gradient-to-b from-white/[0.08] to-white/[0.02] border border-white/[0.06] rounded-2xl p-6 shadow-card">
+              <div className="bg-gradient-to-b from-[rgba(240,228,208,0.08)] to-[rgba(240,228,208,0.02)] border border-foreground/[0.06] rounded-2xl p-6 shadow-card">
                 <h2 className="text-sm font-medium text-foreground-muted uppercase tracking-wider mb-4">
                   Timer
                 </h2>
@@ -58,7 +58,7 @@ export default function SettingsPage() {
 
             {/* Sound Section */}
             <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 delay-300 motion-reduce:animate-none">
-              <div className="bg-gradient-to-b from-white/[0.08] to-white/[0.02] border border-white/[0.06] rounded-2xl p-6 shadow-card">
+              <div className="bg-gradient-to-b from-[rgba(240,228,208,0.08)] to-[rgba(240,228,208,0.02)] border border-foreground/[0.06] rounded-2xl p-6 shadow-card">
                 <h2 className="text-sm font-medium text-foreground-muted uppercase tracking-wider mb-4">
                   Sound
                 </h2>
@@ -68,7 +68,7 @@ export default function SettingsPage() {
 
             {/* Notifications Section */}
             <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 delay-[450ms] motion-reduce:animate-none">
-              <div className="bg-gradient-to-b from-white/[0.08] to-white/[0.02] border border-white/[0.06] rounded-2xl p-6 shadow-card">
+              <div className="bg-gradient-to-b from-[rgba(240,228,208,0.08)] to-[rgba(240,228,208,0.02)] border border-foreground/[0.06] rounded-2xl p-6 shadow-card">
                 <h2 className="text-sm font-medium text-foreground-muted uppercase tracking-wider mb-4">
                   Notifications
                 </h2>

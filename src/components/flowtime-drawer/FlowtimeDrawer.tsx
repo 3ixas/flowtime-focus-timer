@@ -36,7 +36,7 @@ const steps = [
 export function FlowtimeDrawer({ open, onOpenChange }: FlowtimeDrawerProps) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="bg-background-elevated border-l border-white/[0.06] w-full sm:max-w-md overflow-y-auto">
+      <SheetContent className="bg-background-elevated border-l border-foreground/[0.06] w-full sm:max-w-md overflow-y-auto">
         <SheetHeader className="text-left">
           <SheetTitle className="text-2xl font-semibold text-foreground">
             What is Flowtime?
@@ -51,7 +51,7 @@ export function FlowtimeDrawer({ open, onOpenChange }: FlowtimeDrawerProps) {
             <div key={index} className="flex gap-4">
               {/* Step number & icon */}
               <div className="flex-shrink-0">
-                <div className="w-10 h-10 rounded-xl bg-surface flex items-center justify-center border border-white/[0.06]">
+                <div className="w-10 h-10 rounded-xl bg-surface flex items-center justify-center border border-foreground/[0.06]">
                   <step.icon className="w-5 h-5 text-accent" />
                 </div>
               </div>
@@ -70,7 +70,7 @@ export function FlowtimeDrawer({ open, onOpenChange }: FlowtimeDrawerProps) {
         </div>
 
         {/* Key difference callout */}
-        <div className="mt-8 p-4 rounded-2xl bg-surface border border-white/[0.06]">
+        <div className="mt-8 p-4 rounded-2xl bg-surface border border-foreground/[0.06]">
           <h4 className="text-sm font-semibold text-foreground mb-2">
             Why not Pomodoro?
           </h4>

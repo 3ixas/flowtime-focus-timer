@@ -132,12 +132,12 @@ export function TagManager({ open, onOpenChange }: TagManagerProps) {
         ref={modalRef}
         className="
           relative z-10 w-full max-w-md mx-4
-          bg-[#1a1a1b] border border-white/10 rounded-xl
+          bg-[#1E160F] border border-foreground/10 rounded-xl
           shadow-2xl overflow-hidden
         "
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-foreground/10">
           <h2 id="tag-manager-title" className="text-lg font-semibold text-foreground">
             Manage Tags
           </h2>
@@ -147,7 +147,7 @@ export function TagManager({ open, onOpenChange }: TagManagerProps) {
             className="
               p-1.5 rounded-lg
               text-foreground-muted hover:text-foreground
-              hover:bg-white/[0.06]
+              hover:bg-foreground/[0.06]
               transition-colors duration-150
             "
             aria-label="Close modal"
@@ -175,7 +175,7 @@ export function TagManager({ open, onOpenChange }: TagManagerProps) {
                 placeholder="Tag name..."
                 className="
                   flex-1 px-3 py-2 rounded-lg
-                  bg-white/[0.04] border border-white/10
+                  bg-[rgba(240,228,208,0.04)] border border-foreground/10
                   text-sm text-foreground placeholder:text-foreground-muted/50
                   focus:outline-none focus:ring-2 focus:ring-accent/50
                   transition-colors duration-200
@@ -238,7 +238,7 @@ export function TagManager({ open, onOpenChange }: TagManagerProps) {
                     key={tag.id}
                     className="
                       flex items-center gap-3 p-2 rounded-lg
-                      bg-white/[0.02] border border-white/5
+                      bg-[rgba(240,228,208,0.02)] border border-foreground/5
                     "
                   >
                     {editingId === tag.id ? (
@@ -254,7 +254,7 @@ export function TagManager({ open, onOpenChange }: TagManagerProps) {
                           }}
                           className="
                             flex-1 px-2 py-1 rounded
-                            bg-white/[0.06] border border-white/10
+                            bg-[rgba(240,228,208,0.06)] border border-foreground/10
                             text-sm text-foreground
                             focus:outline-none focus:ring-1 focus:ring-accent/50
                           "
@@ -320,8 +320,8 @@ export function TagManager({ open, onOpenChange }: TagManagerProps) {
                           onClick={() => setDeleteConfirmId(null)}
                           className="
                             px-2 py-1 rounded text-xs font-medium
-                            bg-white/[0.06] text-foreground-muted
-                            hover:bg-white/10
+                            bg-[rgba(240,228,208,0.06)] text-foreground-muted
+                            hover:bg-foreground/10
                             transition-colors duration-150
                           "
                         >
@@ -344,7 +344,7 @@ export function TagManager({ open, onOpenChange }: TagManagerProps) {
                           className="
                             p-1.5 rounded
                             text-foreground-muted hover:text-foreground
-                            hover:bg-white/[0.06]
+                            hover:bg-foreground/[0.06]
                             transition-colors duration-150
                           "
                           aria-label={`Edit ${tag.name}`}
@@ -357,7 +357,7 @@ export function TagManager({ open, onOpenChange }: TagManagerProps) {
                           className="
                             p-1.5 rounded
                             text-foreground-muted hover:text-red-400
-                            hover:bg-white/[0.06]
+                            hover:bg-foreground/[0.06]
                             transition-colors duration-150
                           "
                           aria-label={`Delete ${tag.name}`}
@@ -374,14 +374,14 @@ export function TagManager({ open, onOpenChange }: TagManagerProps) {
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-3 border-t border-white/10 bg-white/[0.02]">
+        <div className="px-4 py-3 border-t border-foreground/10 bg-[rgba(240,228,208,0.02)]">
           <button
             type="button"
             onClick={() => onOpenChange(false)}
             className="
               w-full px-4 py-2 rounded-lg
-              bg-white/[0.06] text-foreground text-sm font-medium
-              hover:bg-white/10
+              bg-[rgba(240,228,208,0.06)] text-foreground text-sm font-medium
+              hover:bg-foreground/10
               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50
               transition-colors duration-200
             "

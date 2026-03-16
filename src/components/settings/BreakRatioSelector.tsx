@@ -34,7 +34,7 @@ export function BreakRatioSelector() {
           Break Ratio
         </label>
         <div
-          className="inline-flex rounded-lg bg-white/[0.04] p-1"
+          className="inline-flex rounded-lg bg-[rgba(240,228,208,0.04)] p-1"
           role="radiogroup"
           aria-label="Select break ratio"
         >
@@ -53,7 +53,7 @@ export function BreakRatioSelector() {
                   ${
                     isSelected
                       ? 'bg-accent text-white shadow-sm'
-                      : 'text-foreground-muted hover:text-foreground hover:bg-white/[0.04]'
+                      : 'text-foreground-muted hover:text-foreground hover:bg-[rgba(240,228,208,0.04)]'
                   }
                 `}
               >
@@ -65,7 +65,7 @@ export function BreakRatioSelector() {
       </div>
 
       {/* Preview section */}
-      <div className="bg-white/[0.02] border border-white/[0.06] rounded-xl p-4">
+      <div className="bg-[rgba(240,228,208,0.02)] border border-foreground/[0.06] rounded-xl p-4">
         <p className="text-sm font-medium text-foreground-muted mb-3">Preview</p>
         <div className="space-y-2">
           {[30, 60, 90].map((focusMinutes) => (

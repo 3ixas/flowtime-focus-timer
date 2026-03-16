@@ -28,7 +28,7 @@ export function NotesInput({ value, onChange }: NotesInputProps) {
         value={value}
         onChange={handleChange}
         placeholder="What did you accomplish? Any thoughts to capture?"
-        className="w-full bg-surface border border-white/10 text-foreground placeholder:text-foreground-muted/60 text-sm rounded-xl px-4 py-3 min-h-[80px] resize-none focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none transition-colors duration-200"
+        className="w-full bg-surface border border-foreground/10 text-foreground placeholder:text-foreground-muted/60 text-sm rounded-xl px-4 py-3 min-h-[80px] resize-none focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none transition-colors duration-200"
         aria-label="Session notes"
         maxLength={500}
         rows={3}

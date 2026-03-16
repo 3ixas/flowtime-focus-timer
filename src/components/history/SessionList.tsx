@@ -107,7 +107,7 @@ export function SessionList({ sessions }: SessionListProps) {
                 transition-colors duration-150
                 ${filterTagId
                   ? 'bg-accent/20 text-accent hover:bg-accent/30'
-                  : 'text-foreground-muted hover:text-foreground hover:bg-white/[0.06]'
+                  : 'text-foreground-muted hover:text-foreground hover:bg-foreground/[0.06]'
                 }
               `}
               aria-expanded={isFilterOpen}
@@ -127,7 +127,7 @@ export function SessionList({ sessions }: SessionListProps) {
                       e.stopPropagation();
                       setFilterTagId(null);
                     }}
-                    className="p-0.5 hover:bg-white/10 rounded"
+                    className="p-0.5 hover:bg-foreground/10 rounded"
                     aria-label="Clear filter"
                   >
                     <X className="w-3 h-3" />
@@ -150,7 +150,7 @@ export function SessionList({ sessions }: SessionListProps) {
                   className="
                     absolute right-0 mt-1 z-50
                     min-w-[150px] py-1
-                    bg-[#1a1a1b] border border-white/10 rounded-lg
+                    bg-[#1E160F] border border-foreground/10 rounded-lg
                     shadow-lg
                   "
                   role="listbox"
@@ -163,7 +163,7 @@ export function SessionList({ sessions }: SessionListProps) {
                     }}
                     className={`
                       w-full px-3 py-1.5 text-left text-sm
-                      hover:bg-white/[0.06] transition-colors
+                      hover:bg-foreground/[0.06] transition-colors
                       ${!filterTagId ? 'text-accent' : 'text-foreground-muted'}
                     `}
                     role="option"
@@ -182,7 +182,7 @@ export function SessionList({ sessions }: SessionListProps) {
                       className={`
                         w-full px-3 py-1.5 text-left text-sm
                         flex items-center gap-2
-                        hover:bg-white/[0.06] transition-colors
+                        hover:bg-foreground/[0.06] transition-colors
                         ${filterTagId === tag.id ? 'text-accent' : 'text-foreground'}
                       `}
                       role="option"

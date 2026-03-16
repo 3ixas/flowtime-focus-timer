@@ -22,7 +22,7 @@ const options: { value: TimeRange; label: string }[] = [
 export function TimeRangeToggle({ value, onChange }: TimeRangeToggleProps) {
   return (
     <div
-      className="inline-flex rounded-lg bg-white/[0.04] p-1"
+      className="inline-flex rounded-lg bg-[rgba(240,228,208,0.04)] p-1"
       role="radiogroup"
       aria-label="Select time range"
     >
@@ -41,7 +41,7 @@ export function TimeRangeToggle({ value, onChange }: TimeRangeToggleProps) {
               ${
                 isSelected
                   ? 'bg-accent text-white shadow-sm'
-                  : 'text-foreground-muted hover:text-foreground hover:bg-white/[0.04]'
+                  : 'text-foreground-muted hover:text-foreground hover:bg-[rgba(240,228,208,0.04)]'
               }
             `}
           >

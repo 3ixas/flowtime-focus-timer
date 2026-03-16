@@ -50,7 +50,7 @@ export function SessionRecoveryModal({
       <div className="absolute inset-0 bg-background/80 backdrop-blur-sm" />
 
       {/* Modal */}
-      <div className="relative w-full max-w-md rounded-2xl bg-background border border-white/10 p-6 shadow-xl animate-in fade-in zoom-in-95 duration-300">
+      <div className="relative w-full max-w-md rounded-2xl bg-background border border-foreground/10 p-6 shadow-xl animate-in fade-in zoom-in-95 duration-300">
         {/* Icon */}
         <div className="mb-4 flex justify-center">
           <div className="rounded-full bg-accent/10 p-3">

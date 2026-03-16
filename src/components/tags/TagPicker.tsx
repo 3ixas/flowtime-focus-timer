@@ -75,9 +75,9 @@ export function TagPicker({
           className={`
             w-full flex items-center justify-between gap-2
             px-3 py-2 rounded-lg
-            bg-white/[0.04] border border-white/10
+            bg-[rgba(240,228,208,0.04)] border border-foreground/10
             text-sm text-foreground-muted
-            hover:bg-white/[0.06] hover:border-white/20
+            hover:bg-foreground/[0.06] hover:border-foreground/20
             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50
             transition-colors duration-200
             ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}
@@ -114,7 +114,7 @@ export function TagPicker({
           <div
             className="
               absolute z-50 top-full left-0 right-0 mt-1
-              bg-[#1a1a1b] border border-white/10 rounded-lg
+              bg-[#1E160F] border border-foreground/10 rounded-lg
               shadow-lg overflow-hidden
             "
           >
@@ -134,9 +134,9 @@ export function TagPicker({
                         className={`
                           w-full flex items-center gap-3 px-3 py-2
                           text-sm text-left
-                          hover:bg-white/[0.06]
+                          hover:bg-foreground/[0.06]
                           transition-colors duration-150
-                          ${isSelected ? 'bg-white/[0.04]' : ''}
+                          ${isSelected ? 'bg-[rgba(240,228,208,0.04)]' : ''}
                         `}
                       >
                         {/* Checkbox indicator */}
@@ -145,7 +145,7 @@ export function TagPicker({
                             w-4 h-4 rounded border flex items-center justify-center
                             ${isSelected
                               ? 'bg-accent border-accent'
-                              : 'border-white/20'
+                              : 'border-foreground/20'
                             }
                           `}
                         >
@@ -181,7 +181,7 @@ export function TagPicker({
             )}
 
             {/* Manage tags button */}
-            <div className="border-t border-white/10 p-1">
+            <div className="border-t border-foreground/10 p-1">
               <button
                 type="button"
                 onClick={() => {
@@ -191,7 +191,7 @@ export function TagPicker({
                 className="
                   w-full flex items-center gap-2 px-3 py-2 rounded
                   text-sm text-foreground-muted
-                  hover:bg-white/[0.06] hover:text-foreground
+                  hover:bg-foreground/[0.06] hover:text-foreground
                   transition-colors duration-150
                 "
               >
