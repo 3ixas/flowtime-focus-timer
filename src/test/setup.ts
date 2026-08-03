@@ -1,6 +1,7 @@
 /// <reference types="vitest/globals" />
 import '@testing-library/jest-dom';
-import { vi, beforeEach } from 'vitest';
+import { cleanup } from '@testing-library/react';
+import { vi, beforeEach, afterEach } from 'vitest';
 
 // Mock localStorage
 const localStorageMock = {
@@ -20,6 +21,12 @@ Object.defineProperty(window, 'localStorage', {
 beforeEach(() => {
   vi.clearAllMocks();
   localStorageMock.getItem.mockReturnValue(null);
+});
+
+// Vitest runs this suite in a shared DOM process. Explicit cleanup ensures
+// hooks remove global listeners before the next test begins.
+afterEach(() => {
+  cleanup();
 });
 
 // Mock crypto.randomUUID for session ID generation
