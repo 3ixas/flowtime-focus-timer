@@ -113,7 +113,6 @@ button{background:none;border:0;padding:0;cursor:pointer}
 .serif.long{font-size:82px}
 .since{font-size:17px}
 .intent{font-size:17px;max-width:300px;color:var(--muted);min-height:25px;border-radius:10px;padding:2px 8px}
-.intent.empty{opacity:.75}
 .intent input{width:260px;border:0;border-bottom:1.5px solid var(--control);background:transparent;text-align:center;font-size:17px;padding:2px 0;outline:none}
 .alertline{display:flex;justify-content:center;gap:6px;font-size:14.5px;color:var(--muted);text-align:center;background:color-mix(in oklab,var(--surface) 80%,transparent);box-shadow:inset 0 0 0 1px var(--line);border-radius:14px;padding:12px 14px;margin-top:6px}
 .alertline button{color:var(--ink);font-weight:600}
@@ -228,6 +227,7 @@ button{background:none;border:0;padding:0;cursor:pointer}
 .stepper .v{text-align:center}
 .stepper .v b{display:block;font-size:30px;font-weight:500;letter-spacing:-.02em}
 .stepper .v span{font-size:14px;color:var(--muted)}
+#sheets{position:absolute;inset:0;z-index:30;pointer-events:none}
 #histSheet{top:calc(var(--sat) + 6px);padding:0;display:flex;flex-direction:column;background:var(--bg);border-radius:30px 30px 0 0}
 #histSheet .grab{margin:8px auto 0}
 .dim{opacity:.35}
@@ -511,7 +511,7 @@ function renderHist(){
   if (!visible && P.dir !== 'C') return;
   const sc = $('#histScroll'), y = sc ? sc.scrollTop : 0;
   if (P.dir === 'A') host.innerHTML = `<div class="grab"></div>` + histPanelHTML(true);
-  else if (P.dir === 'C') host.innerHTML = `<div class="topbar" style="margin-top:0;padding-left:14px"><div class="markers"><button data-act="pageTimer">Timer</button><button data-act="pageHist" aria-current="page">History</button></div></div>` + histPanelHTML(false).replace('<div class="hhead"><span style="width:44px"></span>', '<div class="hhead"><span style="width:44px"></span>');
+  else if (P.dir === 'C') host.innerHTML = `<div class="topbar" style="margin-top:0;padding-left:14px"><div class="markers"><button data-act="pageTimer">Timer</button><button data-act="pageHist" aria-current="page">History</button></div></div>` + histPanelHTML(false);
   else host.innerHTML = histPanelHTML(false);
   const sc2 = $('#histScroll'); if (sc2) sc2.scrollTop = y;
   markers();
@@ -528,7 +528,7 @@ function sheetHTML(){
     case 'forgotten': { const ran = vnow() - S.focusStart; const o = (k, inner) => `<button class="opt ${S.fChoice===k?'on':''}" data-act="fchoice" data-k="${k}">${inner}</button>`;
       return { dismiss:false, html:`<div class="nograb"></div><h3 class="num">Focus ran ${durTxt(ran)}</h3><p class="sub num">Started at ${hm(S.focusStart)}. Did you stop earlier?</p>
       <div class="opts">${o('keep', `<span class="radio"></span><span class="grow">Keep</span><span class="val num muted">${durTxt(ran)}</span>`)}
-        <div class="opt ${S.fChoice==='trim'?'on':''}" data-act="fchoice" data-k="trim" role="button"><span class="radio"></span><span class="grow">Trim</span><span class="val num">${durTxt(S.trimAt-S.focusStart)}</span>
+        <div class="opt ${S.fChoice==='trim'?'on':''}" data-act="fchoice" data-k="trim" role="button" tabindex="0"><span class="radio"></span><span class="grow">Trim</span><span class="val num">${durTxt(S.trimAt-S.focusStart)}</span>
           ${S.fChoice==='trim' ? `<div class="stepper" style="margin-top:12px"><button class="pm" data-act="trimMinus" aria-label="5 minutes earlier">−</button><span class="v num"><b>${hm(S.trimAt)}</b><span>Ended at</span></span><button class="pm" data-act="trimPlus" aria-label="5 minutes later">+</button></div>` : ''}</div>
         ${o('discard', `<span class="radio"></span><span class="grow">Discard</span>`)}</div>
       <button class="btn" data-act="fsave">Save</button>` }; }
@@ -541,7 +541,7 @@ let shownSheet = null;
 function renderSheet(){
   const host = $('#sheets'); if (!host) return;
   const s = sheetHTML();
-  if (!s){ if (shownSheet){ const el = host.querySelector('.sheet'), sc = host.querySelector('.scrim'); el && el.classList.remove('on'); sc && sc.classList.remove('on'); setTimeout(() => { if (!S.sheet) host.innerHTML=''; }, 320); } shownSheet = null; return; }
+  if (!s){ if (shownSheet){ guardUntil = performance.now() + 450; const el = host.querySelector('.sheet'), sc = host.querySelector('.scrim'); el && el.classList.remove('on'); sc && sc.classList.remove('on'); setTimeout(() => { if (!S.sheet) host.innerHTML=''; }, 320); } shownSheet = null; return; }
   if (shownSheet === S.sheet){ host.querySelector('.sheet').innerHTML = s.html; return; }
   host.innerHTML = `<div class="scrim" ${s.dismiss ? 'data-act="closeSheet"' : ''}></div><div class="sheet" role="dialog" aria-modal="true">${s.html}</div>`;
   shownSheet = S.sheet; guardUntil = performance.now() + 450;
@@ -568,7 +568,6 @@ const A = {
     if (performance.now() < guardUntil) return;
     if (S.phase === 'idle' || S.phase === 'ended'){
       const inp = $('#intentIn'); if (inp) S.intention = inp.value.trim();
-      if (S.phase === 'idle') S.checkinDone = false;
       S.focusStart = vnow(); S.checkinDone = false; S.editIntent = false; document.activeElement && document.activeElement.blur(); go('focus');
     } else if (S.phase === 'focus'){
       S.focusEnd = vnow(); S.log.push({t:'f', s:S.focusStart, e:S.focusEnd, i:S.intention});
@@ -587,15 +586,15 @@ const A = {
   setRatio(el){ S.ratio = +el.dataset.k; renderSheet(); render(true); },
   closeSheet(){ S.sheet = null; renderSheet(); },
   checkYes(){ if (performance.now() < guardUntil) return; S.checkinDone = true; S.sheet = null; renderSheet(); },
-  checkStop(){ S.stopAt = Math.min(vnow(), S.focusStart + 2*H); S.sheet = 'stopat'; renderSheet(); },
+  checkStop(){ if (performance.now() < guardUntil) return; S.stopAt = Math.min(vnow(), S.focusStart + 2*H); S.sheet = 'stopat'; renderSheet(); },
   stopMinus(){ S.stopAt = Math.max(S.focusStart + MIN, S.stopAt - 5*MIN); renderSheet(); },
   stopPlus(){ S.stopAt = Math.min(vnow(), S.stopAt + 5*MIN); renderSheet(); },
-  stopSave(){ S.focusEnd = S.stopAt; S.log.push({t:'f', s:S.focusStart, e:S.focusEnd, i:S.intention}); S.breakMin = breakFor(S.focusEnd-S.focusStart);
+  stopSave(){ if (performance.now() < guardUntil) return; S.focusEnd = S.stopAt; S.log.push({t:'f', s:S.focusStart, e:S.focusEnd, i:S.intention}); S.breakMin = breakFor(S.focusEnd-S.focusStart);
     S.undoUntil = 0; S.sheet = null; go('offer'); },
   fchoice(el){ S.fChoice = el.dataset.k; renderSheet(); },
   trimMinus(){ S.trimAt = Math.max(S.focusStart + MIN, S.trimAt - 5*MIN); renderSheet(); },
   trimPlus(){ S.trimAt = Math.min(vnow(), S.trimAt + 5*MIN); renderSheet(); },
-  fsave(){ if (S.fChoice === 'keep') S.log.push({t:'f', s:S.focusStart, e:vnow(), i:S.intention});
+  fsave(){ if (performance.now() < guardUntil) return; if (S.fChoice === 'keep') S.log.push({t:'f', s:S.focusStart, e:vnow(), i:S.intention});
     if (S.fChoice === 'trim') S.log.push({t:'f', s:S.focusStart, e:S.trimAt, i:S.intention});
     S.sheet = null; S.intention = ''; go('idle'); },
   openHist(){ openHist(); }, closeHist(){ closeHist(); }, toTimer(){ if (P.dir === 'A') closeHist(); else if (P.dir === 'B') A.tabTimer(); else A.pageTimer(); },
@@ -613,7 +612,7 @@ function tabs(){
 }
 const SIM = {
   breakAlert(){ const n = vnow(); if (S.phase !== 'break'){ S.focusStart = n - 59*MIN; S.focusEnd = n - 12*MIN; S.log.push({t:'f', s:S.focusStart, e:S.focusEnd, i:S.intention}); S.breakMin = 9; S.breakStart = S.focusEnd; }
-    S.breakEnd = n - 3*MIN; S.log.push({t:'b', s:S.breakStart, e:S.breakEnd}); S.sheet = null; closeAll(); S.phase = 'ended'; lastPhase = 'ended'; render(true); },
+    S.breakEnd = n - 3*MIN; S.breakStart = Math.min(S.breakStart, S.breakEnd - MIN); S.log.push({t:'b', s:S.breakStart, e:S.breakEnd}); S.sheet = null; closeAll(); S.phase = 'ended'; lastPhase = 'ended'; render(true); },
   checkin(){ const n = vnow(); if (S.phase !== 'focus'){ S.phase = 'focus'; } S.focusStart = n - 2*H; S.checkinDone = true; closeAll(); render(true); lastPhase = 'focus'; S.sheet = 'checkin'; renderSheet(); },
   forgotten(){ const n = vnow(); S.phase = 'focus'; S.focusStart = n - 332*MIN; S.trimAt = S.focusStart + 77*MIN; S.fChoice = 'trim'; S.checkinDone = true; closeAll(); render(true); lastPhase = 'focus'; S.sheet = 'forgotten'; renderSheet(); },
   reset(){ try { localStorage.clear(); } catch(e){} location.href = location.pathname + '?d=' + P.dir; },
@@ -634,6 +633,7 @@ document.addEventListener('click', e => {
   const a = e.target.closest('[data-act]'); if (a && A[a.dataset.act]){ if (a.dataset.act==='fchoice' && e.target.closest('.pm')) return; A[a.dataset.act](a); }
 });
 document.addEventListener('click', e => { if (e.target.id === 'histScrim') closeHist(); });
+document.addEventListener('keydown', e => { const r = e.target.closest && e.target.closest('[role="button"][data-act]'); if (r && e.target === r && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); r.click(); } });
 function bindInputs(){
   const ie = $('#intentEdit'); if (ie){ const done = () => { S.intention = ie.value.trim(); S.editIntent = false; render(true); };
     ie.addEventListener('blur', done); ie.addEventListener('keydown', e => { if (e.key === 'Enter') ie.blur(); }); }

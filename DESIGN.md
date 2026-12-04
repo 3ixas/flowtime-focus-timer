@@ -108,7 +108,7 @@ Lucide (already in the stack) at a 1.8–2.2 stroke, used only for controls and 
 
 ## Screens and states
 
-All screens below are rendered in [`docs/design/prototypes/stress-test.html`](docs/design/prototypes/stress-test.html).
+All screens below are rendered in [`docs/design/prototypes/stress-test.html`](docs/design/prototypes/stress-test.html). For timer layout, navigation chrome (the History control, the reserved quiet slot) and sheet handles, [Core loop on iPhone](#core-loop-on-iphone) and its prototype supersede that render: Check-in and Correction sheets have no grab handle.
 
 | Screen | Ground | Primary action | Quiet action / copy |
 |---|---|---|---|
@@ -260,7 +260,7 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
 
 ## Acceptance criteria
 
-- [ ] On a 390 × 844 iPhone in light and dark, every screen in the table matches the stress-test render in hierarchy, copy and tokens.
+- [ ] On a 390 × 844 iPhone in light and dark, every screen in the table matches the stress-test render in hierarchy, copy and tokens, with the core-loop layout, navigation and sheet rules applied on top.
 - [ ] A timer over an hour (`h:mm:ss`) fits without clipping at 375 px wide.
 - [ ] Day light appears only on timer screens. History and lists stay flat.
 - [ ] All text passes AA at every day-light stop, checked with real colours, not just the token pairs.
