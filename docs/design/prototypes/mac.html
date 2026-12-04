@@ -14,7 +14,7 @@
   --bg:#ECE9E4; --surface:#F6F4F0; --ink:#1E1C1A; --muted:#68635D; --line:#DAD6CF;
   --btn:#1E1C1A; --btn-ink:#F6F4F0;
   --focus:#D98A55; --focus-ink:#92522A; --focus-tint:#F3DFCF;
-  --break:#7E9A7A; --break-tint:#DCE6D8;
+  --break:#7E9A7A; --break-tint:#DCE6D8; --control:#827C74;
   --h0:#E2DED7; --h1:#F0D3BC; --h2:#E5AF87; --h3:#D4874F; --h4:#A85F2D;
   color-scheme:light;
 }
@@ -24,7 +24,7 @@
     --bg:#161514; --surface:#211F1D; --ink:#EDEAE4; --muted:#A09A92; --line:#2E2C29;
     --btn:#EDEAE4; --btn-ink:#161514;
     --focus:#E39A62; --focus-ink:#E9A672; --focus-tint:#35261C;
-    --break:#93B38E; --break-tint:#1F2A1E;
+    --break:#93B38E; --break-tint:#1F2A1E; --control:#757068;
     --h0:#24221F; --h1:#3B2A1F; --h2:#6A4228; --h3:#A9652F; --h4:#E39A62;
     color-scheme:dark;
   }
@@ -34,7 +34,7 @@
   --bg:#161514; --surface:#211F1D; --ink:#EDEAE4; --muted:#A09A92; --line:#2E2C29;
   --btn:#EDEAE4; --btn-ink:#161514;
   --focus:#E39A62; --focus-ink:#E9A672; --focus-tint:#35261C;
-  --break:#93B38E; --break-tint:#1F2A1E;
+  --break:#93B38E; --break-tint:#1F2A1E; --control:#757068;
   --h0:#24221F; --h1:#3B2A1F; --h2:#6A4228; --h3:#A9652F; --h4:#E39A62;
   color-scheme:dark;
 }
@@ -84,7 +84,7 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.01em}
 .brk .done b{font-weight:600}
 .brk .big{font-size:76px;font-weight:500;letter-spacing:-.03em;line-height:1}
 .brk .until{font-size:19px;margin-top:10px}
-.note{display:flex;align-items:center;height:48px;border-radius:14px;background:var(--surface);padding:0 16px;color:var(--muted);font-size:16px;margin-bottom:12px;box-shadow:inset 0 0 0 1px var(--line)}
+.note{display:flex;align-items:center;height:48px;border-radius:14px;background:var(--surface);padding:0 16px;color:var(--muted);font-size:16px;margin-bottom:12px;box-shadow:inset 0 0 0 1px var(--control)}
 
 /* history */
 .hist .nav{display:flex;align-items:center;justify-content:space-between;height:44px;margin:0 -6px}
@@ -155,12 +155,15 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.01em}
 /* desktop day light starts from bg at the top edge so the captured title bar never seams */
 .sky.d-morning{background:linear-gradient(180deg,var(--bg) 0%,#F4E6D6 100%)}
 .sky.d-afternoon{background:linear-gradient(180deg,var(--bg) 0%,#F0E2D3 100%)}
+.sky.d-evening{background:linear-gradient(180deg,var(--bg) 0%,#F2E3D6 100%)}
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]) .sky.d-morning{background:linear-gradient(180deg,var(--bg) 0%,#2A211B 100%)}
   :root:not([data-theme="light"]) .sky.d-afternoon{background:linear-gradient(180deg,var(--bg) 0%,#241B15 100%)}
+  :root:not([data-theme="light"]) .sky.d-evening{background:linear-gradient(180deg,var(--bg) 0%,#2B1D16 100%)}
 }
 :root[data-theme="dark"] .sky.d-morning{background:linear-gradient(180deg,var(--bg) 0%,#2A211B 100%)}
 :root[data-theme="dark"] .sky.d-afternoon{background:linear-gradient(180deg,var(--bg) 0%,#241B15 100%)}
+:root[data-theme="dark"] .sky.d-evening{background:linear-gradient(180deg,var(--bg) 0%,#2B1D16 100%)}
 
 /* glance: 336 x 186 content */
 .g{width:336px;height:186px;padding:14px 16px 16px;display:flex;flex-direction:column}
@@ -169,7 +172,8 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.01em}
 .g .t{font-size:58px;line-height:1;margin-top:auto}
 .g .bottom{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:auto}
 .g .gb{height:40px;padding:0 18px;border-radius:12px;background:var(--btn);color:var(--btn-ink);font-weight:600;font-size:15px;display:flex;align-items:center;white-space:nowrap}
-.g .gb.sec{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)}
+.g .gb.sec{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--control)}
+.g .t.long{font-size:44px}
 .g .q{font-size:22px;font-weight:600;letter-spacing:-.01em;margin-top:auto}
 .g .sentence{font-size:26px;font-weight:500;letter-spacing:-.02em;margin-top:auto}
 
@@ -261,7 +265,7 @@ function hist(t){ return `
     <div class="nav">${chev}<span>Today</span><span style="width:28px"></span></div>
     <div class="lead">
       <div class="big num">3<small>h</small>12<small>m</small></div>
-      <p class="muted">of Focus across 4 sessions</p>
+      <p class="muted">of Focus across 4 Sessions</p>
     </div>
     <div class="timeline">
       <div class="track">
@@ -283,8 +287,9 @@ function hist(t){ return `
       <div class="r f"><span><span class="w">Draft the quarterly review</span><br><span class="t num">14:05 – 14:52</span></span><span class="w num">47 min</span></div>
       <div class="r b"><span class="num">Break · 9 min</span><span class="t num">14:52 – 15:01</span></div>
       <div class="r f"><span><span class="w">Focus</span><br><span class="t num">13:10 – 13:48</span></span><span class="w num">38 min</span></div>
-      <div class="r b"><span class="num">Break · 8 min</span><span class="t num">11:02 – 11:10</span></div>
+      <div class="r b"><span class="num">Break · 8 min</span><span class="t num">13:48 – 13:56</span></div>
       <div class="r f"><span><span class="w">Reading: Shape Up</span><br><span class="t num">10:20 – 11:02</span></span><span class="w num">42 min</span></div>
+      <div class="r b"><span class="num">Break · 8 min</span><span class="t num">11:02 – 11:10</span></div>
     </div>
   </div><div class="home"></div></div>`;}
 
@@ -292,6 +297,8 @@ function hist(t){ return `
 const tb = `<div class="tb"><span class="tl"></span><span class="tl"></span><span class="tl"></span><span class="tt">Flowtime</span></div>`;
 const win = (sky, inner, cls='g') => `<div class="win">${tb}<div class="content ${cls}" style="padding:0">${sky?`<div class="sky ${sky}"></div>`:''}<div class="in ${cls}">${inner}</div></div></div>`;
 const G = [
+  ['d-evening', `<div class="row"><span class="ph"><span class="dot"></span>Focus</span><span class="muted num">Since 18:52</span></div>
+    <div class="bottom"><span class="t long serif num">1:12:40</span><span class="gb">Take a break</span></div>`],
   ['d-afternoon', `<div class="row"><span class="ph"><span class="dot"></span>Focus</span><span class="muted num">Since 14:05</span></div>
     <div class="bottom"><span class="t serif num">47:12</span><span class="gb">Take a break</span></div>`],
   ['d-afternoon', `<div class="row"><span class="ph"><span class="dot" style="background:var(--break)"></span>Break</span><span class="muted num">Until 15:01</span></div>
@@ -307,7 +314,7 @@ document.getElementById('glance').innerHTML = G.map(([s,h])=>win(s,h)).join('');
 
 const histInner = hist({}).replace(/^[\s\S]*?<div class="body hist">/,'').replace(/<\/div><div class="home"><\/div><\/div>\s*$/,'');
 const nav = on => `<div class="nav2"><span class="${on==='t'?'on':''}">Timer</span><span class="${on==='h'?'on':''}">History</span></div>`;
-// split history: left = lead+timeline+stats, right = year + rows
+// split history: left = day + year, right = Sessions
 const tmp = document.createElement('div'); tmp.innerHTML = histInner;
 tmp.querySelector('.nav').remove();
 const left = [...tmp.querySelectorAll('.lead,.timeline,.stats,.sect,.year,.months')].map(e=>e.outerHTML).join('');

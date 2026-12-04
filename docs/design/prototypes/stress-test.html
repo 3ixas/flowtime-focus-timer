@@ -14,7 +14,7 @@
   --bg:#ECE9E4; --surface:#F6F4F0; --ink:#1E1C1A; --muted:#68635D; --line:#DAD6CF;
   --btn:#1E1C1A; --btn-ink:#F6F4F0;
   --focus:#D98A55; --focus-ink:#92522A; --focus-tint:#F3DFCF;
-  --break:#7E9A7A; --break-tint:#DCE6D8;
+  --break:#7E9A7A; --break-tint:#DCE6D8; --control:#827C74;
   --h0:#E2DED7; --h1:#F0D3BC; --h2:#E5AF87; --h3:#D4874F; --h4:#A85F2D;
   color-scheme:light;
 }
@@ -24,7 +24,7 @@
     --bg:#161514; --surface:#211F1D; --ink:#EDEAE4; --muted:#A09A92; --line:#2E2C29;
     --btn:#EDEAE4; --btn-ink:#161514;
     --focus:#E39A62; --focus-ink:#E9A672; --focus-tint:#35261C;
-    --break:#93B38E; --break-tint:#1F2A1E;
+    --break:#93B38E; --break-tint:#1F2A1E; --control:#757068;
     --h0:#24221F; --h1:#3B2A1F; --h2:#6A4228; --h3:#A9652F; --h4:#E39A62;
     color-scheme:dark;
   }
@@ -34,7 +34,7 @@
   --bg:#161514; --surface:#211F1D; --ink:#EDEAE4; --muted:#A09A92; --line:#2E2C29;
   --btn:#EDEAE4; --btn-ink:#161514;
   --focus:#E39A62; --focus-ink:#E9A672; --focus-tint:#35261C;
-  --break:#93B38E; --break-tint:#1F2A1E;
+  --break:#93B38E; --break-tint:#1F2A1E; --control:#757068;
   --h0:#24221F; --h1:#3B2A1F; --h2:#6A4228; --h3:#A9652F; --h4:#E39A62;
   color-scheme:dark;
 }
@@ -84,7 +84,7 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.01em}
 .brk .done b{font-weight:600}
 .brk .big{font-size:76px;font-weight:500;letter-spacing:-.03em;line-height:1}
 .brk .until{font-size:19px;margin-top:10px}
-.note{display:flex;align-items:center;height:48px;border-radius:14px;background:var(--surface);padding:0 16px;color:var(--muted);font-size:16px;margin-bottom:12px;box-shadow:inset 0 0 0 1px var(--line)}
+.note{display:flex;align-items:center;height:48px;border-radius:14px;background:var(--surface);padding:0 16px;color:var(--muted);font-size:16px;margin-bottom:12px;box-shadow:inset 0 0 0 1px var(--control)}
 
 /* history */
 .hist .nav{display:flex;align-items:center;justify-content:space-between;height:44px;margin:0 -6px}
@@ -155,16 +155,16 @@ h1{font-size:20px;font-weight:600;letter-spacing:-.01em}
 .grab{width:38px;height:5px;border-radius:3px;background:var(--line);margin:0 auto 18px}
 .sheet h3{font-size:22px;font-weight:600;letter-spacing:-.01em}
 .sheet .sub{font-size:16px;color:var(--muted);margin-top:4px}
-.btn.sec{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line);margin-top:10px}
+.btn.sec{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--control);margin-top:10px}
 .opts{margin:20px 0 18px;display:flex;flex-direction:column;gap:8px}
-.opt{display:flex;align-items:center;gap:14px;border-radius:16px;padding:14px 16px;box-shadow:inset 0 0 0 1.5px var(--line);font-size:16px}
+.opt{display:flex;align-items:center;gap:14px;border-radius:16px;padding:14px 16px;box-shadow:inset 0 0 0 1.5px var(--control);font-size:16px}
 .opt.on{box-shadow:inset 0 0 0 2px var(--ink)}
 .radio{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--muted);flex:none}
 .opt.on .radio{box-shadow:inset 0 0 0 6px var(--ink)}
 .opt .grow{flex:1}
 .opt .val{font-weight:500}
 .stepper{display:flex;align-items:center;justify-content:space-between;margin-top:12px;padding:0 2px}
-.stepper .pm{width:44px;height:44px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--line);display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--ink)}
+.stepper .pm{width:44px;height:44px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--control);display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--ink)}
 .stepper .v{text-align:center}
 .stepper .v b{display:block;font-size:30px;font-weight:500;letter-spacing:-.02em}
 .stepper .v span{font-size:14px;color:var(--muted)}
@@ -253,7 +253,7 @@ function hist(t){ return `
     <div class="nav">${chev}<span>Today</span><span style="width:28px"></span></div>
     <div class="lead">
       <div class="big num">3<small>h</small>12<small>m</small></div>
-      <p class="muted">of Focus across 4 sessions</p>
+      <p class="muted">of Focus across 4 Sessions</p>
     </div>
     <div class="timeline">
       <div class="track">
@@ -275,8 +275,9 @@ function hist(t){ return `
       <div class="r f"><span><span class="w">Draft the quarterly review</span><br><span class="t num">14:05 – 14:52</span></span><span class="w num">47 min</span></div>
       <div class="r b"><span class="num">Break · 9 min</span><span class="t num">14:52 – 15:01</span></div>
       <div class="r f"><span><span class="w">Focus</span><br><span class="t num">13:10 – 13:48</span></span><span class="w num">38 min</span></div>
-      <div class="r b"><span class="num">Break · 8 min</span><span class="t num">11:02 – 11:10</span></div>
+      <div class="r b"><span class="num">Break · 8 min</span><span class="t num">13:48 – 13:56</span></div>
       <div class="r f"><span><span class="w">Reading: Shape Up</span><br><span class="t num">10:20 – 11:02</span></span><span class="w num">42 min</span></div>
+      <div class="r b"><span class="num">Break · 8 min</span><span class="t num">11:02 – 11:10</span></div>
     </div>
   </div><div class="home"></div></div>`;}
 
@@ -307,15 +308,33 @@ S.push(['Break, no alert on this device', 'b3', phone({clock:'14:58',sky:'aftern
     <div class="btn">Back to Focus</div>
   </div>`)]);
 
-S.push(['Break ended, alerts stopped working', 'b3', phone({clock:'15:24',sky:'afternoon'}, `
+S.push(['Break offer', 'b3', phone({clock:'14:52',sky:'afternoon'}, `
+  <div class="body brk">
+    <div class="center">
+      <div class="done"><b>47 min</b> <span class="muted">of Focus</span></div>
+      <div><div class="big num">9 min</div><div class="until num">Break until 15:01</div></div>
+    </div>
+    <div class="note">Add a note</div>
+    <div class="btn">Start break</div>
+    <span class="textbtn">End session</span>
+  </div>`)]);
+
+S.push(['Break ended', 'b3', phone({clock:'15:24',sky:'afternoon'}, `
   <div class="body run">
-    <div class="alertline box" style="margin-top:6px">Alerts stopped working · <a href="#">Turn back on</a></div>
     <div class="center">
       <div class="num" style="font-size:32px;font-weight:500;letter-spacing:-.02em">Break ended at 15:01</div>
       <div class="since muted num">47 min of Focus before it</div>
     </div>
     <div class="btn">Start Focus</div>
     <span class="textbtn">End session</span>
+  </div>`)]);
+
+S.push(['Start screen, alerts stopped (layout provisional, #16)', 'b3', phone({clock:'16:40',sky:'afternoon'}, `
+  <div class="body run">
+    <div class="alertline box" style="margin-top:6px">Alerts stopped working · <a href="#">Turn back on</a></div>
+    <div class="center"><div class="since muted num">2 h 25 min of Focus today</div></div>
+    <div class="note">Intention (optional)</div>
+    <div class="btn">Start Focus</div>
   </div>`)]);
 
 S.push(['Check-in at 2 h · 21:05', 'b3', phone({clock:'21:05',sky:'evening'}, `
@@ -353,8 +372,8 @@ S.push(['First-run alerts · 08:50', 'b3', phone({clock:'08:50',sky:'morning'}, 
   <div class="body first">
     <div class="center">
       <div class="bell"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></div>
-      <h2>Know when your break ends</h2>
-      <p>Flowtime sends one alert at the end of each Break. Nothing else.</p>
+      <h2>Know when time is up</h2>
+      <p>Flowtime sends two alerts: when a Break ends, and a Check-in if Focus runs past 2 hours. Nothing else.</p>
     </div>
     <div class="btn">Turn on alerts</div>
     <span class="textbtn">Not now</span>
@@ -362,31 +381,28 @@ S.push(['First-run alerts · 08:50', 'b3', phone({clock:'08:50',sky:'morning'}, 
 
 S.push(['History · flat ground', '', phone({clock:'17:40'}, hist({}).replace(/^[\s\S]*?<div class="body hist">/,'<div class="body hist">').replace(/<div class="home"><\/div><\/div>\s*$/,''))]);
 
-let s2=11, r2=()=>((s2=(s2*16807)%2147483647)/2147483647);
 let yNew=''; { const end=new Date(2026,11,4), jan1=new Date(2026,0,1), start=new Date(jan1); start.setDate(1-jan1.getDay());
   for(let i=0;i<53*7;i++){const d=new Date(start); d.setDate(start.getDate()+i);
-    if(d<jan1){yNew+='<i style="visibility:hidden"></i>';continue}
+    if(d<jan1||d.getFullYear()>2026){yNew+='<i style="visibility:hidden"></i>';continue}
     if(d>end){yNew+='<i class="fut"></i>';continue}
     const v = d>=new Date(2026,11,2) ? (d.getDate()===4?2:3) : 0; yNew+=`<i style="background:var(--h${v})"></i>`;}}
 
 S.push(['History · insights not ready', '', phone({clock:'17:40'}, `
   <div class="body hist">
     <div class="nav">${chev}<span>Today</span><span style="width:28px"></span></div>
-    <div class="lead"><div class="big num">48<small>m</small></div><p class="muted">of Focus in 1 session</p></div>
+    <div class="lead"><div class="big num">48<small>m</small></div><p class="muted">of Focus in 1 Session</p></div>
     <div class="timeline"><div class="track">${seg('f',[14,5],[14,53])}${seg('b',[14,53],[15,3])}</div>
       <div class="ticks num"><span>08:00</span><span>13:00</span><span>18:00</span></div></div>
     <div class="ins"><b>Your rhythm</b><p>Usual start time and longest stretch appear after 7 days of Focus.</p>
-      <div class="pips"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i></div></div>
+      <div class="pips" role="img" aria-label="3 of 7 days"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i></div></div>
     <div class="sect">This year</div>
     <div class="year">${yNew}</div>
     <div class="months"><span>Jan</span><span>Apr</span><span>Jul</span><span>Oct</span><span>Dec</span></div>
   </div>`)]);
 
-S.push(['History · dark preview', 'force-dark', '']);
 
 let html='';
 for(const [label,cls,ph] of S){
-  if(cls==='force-dark') continue;
   html += `<div class="cellwrap ${cls}"><div class="zoom">${ph}</div><p class="cap">${label}</p></div>`;
 }
 document.getElementById('grid').innerHTML = html;
