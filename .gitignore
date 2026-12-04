@@ -141,3 +141,8 @@ vite.config.ts.timestamp-*
 # PWA generated files (workbox)
 public/workbox-*.js
 public/workbox-*.js.map
+
+# Local agent and planning notes (kept out of the repository)
+/CLAUDE.md
+/design-system.md
+/todo.md
