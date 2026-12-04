@@ -244,6 +244,7 @@ function yearDots(){
   return out;
 }
 const YEAR = yearDots();
+const DAYS = (YEAR.match(/--h[1-4]/g)||[]).length;
 const pct = (h,m)=>((h+m/60-8)/10*100).toFixed(2);
 const seg=(c,a,b)=>`<span class="seg-${c}" style="left:${pct(...a)}%;width:${(pct(...b)-pct(...a)).toFixed(2)}%"></span>`;
 
@@ -268,7 +269,7 @@ function hist(t){ return `
       <div><b class="num">1h 05m</b>Longest</div>
       <div><b class="num">09:58</b>Usual start</div>
     </div>
-    <div class="sect">This year</div>
+    <div class="sect">This year <span class="muted num" style="font-weight:400">· ${DAYS} days of Focus</span></div>
     <div class="year">${YEAR}</div>
     <div class="months"><span>Jan</span><span>Apr</span><span>Jul</span><span>Oct</span><span>Dec</span></div>
     <div class="rows">
@@ -394,8 +395,8 @@ S.push(['History · insights not ready', '', phone({clock:'17:40'}, `
     <div class="timeline"><div class="track">${seg('f',[14,5],[14,53])}${seg('b',[14,53],[15,3])}</div>
       <div class="ticks num"><span>08:00</span><span>13:00</span><span>18:00</span></div></div>
     <div class="ins"><b>Your rhythm</b><p>Usual start time and longest stretch appear after 7 days of Focus.</p>
-      <div class="pips" role="img" aria-label="3 of 7 days"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i></div></div>
-    <div class="sect">This year</div>
+      <div style="display:flex;align-items:center;gap:12px;margin-top:12px"><div class="pips" aria-hidden="true" style="margin-top:0"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i></div><span class="muted num" style="font-size:14px">3 of 7 days</span></div></div>
+    <div class="sect">This year <span class="muted num" style="font-weight:400">· 3 days of Focus</span></div>
     <div class="year">${yNew}</div>
     <div class="months"><span>Jan</span><span>Apr</span><span>Jul</span><span>Oct</span><span>Dec</span></div>
   </div>`)]);

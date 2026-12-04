@@ -145,10 +145,11 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
 - Light and dark follow the system setting.
 - Text meets 4.5:1 on its own ground and on every day-light stop: muted text is at least 4.6:1 (light evening top and Focus rows) and ink at least 12:1.
 - Interactive control outlines use `control`, at least 3:1 (WCAG 1.4.11). `line` is only for decoration and card edges.
-- Focus and Break are told apart by label and position as well as colour. The light-mode ember and sage marks are below 3:1 on `bg` (2.3:1 and 2.6:1). So no mark carries information alone:
+- Focus and Break are told apart by label and position as well as colour. The light-mode ember and sage marks are below 3:1 on `bg` (2.2:1 and 2.6:1). So no mark carries information alone; the same information always appears as visible text (WCAG 1.4.11):
   - The timeline repeats the Session rows.
-  - The progress pips carry a text label ("3 of 7 days").
-  - The year grid needs a text summary for assistive technology. Writing that summary is an implementation task.
+  - The progress pips sit beside a visible count ("3 of 7 days").
+  - The year grid has a visible summary next to its heading ("This year · 168 days of Focus"). Tapping or hovering a day shows that day's total.
+  - Screen readers also get a text summary of the grid (WCAG 1.1.1). Writing that summary is an implementation task.
 - The day light changes at most once a minute with no animation, so Reduce Motion needs no separate treatment.
 - Sheets use the system slide; with Reduce Motion on they fade instead.
 
@@ -158,7 +159,7 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
 - [ ] A timer over an hour (`h:mm:ss`) fits without clipping at 375 px wide.
 - [ ] Day light appears only on timer screens. History and lists stay flat.
 - [ ] All text passes AA at every day-light stop, checked with real colours, not just the token pairs.
-- [ ] Interactive control outlines reach 3:1, and every colour-only mark has a text equivalent.
+- [ ] Interactive control outlines reach 3:1, and every mark below 3:1 has its information repeated as visible text.
 - [ ] Reduce Motion produces no movement apart from fades.
 - [ ] At 336 × 186 the glance layout shows the phase, the time and one primary action, with nothing clipped, in every state.
 - [ ] The Dock app's title bar matches the top of the window in light and dark.
@@ -189,7 +190,7 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
    - B2, serif numbers;
    - B3, light that follows the day (the stretch).
    I recommended B3. Elias chose B3 with B2's serif on the timer and B1's flat ground on History, so the History content stays clear.
-4. **Stress test:** the hard states were rendered in the merged direction. That surfaced four changes:
+4. **Stress test:** the hard states were rendered in the merged direction. That surfaced five changes:
    - a smaller size for `h:mm:ss`;
    - "Break ended at 15:01" set as a sentence, not a serif timer;
    - the no-alert line replacing "Until";
@@ -210,6 +211,7 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
     - a 44 px glance timer for `h:mm:ss`;
     - three-stop and Mac gradient tokens;
     - a `control` outline token at 3:1;
-    - a consistent History row order.
+    - a consistent History row order;
+    - in round 2, visible text for the pip count and the year grid.
 
 Routing: lead=opus-5.5×1 (interface-design, this thread).
