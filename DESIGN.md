@@ -145,11 +145,18 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
 - Light and dark follow the system setting.
 - Text meets 4.5:1 on its own ground and on every day-light stop: muted text is at least 4.6:1 (light evening top and Focus rows) and ink at least 12:1.
 - Interactive control outlines use `control`, at least 3:1 (WCAG 1.4.11). `line` is only for decoration and card edges.
-- Focus and Break are told apart by label and position as well as colour. The light-mode ember and sage marks are below 3:1 on `bg` (2.2:1 and 2.6:1). So no mark carries information alone; the same information always appears as visible text (WCAG 1.4.11):
+- Focus and Break are told apart by label and position as well as colour.
+- **Marks other than the year grid:** the light-mode ember and sage marks are below 3:1 on `bg` (2.2:1 and 2.6:1). Phase dots, the day timeline and the progress pips therefore never carry information alone; it is repeated as visible text (WCAG 1.4.11):
+  - Phase dots sit beside "Focus" or "Break".
   - The timeline repeats the Session rows.
   - The progress pips sit beside a visible count ("3 of 7 days").
-  - The year grid has a visible summary next to its heading ("This year · 168 days of Focus"). Tapping or hovering a day shows that day's total.
-  - Screen readers also get a text summary of the grid (WCAG 1.1.1). Writing that summary is an implementation task.
+- **Year grid:** its lower intensity steps are below 3:1 on `bg` (light `h1`–`h3`: 1.2, 1.6 and 2.4:1; dark `h1`–`h2`: 1.3 and 2.1:1). Raising every step to 3:1 would flatten the scale, so the grid relies on the essential-presentation exception that WCAG 1.4.11 allows for heatmaps. That depends on three things:
+  - A visible total next to the heading: "This year · 173 days of Focus".
+  - Per-day inspection:
+    - **Mac:** keyboard focus (arrow keys move between days) and hover both show the day's date and Focus total.
+    - **iPhone:** pressing and dragging across the grid scrubs through days and shows the same readout, because single dots are about 4 px wide, too small to tap.
+    - The day being inspected gets an outline in `ink`, at 3:1 or more.
+  - A text summary of the grid for screen readers (WCAG 1.1.1), written during implementation.
 - The day light changes at most once a minute with no animation, so Reduce Motion needs no separate treatment.
 - Sheets use the system slide; with Reduce Motion on they fade instead.
 
@@ -159,7 +166,8 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
 - [ ] A timer over an hour (`h:mm:ss`) fits without clipping at 375 px wide.
 - [ ] Day light appears only on timer screens. History and lists stay flat.
 - [ ] All text passes AA at every day-light stop, checked with real colours, not just the token pairs.
-- [ ] Interactive control outlines reach 3:1, and every mark below 3:1 has its information repeated as visible text.
+- [ ] Interactive control outlines reach 3:1. Phase dots, the timeline and the pips have their information repeated as visible text.
+- [ ] The year grid shows a visible total, can be inspected day by day by keyboard, hover and touch-scrub with an `ink` outline on the active day, and has a screen-reader summary.
 - [ ] Reduce Motion produces no movement apart from fades.
 - [ ] At 336 × 186 the glance layout shows the phase, the time and one primary action, with nothing clipped, in every state.
 - [ ] The Dock app's title bar matches the top of the window in light and dark.
@@ -212,6 +220,7 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
     - three-stop and Mac gradient tokens;
     - a `control` outline token at 3:1;
     - a consistent History row order;
-    - in round 2, visible text for the pip count and the year grid.
+    - in round 2, visible text for the pip count and the year grid;
+    - in round 3, the year grid's 1.4.11 basis and its keyboard, hover and touch inspection.
 
 Routing: lead=opus-5.5×1 (interface-design, this thread).
