@@ -40,6 +40,22 @@ All saved in the private Mobbin collection [Flowtime](https://mobbin.com/collect
 | [TIDE](https://mobbin.com/screens/4d1facf0-21a5-4778-a206-f491e25efe23) | History rows | Focus and Break rows tinted apart | Avatars | focus log |
 | [Waking Up](https://mobbin.com/screens/20bbf97b-7e91-4432-834c-b0fb69ce9000) | Signature | "Timer finishes at" line, dusk gradient | Its font, pause | running timer |
 
+**Core loop (#16):** iOS, Mobbin flow and screen searches. These are also saved in the Flowtime collection.
+
+| Reference | Role | Carry | Leave |
+|---|---|---|---|
+| [Opal, taking a break](https://mobbin.com/flows/39a1a1bd-44cf-47bf-b585-127cc7ea2077) | Focus → Break | One full-width action with quiet text under it; the same slot changes its label for the Break; an absolute range | Break length picker, Block list, red Stop |
+| [Opal, session detail](https://mobbin.com/flows/dbd69008-e6d9-4fa1-8370-36ef93d031bc) | History bar | Away from the timer, the running Session as a bar with its action | Tab bar, stats |
+| [Opal, starting a timer](https://mobbin.com/flows/b9e9caad-df96-47a8-9477-51ded4b72d37) | Start | Start as the lowest element, with its one option directly above | Duration stepper, stones, stats |
+| [TIDE, focus card](https://mobbin.com/screens/f4e64ad4-04d4-4c21-a533-5075e17d05b7) | Start | Options gathered in the bottom half, under Start's thumb | Card chrome, Pomodoro |
+| [stoic. breathing](https://mobbin.com/screens/ed178eee-3bd2-4b1e-a079-fc5af10e2a89) | Reach | One control near the bottom edge, nothing else to tap | Narrow pill |
+| [TIDE, running focus](https://mobbin.com/flows/a2eef74c-3410-4efd-9b0d-97d1da48878a) | Reach | The top of the screen left to the mood | Small corner number, streak screen |
+| [Atoms, ending a session](https://mobbin.com/flows/d8eadd3b-7d31-48a7-be53-47ed012b1bde) | Return | The finished state replaces the timer in the same frame | Confetti, "completed!" |
+| [TIDE, alarm](https://mobbin.com/screens/951a907e-fbcd-4ba4-8e7f-c2ccec28ba5f) | Return | The time as the headline, actions low, the gradient carrying the moment | Snooze, dial |
+| [TIDE, focus data](https://mobbin.com/flows/11fc3170-1bfa-44e6-a627-8d41c1c4aa94) | Moving around | No tabs; stats as a full sheet with a chevron and pull down | Its content |
+
+These were rejected: a mid-screen Start (Atoms), corner pills and a dial (Tiimo), a break picker sheet (Opal), Pause and End (Atoms), a dock bar (Future), pressure copy with Snooze (Opal), a tab bar with a mini player (Deezer), a floating icon pill (Fabric), and a side drawer (Forest).
+
 These were consulted for the harder states but are not saved:
 
 - [Bevel](https://mobbin.com/screens/ec3957a6-2d94-482e-8257-966d4636c66a) and [Numo](https://mobbin.com/screens/23a54e1d-b842-409c-b9ba-29fc912af129) (query: adjust the end time of a logged session): a correction sheet with one large value, ± steps and an absolute "Ends at".
@@ -100,7 +116,8 @@ All screens below are rendered in [`docs/design/prototypes/stress-test.html`](do
 | Break offer | Day light | Start break | End session; "Add a note"; "47 min of Focus"; "Break until 15:01" |
 | Break running | Day light | Back to Focus | "No alert on this device · Break ends 15:01" replaces "Until" when there is no alert |
 | Break ended | Day light | Start Focus | End session; "Break ended at 15:01" (not a timer, so sans) |
-| Start screen, alerts stopped | Day light | Start Focus | Bordered line at top: "Alerts stopped working · Turn back on" (#10 places it on the start screen). The rest of this screen's layout is provisional and belongs to #16 |
+| Start screen | Day light | Start Focus | "1 h 47 min of Focus today" (or "No Focus yet today"); "Intention (optional)" field and "Break 1/5 of Focus" above Start; layout in [Core loop on iPhone](#core-loop-on-iphone) |
+| Start screen, alerts stopped | Day light | Start Focus | Bordered line at top: "Alerts stopped working · Turn back on" (#10 places it on the start screen). "Alerts off · Turn on" takes the same place after first-run is skipped |
 | Check-in (2 h) | Day light, dimmed under a sheet | Yes, keep going | "I stopped at…" (outlined) |
 | Forgotten Focus Correction | Sheet over day light | Save | Keep / Trim / Discard choice; Trim shows "Ended at" with ± steps and the trimmed duration |
 | First-run alerts | Day light | Turn on alerts | Not now; "Know when time is up" / "Flowtime sends two alerts: when a Break ends, and a Check-in if Focus runs past 2 hours. Nothing else." |
@@ -108,10 +125,91 @@ All screens below are rendered in [`docs/design/prototypes/stress-test.html`](do
 | History, insights not ready | Flat | — | "Usual start time and longest stretch appear after 7 days of Focus." with 7 pips |
 
 **Alert states from #10, recorded but not all rendered:**
-- **During Focus with no working alert:** the line under the timer reads "No alert on this device · Check-in at 10:53". This is my reading of #10's rule; #10's example names the Break end, which isn't known during Focus. Confirm it in #16.
+- **During Focus with no working alert:** the line under the timer reads "No alert on this device · Check-in at 10:53". #10's example names the Break end, which isn't known during Focus, so it names the Check-in instead. Elias confirmed this wording in #16.
 - **Permission denied:** "No alert on this device" becomes a link to the steps for turning alerts on in iOS Settings.
 - **"Alerts off":** shown on the start screen after first-run is skipped; one tap turns alerts on.
 - **Failed send:** the next time the app opens it says "Your Break alert at 14:32 couldn't be delivered."
+
+## Core loop on iPhone
+
+How the loop feels in the hand: start Focus, take a Break, return, end the Session. These rules were decided in [#16](https://github.com/3ixas/flowtime-focus-timer/issues/16).
+
+- **Prototype:** [`docs/design/prototypes/core-loop.html`](docs/design/prototypes/core-loop.html). It is tappable, and has a clock speed setting and simulations for the alert returns.
+- **Renders:** [`core-loop-light.png`](docs/design/screens/core-loop-light.png) and [`core-loop-dark.png`](docs/design/screens/core-loop-dark.png).
+- **Directions:** direction A, Still frame, is the rule. B and C can still be switched on in the prototype as explored alternatives.
+
+### Layout
+
+- **One action slot.** The 56 px primary button keeps the same position and size in every timer state. Only its label changes. It sits at the bottom, above the quiet slot.
+- **One quiet slot.** It is 46 px tall and sits directly under the button.
+  - It holds End session on the Break offer and on Break ended.
+  - In every other state it stays empty but keeps its space, so the button never moves.
+  - Navigation never goes in it.
+- **The top stays still while time runs.** During Focus and Break the top carries the phase label ("Focus" or "Break" with its dot), the History control and the day light.
+  - The only other tappable thing above the midline is the intention line during Focus.
+  - The #10 alert lines keep their settled places.
+- **The number stays centred**, as approved in #13.
+
+### Start screen
+
+- **Top:** "Alerts off · Turn on" or "Alerts stopped working · Turn back on", when one of them applies.
+- **Middle:** today's total, "1 h 47 min of Focus today", or "No Focus yet today".
+- **Above Start:**
+  - **The intention field,** "Intention (optional)". Pressing Return on the keyboard starts Focus.
+  - **A quiet line, "Break 1/5 of Focus".** It opens the Break length sheet: four presets (1/3, 1/4, 1/5, 1/6), each with an example ("9 min after 45 min"). The choice stays set. The same setting is under Settings → Break ratio.
+- **Start Focus** sits in the action slot. With the keyboard open, the layout follows the visual viewport, so Start sits just above the keyboard.
+- **Intention during Focus:** tapping the line above the number adds or edits the intention. When it is empty, the line reads "Add an intention". Elias agreed to this in #16. It keeps the one-tap Start free.
+
+### Transitions
+
+- **States change in place.** The Break offer and Break ended are states of the timer screen, not sheets or new screens.
+- **Movement:**
+  - The content above the button cross-fades: out over 160 ms while rising 8 px, then in from 8 px below.
+  - The button's label cross-fades in 150 ms.
+  - The button itself never moves.
+- **Reduce Motion:** fades only, with no shift. Sheets fade instead of sliding.
+- **Tap guard:** both slots ignore taps for 450 ms after any state change or after a sheet appears. Without it, a double tap on Take a break would also hit Start break.
+- **Undo:** the Break offer shows "Focus ended at 14:52 · Undo" for 5 seconds, above the note field. Undo returns to the same Focus with its start time unchanged. This is #9's undo after stopping.
+- **Break end with the app open:** the screen switches in place to Break ended and the chime plays (#10).
+
+### Sheets
+
+- **Sheets are only for questions that interrupt and for options.** These are the Check-in, "When did you stop?", the Forgotten Focus Correction and Break length.
+- **Check-in and Correction sheets can't be dismissed.**
+  - They have no grab handle, and neither pulling down nor tapping the scrim closes them.
+  - A dismissal would be a silent answer, and #9 rule 1 forbids silent time changes.
+- **History and Break length can be dismissed** by the chevron or Done, a tap on the scrim, or pulling down.
+- **"I stopped at…"** opens "When did you stop?".
+  - It has ± steps of 5 minutes, and the time starts at the Check-in (#10).
+  - Save ends the Focus at that time and shows the Break offer for it.
+
+### Returning
+
+- **Opening the app always lands on the Session's current state.** If the state changed on another device after the alert was sent, the current state wins over the alert's target.
+- **After the Break-end alert:** Break ended, in place.
+- **After the Check-in alert:** the running timer, with the Check-in sheet over it.
+- **After a Forgotten Focus,** meaning a Check-in left unanswered (#9):
+  - the Correction sheet shows first;
+  - after Save, the Session ends and the start screen shows.
+  - Elias agreed to this in #16.
+
+### Moving around
+
+- **No tab bar.** The timer is home.
+- **History:** a labelled "History" control at the top right of every timer screen opens History as a full sheet on the flat ground. The chevron or a pull down closes it.
+- **A running Session stays in reach.** While a Session runs, History has a bar pinned at its bottom with:
+  - the phase;
+  - the time;
+  - the current primary action.
+
+  Tapping the phase or the time returns to the timer. The row matches the Mac glance.
+- **Settings** open from the gear in History's header, never from the timer. A back chevron returns to History.
+- **Gestures only mirror a visible control.** Pull down mirrors the chevron, and nothing can be done by gesture alone.
+
+### Explored, not chosen
+
+- **B · Two places:** a labelled Timer · History bar at the bottom. It takes the thumb's best row and lifts the primary button about 60 px, for a destination that is opened less often than the action.
+- **C · Low horizon:** the stretch. The number sits low and to the left, and Timer and History are pages you swipe between. It would change the approved centred number.
 
 ## Mac
 
@@ -171,12 +269,29 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
 - [ ] Reduce Motion produces no movement apart from fades.
 - [ ] At 336 × 186 the glance layout shows the phase, the time and one primary action, with nothing clipped, in every state.
 - [ ] The Dock app's title bar matches the top of the window in light and dark.
+- [ ] The primary button keeps the same position and size in every timer state, and the quiet slot keeps its space when empty.
+- [ ] Two taps 80 ms apart on Take a break never start a Break. Undo returns to the same Focus with its start time unchanged.
+- [ ] With the keyboard open on the start screen, Start Focus stays visible.
+- [ ] The Check-in and Correction sheets can't be dismissed by pulling down or tapping the scrim. History and Break length can.
+- [ ] The Session's action is reachable from History while a Session runs.
+
+**Device checks for the build**, on an installed Home Screen app, one-handed and with each hand:
+- **Cold open, then Start Focus, ten times.** Each start takes one tap with no change of grip.
+- **The full loop.** The thumb stays in one place, and the state is clear without reading the button.
+- **Open History and come back, during Focus and during Break.** A miss or a change of grip on the top-right History control more than 2 times in 10 sends navigation back for review, with B's bar as the fallback.
+- **Pull down to close History.** No page rubber-banding and no clash with the home gesture.
+- **A real Break-end push and a Check-in push from the lock screen** land on the right state.
+- **Forgotten Focus Trim and Save** work one-handed.
+- **Reduce Motion** produces fades only.
 
 ## Open decisions and gaps
 
 - **Night stop (about 21:00–05:00):** not designed yet. Evening is the darkest stop rendered.
 - **Mac:** the glance and desktop layouts are rendered. Not yet checked: the phone layout in a narrow, tall window, and a real Safari Dock app's title bar in dark mode.
-- **Start screen:** only its "Alerts stopped working" line is settled. The layout, the intention input, ratio presets and "Alerts off" belong to #16.
+- **Core loop, not yet checked on a device as an installed app:**
+  - Elias used the prototype on his iPhone inside T3 Code, not as a Home Screen app.
+  - Standalone behaviour, the keyboard against the visual viewport, sheet dragging against overscroll, and safe areas still need the device checks above.
+- **Settings:** the prototype has no Account row, which #8 lists. It is to be added when Settings is designed.
 - **Not rendered (#10):**
   - the "Allow Flowtime in your Focus modes" onboarding step;
   - the Safari-tab "Add to Home Screen" steps;
@@ -205,6 +320,11 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
    - visible empty pips in dark mode;
    - a lighter evening stop, so muted text reaches AA.
 5. **Mac:** after #15 closed, the glance and desktop layouts were added in the same direction ([`mac.html`](docs/design/prototypes/mac.html)).
+6. **Core loop (#16):**
+   - **References:** seven Mobbin searches produced 19 iOS candidates across five questions: start, the move into a Break, reach, returning, and moving around. Elias had no examples of his own.
+   - **Decision:** Elias handed the reference decision to the Principal (Fable 5.2). It kept the approved still layout as the rule and proposed three directions: A Still frame, B Two places, and C Low horizon as the stretch.
+   - **Prototype:** one file with all three directions, a tap guard and Undo, and the alert-return simulations. It was checked in headless Chromium in light and dark.
+   - **Choice:** Elias used it on his iPhone through T3 Code and chose A.
 
 ## Approval
 
@@ -223,4 +343,10 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
     - in round 2, visible text for the pip count and the year grid;
     - in round 3, the year grid's 1.4.11 basis and its keyboard, hover and touch inspection.
 
+- 2026-12-04, #16: Elias approved the core loop with direction A, Still frame. He also agreed to:
+  - editing the intention during Focus;
+  - the start screen after a Forgotten Focus Correction;
+  - the during-Focus no-alert line, "No alert on this device · Check-in at 10:53".
+
 Routing: lead=opus-5.5×1 (interface-design, this thread).
+Routing (#16): lead=opus-5.5 (interface-design, pickup thread); principal=fable-5.2@medium×1 (reference decision).
