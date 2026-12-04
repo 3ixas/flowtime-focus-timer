@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flowtime directions</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --page:#F2F0EC; --page-ink:#1E1C1A; --page-muted:#68635D; --page-line:#DCD8D1;
+  --bg:#ECE9E4; --surface:#F6F4F0; --ink:#1E1C1A; --muted:#68635D; --line:#DAD6CF;
+  --btn:#1E1C1A; --btn-ink:#F6F4F0;
+  --focus:#D98A55; --focus-ink:#92522A; --focus-tint:#F3DFCF;
+  --break:#7E9A7A; --break-tint:#DCE6D8;
+  --h0:#E2DED7; --h1:#F0D3BC; --h2:#E5AF87; --h3:#D4874F; --h4:#A85F2D;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --page:#100F0E; --page-ink:#EDEAE4; --page-muted:#A09A92; --page-line:#2A2826;
+    --bg:#161514; --surface:#211F1D; --ink:#EDEAE4; --muted:#A09A92; --line:#2E2C29;
+    --btn:#EDEAE4; --btn-ink:#161514;
+    --focus:#E39A62; --focus-ink:#E9A672; --focus-tint:#35261C;
+    --break:#93B38E; --break-tint:#1F2A1E;
+    --h0:#24221F; --h1:#3B2A1F; --h2:#6A4228; --h3:#A9652F; --h4:#E39A62;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --page:#100F0E; --page-ink:#EDEAE4; --page-muted:#A09A92; --page-line:#2A2826;
+  --bg:#161514; --surface:#211F1D; --ink:#EDEAE4; --muted:#A09A92; --line:#2E2C29;
+  --btn:#EDEAE4; --btn-ink:#161514;
+  --focus:#E39A62; --focus-ink:#E9A672; --focus-tint:#35261C;
+  --break:#93B38E; --break-tint:#1F2A1E;
+  --h0:#24221F; --h1:#3B2A1F; --h2:#6A4228; --h3:#A9652F; --h4:#E39A62;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0}
+body{background:var(--page);color:var(--page-ink);font:15px/1.45 Figtree,system-ui,sans-serif;padding:28px 16px 48px}
+.top{max-width:1180px;margin:0 auto 22px;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+h1{font-size:20px;font-weight:600;letter-spacing:-.01em}
+.seg{display:inline-flex;border:1px solid var(--page-line);border-radius:999px;padding:3px}
+.seg button{font:inherit;font-size:13px;border:0;background:none;color:var(--page-muted);padding:5px 12px;border-radius:999px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--page-ink);color:var(--page)}
+.grid{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px 20px}
+@media (max-width:860px){.grid{grid-template-columns:1fr}}
+.colhead{padding-bottom:4px}
+.colhead h2{font-size:17px;font-weight:600;letter-spacing:-.01em}
+.colhead p{color:var(--page-muted);font-size:13.5px;margin-top:4px}
+.colhead .refs{margin-top:6px;font-size:12.5px;color:var(--page-muted)}
+.colhead .refs a{color:inherit;text-underline-offset:2px}
+.rowlabel{grid-column:1/-1;font-size:13px;color:var(--page-muted);border-top:1px solid var(--page-line);padding-top:12px;margin-top:4px}
+.cell{display:flex;justify-content:center}
+.zoom{zoom:.72}
+@media (max-width:860px){.zoom{zoom:.82}}
+
+/* ---------- phone ---------- */
+.phone{width:390px;height:844px;border-radius:52px;background:var(--bg);color:var(--ink);position:relative;overflow:hidden;
+  box-shadow:0 0 0 1px var(--line), 0 24px 48px -28px rgba(0,0,0,.35);display:flex;flex-direction:column;font-family:Figtree,system-ui,sans-serif}
+.sb{height:54px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:6px 34px 0 44px;font-weight:600;font-size:16px;position:relative;z-index:2}
+.sb svg{display:block}
+.sb .icons{display:flex;gap:6px;align-items:center}
+.home{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:134px;height:5px;border-radius:3px;background:var(--ink);opacity:.85;z-index:2}
+.body{flex:1;display:flex;flex-direction:column;padding:8px 24px 42px;position:relative;z-index:1;min-height:0}
+.num{font-variant-numeric:tabular-nums lining-nums;font-feature-settings:"tnum","lnum"}
+.muted{color:var(--muted)}
+.btn{display:flex;align-items:center;justify-content:center;height:56px;border-radius:18px;background:var(--btn);color:var(--btn-ink);font-weight:600;font-size:17px}
+.textbtn{display:block;text-align:center;font-weight:500;font-size:16px;color:var(--muted);padding:14px 0 2px}
+
+/* running */
+.run .state{display:flex;align-items:center;gap:8px;font-weight:500;font-size:15px;margin-top:6px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--focus)}
+.run .center{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:10px}
+.run .big{font-size:96px;font-weight:500;letter-spacing:-.035em;line-height:1}
+.run .since{font-size:17px}
+.run .intent{font-size:17px;max-width:280px}
+
+/* break offer */
+.brk .center{flex:1;display:flex;flex-direction:column;justify-content:center;gap:28px}
+.brk .done{font-size:17px}
+.brk .done b{font-weight:600}
+.brk .big{font-size:76px;font-weight:500;letter-spacing:-.03em;line-height:1}
+.brk .until{font-size:19px;margin-top:10px}
+.note{display:flex;align-items:center;height:48px;border-radius:14px;background:var(--surface);padding:0 16px;color:var(--muted);font-size:16px;margin-bottom:12px;box-shadow:inset 0 0 0 1px var(--line)}
+
+/* history */
+.hist .nav{display:flex;align-items:center;justify-content:space-between;height:44px;margin:0 -6px}
+.hist .nav span{font-weight:600;font-size:17px}
+.hist .lead{margin-top:14px}
+.hist .lead .big{font-size:56px;font-weight:500;letter-spacing:-.03em;line-height:1}
+.hist .lead .big small{font-size:.55em;letter-spacing:0;font-weight:500;color:var(--muted);margin:0 6px 0 3px}
+.hist .lead p{margin-top:6px;font-size:16px}
+.stats{display:flex;gap:28px;margin-top:18px}
+.stats div{font-size:14px;color:var(--muted)}
+.stats b{display:block;font-size:22px;font-weight:500;color:var(--ink);letter-spacing:-.01em}
+.timeline{margin-top:24px}
+.track{position:relative;height:16px;border-radius:5px;background:var(--h0);overflow:hidden}
+.seg-f,.seg-b{position:absolute;top:0;bottom:0;border-radius:6px}
+.seg-f{background:var(--focus);border-radius:3px}
+.seg-b{background:var(--break);border-radius:0;opacity:.9}
+.ticks{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:6px}
+.sect{margin-top:26px;font-size:15px;font-weight:600}
+.year{margin-top:10px;display:grid;grid-template-columns:repeat(53,1fr);grid-auto-flow:column;grid-template-rows:repeat(7,1fr);gap:2.2px}
+.year i{display:block;aspect-ratio:1;border-radius:50%;background:var(--h0)}
+.year i.fut{background:transparent;box-shadow:inset 0 0 0 1px var(--line)}
+.months{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-top:6px}
+.rows{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.r{display:flex;justify-content:space-between;align-items:center;border-radius:12px;padding:11px 14px;font-size:15px}
+.r.f{background:var(--focus-tint)}
+.r.b{background:var(--break-tint);padding:7px 14px;font-size:13.5px}
+.r .t{color:var(--muted);font-size:13.5px}
+.r .w{font-weight:500}
+
+/* ---------- B2: serif numbers ---------- */
+.b2 .big,.b2 .stats b{font-family:Newsreader,Georgia,serif;font-weight:400;letter-spacing:-.02em;font-optical-sizing:auto}
+.b2 .run .big{font-size:108px}
+.b2 .brk .big{font-size:84px}
+.b2 .hist .lead .big{font-size:62px}
+.b2 .hist .lead .big small{font-family:Figtree,system-ui,sans-serif}
+.b2 .stats b{font-size:25px}
+
+/* ---------- B3: light that follows the day ---------- */
+.b3 .phone{background:transparent}
+.b3 .sky{position:absolute;inset:0;z-index:0}
+.b3 .r.f{background:color-mix(in oklab,var(--focus-tint) 80%,transparent)}
+.b3 .r.b{background:color-mix(in oklab,var(--break-tint) 80%,transparent)}
+.b3 .note{background:color-mix(in oklab,var(--surface) 70%,transparent)}
+.b3 .track{background:color-mix(in oklab,var(--h0) 75%,transparent)}
+.sky.morning{background:linear-gradient(180deg,#F4E6D6 0%,#EFE9E0 45%,#ECE9E4 100%)}
+.sky.afternoon{background:linear-gradient(180deg,#EAE5DC 0%,#ECE8E2 50%,#F0E2D3 100%)}
+.sky.evening{background:linear-gradient(180deg,#E4E2E8 0%,#EAE5E2 55%,#F2E3D6 100%)}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .sky.morning{background:linear-gradient(180deg,#2A211B 0%,#1A1816 50%,#161514 100%)}
+  :root:not([data-theme="light"]) .sky.afternoon{background:linear-gradient(180deg,#1B1A18 0%,#171615 55%,#241B15 100%)}
+  :root:not([data-theme="light"]) .sky.evening{background:linear-gradient(180deg,#14141A 0%,#161515 55%,#2B1D16 100%)}
+}
+:root[data-theme="dark"] .sky.morning{background:linear-gradient(180deg,#2A211B 0%,#1A1816 50%,#161514 100%)}
+:root[data-theme="dark"] .sky.afternoon{background:linear-gradient(180deg,#1B1A18 0%,#171615 55%,#241B15 100%)}
+:root[data-theme="dark"] .sky.evening{background:linear-gradient(180deg,#14141A 0%,#161515 55%,#2B1D16 100%)}
+.b3 .skytag{position:absolute;top:58px;right:26px;font-size:12px;color:var(--muted);z-index:2}
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Flowtime · three takes on B</h1>
+  <div class="seg" role="group" aria-label="Appearance">
+    <button type="button" data-t="system" aria-pressed="true">System</button>
+    <button type="button" data-t="light" aria-pressed="false">Light</button>
+    <button type="button" data-t="dark" aria-pressed="false">Dark</button>
+  </div>
+</div>
+
+<div class="grid" id="grid"></div>
+
+<script>
+const SB_ICONS = `<span class="icons">
+<svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>
+<svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.3 0 4.4.9 6 2.4l1.2-1.3A10.4 10.4 0 0 0 8 .4C5.2.4 2.7 1.5.8 3.3L2 4.6a8.6 8.6 0 0 1 6-2.4Zm0 3.6c1.3 0 2.5.5 3.4 1.3l1.2-1.3A6.8 6.8 0 0 0 8 4c-1.8 0-3.4.7-4.6 1.8l1.2 1.3c.9-.8 2.1-1.3 3.4-1.3Zm0 3.5c-.6 0-1.2.2-1.6.6L8 11.6l1.6-1.7c-.4-.4-1-.6-1.6-.6Z"/></svg>
+<svg width="27" height="13" viewBox="0 0 27 13" fill="none"><rect x=".5" y=".5" width="23" height="12" rx="3.5" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="9" rx="2" fill="currentColor"/><path d="M25 4.5v4c.8-.3 1.3-1.1 1.3-2s-.5-1.7-1.3-2Z" fill="currentColor" opacity=".4"/></svg></span>`;
+const sb = t => `<div class="sb"><span class="num">${t}</span>${SB_ICONS}</div>`;
+const chev = `<svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 6 9 14l8 8"/></svg>`;
+
+function running(t){ return `
+<div class="phone">${t.sky||''}${sb(t.clock)}
+  <div class="body run">
+    <div class="state"><span class="dot"></span>Focus</div>
+    <div class="center">
+      <div class="intent muted">Draft the quarterly review</div>
+      <div class="big num">47:12</div>
+      <div class="since muted num">Since ${t.start}</div>
+    </div>
+    <div class="btn">Take a break</div>
+  </div><div class="home"></div></div>`;}
+
+function brk(t){ return `
+<div class="phone">${t.sky||''}${sb(t.clock)}
+  <div class="body brk">
+    <div class="center">
+      <div class="done"><b>47 min</b> <span class="muted">of Focus</span></div>
+      <div>
+        <div class="big num">9 min</div>
+        <div class="until num">Break until ${t.until}</div>
+      </div>
+    </div>
+    <div class="note">Add a note</div>
+    <div class="btn">Start break</div>
+    <span class="textbtn">End session</span>
+  </div><div class="home"></div></div>`;}
+
+// deterministic year of focus, Dec 2025 → 4 Dec 2026 (use starts Apr 2026)
+function yearDots(){
+  let s=7, rnd=()=>((s=(s*16807)%2147483647)/2147483647);
+  const end=new Date(2026,11,4), jan1=new Date(2026,0,1), start=new Date(jan1); start.setDate(1-jan1.getDay());
+  let out='';
+  for(let i=0;i<53*7;i++){
+    const d=new Date(start); d.setDate(start.getDate()+i);
+    if(d<jan1||d.getFullYear()>2026){out+='<i style="visibility:hidden"></i>';continue}
+    if(d>end){out+='<i class="fut"></i>';continue}
+    const r=rnd(), wk=d.getDay()===0||d.getDay()===6;
+    let v=0;
+    if(d>=new Date(2026,3,6)){ v = wk ? (r<.7?0:1) : (r<.12?0: r<.35?1 : r<.65?2 : r<.9?3 : 4); }
+    out+=`<i style="background:var(--h${v})"></i>`;
+  }
+  return out;
+}
+const YEAR = yearDots();
+const pct = (h,m)=>((h+m/60-8)/10*100).toFixed(2);
+const seg=(c,a,b)=>`<span class="seg-${c}" style="left:${pct(...a)}%;width:${(pct(...b)-pct(...a)).toFixed(2)}%"></span>`;
+
+function hist(t){ return `
+<div class="phone">${t.sky||''}${sb(t.clock)}
+  <div class="body hist">
+    <div class="nav">${chev}<span>Today</span><span style="width:28px"></span></div>
+    <div class="lead">
+      <div class="big num">3<small>h</small>12<small>m</small></div>
+      <p class="muted">of Focus across 4 sessions</p>
+    </div>
+    <div class="timeline">
+      <div class="track">
+        ${seg('f',[8,58],[10,3])}${seg('b',[10,3],[10,16])}
+        ${seg('f',[10,20],[11,2])}${seg('b',[11,2],[11,10])}
+        ${seg('f',[13,10],[13,48])}${seg('b',[13,48],[13,56])}
+        ${seg('f',[14,5],[14,52])}${seg('b',[14,52],[15,1])}
+      </div>
+      <div class="ticks num"><span>08:00</span><span>13:00</span><span>18:00</span></div>
+    </div>
+    <div class="stats">
+      <div><b class="num">1h 05m</b>Longest</div>
+      <div><b class="num">09:58</b>Usual start</div>
+    </div>
+    <div class="sect">This year</div>
+    <div class="year">${YEAR}</div>
+    <div class="months"><span>Jan</span><span>Apr</span><span>Jul</span><span>Oct</span><span>Dec</span></div>
+    <div class="rows">
+      <div class="r f"><span><span class="w">Draft the quarterly review</span><br><span class="t num">14:05 – 14:52</span></span><span class="w num">47 min</span></div>
+      <div class="r b"><span class="num">Break · 9 min</span><span class="t num">14:52 – 15:01</span></div>
+      <div class="r f"><span><span class="w">Focus</span><br><span class="t num">13:10 – 13:48</span></span><span class="w num">38 min</span></div>
+      <div class="r b"><span class="num">Break · 8 min</span><span class="t num">11:02 – 11:10</span></div>
+      <div class="r f"><span><span class="w">Reading: Shape Up</span><br><span class="t num">10:20 – 11:02</span></span><span class="w num">42 min</span></div>
+    </div>
+  </div><div class="home"></div></div>`;}
+
+const D = [
+  {cls:'b1', name:'B1 · Warm product', line:'All sans. Large plain numbers, stone and ink, ember for Focus and sage for Break.',
+   refs:[['Brick','e4af3339-f7d3-402a-a7b2-df751a4a8c82'],['MacroFactor','23316b53-5027-4670-a806-fd49f16d8aab'],['Amie','4a3125dc-2a32-4bdb-aabb-e1d914c6a750']],
+   run:{clock:'14:52',start:'14:05'}, brk:{clock:'14:52',until:'15:01'}, hist:{clock:'17:40'}},
+  {cls:'b2', name:'B2 · Serif number', line:'B1 with an upright serif for the timer and headline numbers only.',
+   refs:[['Tiimo','ffeedfca-2932-4798-9f5a-fccdaff4f095'],['Brick','e4af3339-f7d3-402a-a7b2-df751a4a8c82']],
+   run:{clock:'14:52',start:'14:05'}, brk:{clock:'14:52',until:'15:01'}, hist:{clock:'17:40'}},
+  {cls:'b3', name:'B3 · Light follows the day', line:'B1 on a ground that shifts from morning to dusk. Shown at 09:40, 15:01 and 21:10.',
+   refs:[['Waking Up','20bbf97b-7e91-4432-834c-b0fb69ce9000'],['TIDE','4d1facf0-21a5-4778-a206-f491e25efe23']],
+   run:{clock:'09:40',start:'08:53',sky:'<div class="sky morning"></div>'},
+   brk:{clock:'15:01',until:'15:10',sky:'<div class="sky afternoon"></div>'},
+   hist:{clock:'21:10',sky:'<div class="sky evening"></div>'}},
+];
+const link = ([n,id]) => `<a href="https://mobbin.com/screens/${id}" target="_blank" rel="noopener">${n}</a>`;
+let html = D.map(d=>`<div class="colhead"><h2>${d.name}</h2><p>${d.line}</p><p class="refs">${d.refs.map(link).join(' · ')}</p></div>`).join('');
+const rows=[['Running Focus',running,'run'],['Break offer',brk,'brk'],['History',hist,'hist']];
+for(const [label,fn,k] of rows){
+  html += `<div class="rowlabel">${label}</div>`;
+  html += D.map(d=>`<div class="cell ${d.cls}"><div class="zoom">${fn(d[k])}</div></div>`).join('');
+}
+document.getElementById('grid').innerHTML = html;
+
+document.querySelectorAll('.seg button').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.seg button').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  const t=b.dataset.t; if(t==='system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme=t;
+}));
+</script>
+</body>
+</html>
