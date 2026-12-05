@@ -1,0 +1,94 @@
+// The local store: IndexedDB through `idb`, this device's source of truth.
+// Sessions are kept by id; settings are one record. Later slices add tags, the
+// outbox, the sync cursor and per-device state as further object stores.
+
+import { openDB, type DBSchema, type IDBPDatabase } from "idb";
+import {
+  currentSession,
+  DEFAULT_SETTINGS,
+  type Session,
+  type Settings,
+} from "@/lib/session/engine";
+
+const DB_NAME = "flowtime";
+const DB_VERSION = 1;
+const SETTINGS_KEY = "settings";
+
+interface FlowtimeDB extends DBSchema {
+  sessions: { key: string; value: Session };
+  settings: { key: string; value: Settings };
+}
+
+export interface LocalStore {
+  loadSessions(): Promise<Session[]>;
+  /**
+   * Writes `sessions` only if the stored open Session still matches `basis`,
+   * the open Session the change was made from (null: none was open). Checked
+   * and written in one transaction, so a window acting on a stale screen can't
+   * open a second Session over another window's. Returns whether it wrote.
+   */
+  commit(basis: Session | null, sessions: readonly Session[]): Promise<boolean>;
+  loadSettings(): Promise<Settings>;
+}
+
+/** Whether two open Sessions are in the same phase of the same Session. */
+function samePhase(a: Session | null, b: Session | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.id === b.id &&
+    a.focusEnd === b.focusEnd &&
+    a.breakStart === b.breakStart &&
+    a.breakPlannedEnd === b.breakPlannedEnd &&
+    a.breakEnd === b.breakEnd
+  );
+}
+
+export function openLocalStore(): LocalStore {
+  let db: Promise<IDBPDatabase<FlowtimeDB>> | null = null;
+  const connect = () => {
+    if (db) return db;
+    const opening = openDB<FlowtimeDB>(DB_NAME, DB_VERSION, {
+      upgrade(database) {
+        database.createObjectStore("sessions", { keyPath: "id" });
+        database.createObjectStore("settings");
+      },
+      // Another window needs a newer version: step aside so its upgrade can run.
+      blocking() {
+        void opening.then((database) => database.close());
+        db = null;
+      },
+      // The browser closed the connection (iOS can, for a suspended app): reopen next time.
+      terminated() {
+        db = null;
+      },
+    });
+    opening.catch(() => {
+      if (db === opening) db = null;
+    });
+    db = opening;
+    return opening;
+  };
+
+  return {
+    async loadSessions() {
+      return (await connect()).getAll("sessions");
+    },
+    async commit(basis, sessions) {
+      const tx = (await connect()).transaction("sessions", "readwrite");
+      // The writes are queued straight from the read's result, while the
+      // transaction is still active. `tx.done` is awaited alongside, so an
+      // abort is reported once rather than also as an unhandled rejection.
+      const writing = (async () => {
+        if (!samePhase(currentSession(await tx.store.getAll()), basis)) return false;
+        await Promise.all(sessions.map((session) => tx.store.put(session)));
+        return true;
+      })();
+      const [wrote] = await Promise.all([writing, tx.done]);
+      return wrote;
+    },
+    async loadSettings() {
+      const stored = await (await connect()).get("settings", SETTINGS_KEY);
+      return { ...DEFAULT_SETTINGS, ...stored };
+    },
+  };
+}
