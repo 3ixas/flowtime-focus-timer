@@ -62,7 +62,8 @@ function useEnd(focusStart: number, checkInAt: number, now: number) {
   return [end, step] as const;
 }
 
-function Stepper({ end, step, note }: { end: number; step: (by: number) => void; note: string }) {
+/** An end time with ± 5-minute steps and a note under it. */
+export function Stepper({ end, step, note }: { end: number; step: (by: number) => void; note: string }) {
   const round = "sheet-step flex size-11 items-center justify-center rounded-full text-[22px]";
   return (
     <div className="flex w-full items-center justify-between px-0.5">

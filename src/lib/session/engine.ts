@@ -90,7 +90,7 @@ const MINUTE = 60_000;
 export const UNDO_MS = 5000;
 /** A Focus shorter than this is offered for discard: most likely a mis-tap. */
 export const DISCARD_UNDER_MS = MINUTE;
-/** The longest Intention kept. */
+/** The longest Intention or Note kept. */
 export const INTENTION_MAX = 200;
 /** How long a Check-in stays answerable after its mark: the Alert's 30-minute TTL. */
 export const CHECK_IN_WINDOW_MS = 30 * MINUTE;
@@ -234,11 +234,13 @@ export function mergeSession(
   stored: Session,
   incoming: Session,
   basis: Session | null = null,
+  /** Order the phase fields by edit too: an edit in History, not a tap on the timer. */
+  everyField = false,
 ): Session {
   const merged: Session = { ...incoming, updatedAt: { ...incoming.updatedAt } };
   const from = basis?.id === incoming.id ? basis : null;
   for (const field of Object.keys(stored.updatedAt) as SessionField[]) {
-    if (PHASE_FIELDS.has(field)) continue;
+    if (!everyField && PHASE_FIELDS.has(field)) continue;
     const storedAt = stored.updatedAt[field];
     const incomingAt = incoming.updatedAt[field];
     if (storedAt === undefined || (incomingAt !== undefined && incomingAt > storedAt)) continue;
@@ -284,6 +286,99 @@ export function rebaseEdit(stored: Session, write: Session, basis: Session | nul
 export function keptStored(merged: Session, write: Session): boolean {
   const fields = Object.keys(merged.updatedAt) as SessionField[];
   return fields.some((field) => merged[field] !== write[field]);
+}
+
+/**
+ * Whether two copies of a Session are in the same phase. An answered
+ * Check-in is a phase too: a Correction made on a copy that hadn't seen
+ * "Yes, keep going" mustn't end the Focus.
+ */
+export function samePhase(a: Session | null, b: Session | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.id === b.id &&
+    a.focusEnd === b.focusEnd &&
+    a.breakStart === b.breakStart &&
+    a.breakPlannedEnd === b.breakPlannedEnd &&
+    a.breakEnd === b.breakEnd &&
+    a.checkInAnsweredAt === b.checkInAnsweredAt
+  );
+}
+
+/** The times a Session takes: its Focus (open while it runs), then its Break once started. */
+function spans(session: Session): [number, number][] {
+  const taken: [number, number][] = [
+    [ms(session.focusStart), session.focusEnd === null ? Infinity : ms(session.focusEnd)],
+  ];
+  const breakEnd = session.breakEnd ?? session.breakPlannedEnd;
+  if (session.breakStart !== null && breakEnd !== null) taken.push([ms(session.breakStart), ms(breakEnd)]);
+  return taken;
+}
+
+/** The first other Session whose Focus or Break overlaps this one's, if any. */
+export function overlapping(session: Session, sessions: readonly Session[]): Session | null {
+  const own = spans(session);
+  return (
+    sessions.find(
+      (other) =>
+        other.id !== session.id &&
+        other.deletedAt === null &&
+        spans(other).some(([start, end]) => own.some(([ownStart, ownEnd]) => start < ownEnd && ownStart < end)),
+    ) ?? null
+  );
+}
+
+/** How an edit landed: as written, merged with newer stored changes, or not at all. */
+export type Landed = "written" | "merged" | "refused";
+
+/**
+ * Lands an edit to one Session (a Note, a Focus's end, a delete, an added
+ * Session) on what is stored. `basis` is the copy the edit was made from:
+ * null for an added Session. `stored` is every stored Session, read in the
+ * same transaction, so a new end or an added Session is checked against what
+ * other windows have written since. Returns the record to store (null:
+ * nothing) and how it landed.
+ *
+ * A delete always lands, and nothing lands on a deleted Session. An edit
+ * made on a copy in the phase stored lands field by field: a field the edit
+ * changed is the latest, every other field keeps whichever side edited it
+ * last, so an End session made meanwhile stays (closed no earlier than the
+ * new end). On a copy whose phase has moved on since (a Break started in
+ * another window), only a Note or Intention edit lands: an end chosen before
+ * the Break started could fall after it. A Focus end or an added Session
+ * that would overlap another Session is refused.
+ */
+export function landEdit(
+  stored: readonly Session[],
+  basis: Session | null,
+  write: Session,
+): { record: Session | null; landed: Landed } {
+  const refused = { record: null, landed: "refused" as const };
+  const previous = stored.find((session) => session.id === write.id);
+  if (!previous) {
+    return basis || overlapping(write, stored) ? refused : { record: write, landed: "written" };
+  }
+  if (previous.deletedAt !== null) return refused;
+  if (write.deletedAt !== null) {
+    const at = write.updatedAt.deletedAt ?? write.deletedAt;
+    const updatedAt = { ...previous.updatedAt, deletedAt: at };
+    if (previous.endedAt === null) updatedAt.endedAt = at;
+    return {
+      record: { ...previous, deletedAt: write.deletedAt, endedAt: previous.endedAt ?? write.deletedAt, updatedAt },
+      landed: "written",
+    };
+  }
+  if (!basis || basis.id !== write.id || !samePhase(previous, basis)) {
+    const record = rebaseEdit(previous, write, basis);
+    return record ? { record, landed: "merged" } : refused;
+  }
+  let record = mergeSession(previous, write, basis, true);
+  if (record.focusEnd !== previous.focusEnd && overlapping(record, stored)) return refused;
+  if (record.endedAt !== null && record.focusEnd !== null && record.endedAt < record.focusEnd) {
+    // Closed meanwhile, before the new end: closed at the end instead.
+    record = { ...record, endedAt: record.focusEnd, updatedAt: { ...record.updatedAt, endedAt: record.updatedAt.focusEnd } };
+  }
+  return { record, landed: keptStored(record, write) ? "merged" : "written" };
 }
 
 // Today's total is read on every repaint; it changes only with the Sessions or the day.
@@ -346,6 +441,14 @@ export function deriveState(
     // a clock set back before the start doesn't clamp the way the end is.
     const ended = ms(session.updatedAt.focusEnd ?? session.focusEnd!);
     const undoUntil = ended + UNDO_MS;
+    // A tap that ends the Focus (Take a break, "I stopped at…") fixes its
+    // Break ratio in the same moment. An end moved in History doesn't: no
+    // tap to undo.
+    const tapped = session.updatedAt.breakRatio === session.updatedAt.focusEnd;
+    // Undo reopens the Focus up to now: not across a Session added since.
+    const crossed = sessions.some(
+      (other) => other !== session && other.deletedAt === null && ms(other.focusStart) > focusStart,
+    );
     return {
       kind: "breakOffer",
       session,
@@ -354,7 +457,7 @@ export function deriveState(
       breakMs,
       breakUntil: now + breakMs,
       // A clock set back before the tap hides Undo rather than stretching it.
-      undoable: now >= ended && now < undoUntil,
+      undoable: tapped && !crossed && now >= ended && now < undoUntil,
       undoUntil,
       discardable: focusMs < DISCARD_UNDER_MS,
     };
@@ -368,7 +471,8 @@ export function deriveState(
   return { kind: "breakEnded", session, focusMs, breakEndedAt };
 }
 
-function edit(session: Session, changes: Partial<Pick<Session, SessionField>>, now: number): Session {
+/** A change to a Session made at `now`, each changed field stamped for last-write-wins. */
+export function edit(session: Session, changes: Partial<Pick<Session, SessionField>>, now: number): Session {
   const at = iso(now);
   const updatedAt = { ...session.updatedAt };
   for (const field of Object.keys(changes) as SessionField[]) {
@@ -385,7 +489,7 @@ function edit(session: Session, changes: Partial<Pick<Session, SessionField>>, n
   return { ...session, ...changes, updatedAt, lastSeenAt: at };
 }
 
-/** An Intention as stored: trimmed and capped, or null when empty. */
+/** An Intention or a Note as stored: one line, trimmed and capped, or null when empty. */
 export function cleanIntention(text: string | null | undefined): string | null {
   const trimmed = (text ?? "").trim().slice(0, INTENTION_MAX).trim();
   return trimmed === "" ? null : trimmed;
@@ -565,4 +669,22 @@ export function setIntention(
   const intention = cleanIntention(text);
   if (intention === session.intention) return null;
   return edit(session, { intention }, now);
+}
+
+/**
+ * Sets the Note of a Session whose Focus has ended: from the Break offer, or
+ * later from History. Returns the Session to write, or null when there is no
+ * such Session or nothing changes.
+ */
+export function setNote(
+  sessions: readonly Session[],
+  id: string,
+  text: string,
+  now: number,
+): Session | null {
+  const session = sessions.find((candidate) => candidate.id === id);
+  if (!session || session.deletedAt !== null || session.focusEnd === null) return null;
+  const note = cleanIntention(text);
+  if (note === session.note) return null;
+  return edit(session, { note }, now);
 }

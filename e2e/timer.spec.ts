@@ -398,3 +398,30 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(primary(page)).toHaveText("Take a break");
   });
 }
+
+test.describe("before the service worker has the sheets", () => {
+  // Otherwise the service worker answers the retry, out of the test's reach.
+  test.use({ serviceWorkers: "block" });
+
+  test("waits for its sheets before any tap, and loads them again after a failed load", async ({ page }) => {
+    let failed = 0;
+    await page.route("**/_next/static/chunks/*.js", async (route) => {
+      const response = await route.fetch();
+      const body = await response.text();
+      // The sheets' chunk, twice (the chunk loader retries once itself): as if
+      // the network dropped just then.
+      if (failed < 2 && body.includes("Did you stop earlier?")) {
+        failed += 1;
+        return route.abort();
+      }
+      return route.fulfill({ response, body });
+    });
+    await page.goto("/");
+    const alert = page.getByRole("alert").filter({ hasText: "Couldn’t load the timer. Trying again." });
+    await expect(alert).toBeVisible();
+    await expect(page.locator(".timer-primary")).toHaveCount(0);
+    await expect(page.locator(".timer-primary")).toHaveText("Start Focus", { timeout: 10_000 });
+    await expect(alert).toHaveCount(0);
+    expect(failed).toBe(2);
+  });
+});

@@ -2,6 +2,8 @@ import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openLocalStore, type LocalStore } from "@/lib/store/local-store";
+import { setNote, type Session } from "@/lib/session/engine";
+import { addSession, changeFocusEnd } from "@/lib/session/history";
 import {
   LABEL_FADE_MS,
   STAGE_OUT_MS,
@@ -250,6 +252,14 @@ function scriptedStore(script: {
         throw new Error("write failed");
       }
       return store.commit(basis, sessions);
+    },
+    async edit(basis, write) {
+      await wait(script.write);
+      if (failWrites > 0) {
+        failWrites -= 1;
+        throw new Error("write failed");
+      }
+      return store.edit(basis, write);
     },
     async saveSettings(settings) {
       await wait(script.write);
@@ -771,6 +781,77 @@ describe("two windows on one Session", () => {
   });
 });
 
+describe("edits from History", () => {
+  it("shows a closed Session's edit in the snapshot and stores it", async () => {
+    const { controller } = await ready();
+    controller.press("primary"); // Start Focus
+    await pause(controller);
+    await vi.advanceTimersByTimeAsync(30 * MINUTE);
+    controller.press("primary"); // Take a break
+    await pause(controller);
+    controller.press("quiet"); // End session
+    await pause(controller);
+    const before = controller.getSnapshot();
+    const id = before.sessions[0].id;
+    const landed = controller.editSession((all, now) => setNote(all, id, "Went well", now));
+    expect(controller.getSnapshot().sessions).not.toBe(before.sessions);
+    expect(controller.getSnapshot().sessions[0].note).toBe("Went well");
+    await settle(controller);
+    expect(await landed).toBe(true);
+    expect((await openLocalStore().loadSessions())[0].note).toBe("Went well");
+    expect(controller.editSession(() => null)).toBeNull();
+  });
+
+  it("refuses an end moved from a Break offer another window has since started, and re-reads", async () => {
+    const here = await ready();
+    here.controller.press("primary"); // Start Focus
+    await pause(here.controller);
+    await vi.advanceTimersByTimeAsync(30 * MINUTE);
+    here.controller.press("primary"); // Take a break
+    await settle(here.controller);
+    const other = await ready(); // sees the Break offer
+    await pause(here.controller);
+    here.controller.press("primary"); // Start break
+    await settle(here.controller);
+    expect(other.state().kind).toBe("breakOffer");
+    const [{ id, focusEnd }] = other.controller.getSnapshot().sessions;
+    const landed = other.controller.editSession((all, now) => changeFocusEnd(all, id, T0 + 20 * MINUTE, now));
+    expect(await landed).toBe(false);
+    await settle(other.controller);
+    expect(other.controller.getSnapshot().sessions[0]).toMatchObject({ focusEnd });
+    expect(other.controller.getSnapshot().sessions[0].breakStart).not.toBeNull();
+    const [session] = await openLocalStore().loadSessions();
+    expect(session.focusEnd).toBe(focusEnd);
+    expect(session.breakStart).not.toBeNull();
+    expect(other.state().kind).toBe("break");
+  });
+});
+
+describe("a refused edit whose re-read fails", () => {
+  it("keeps the Session as before the edit, so a retry writes again", async () => {
+    const here = await ready();
+    here.controller.press("primary"); // Start Focus
+    await pause(here.controller);
+    await vi.advanceTimersByTimeAsync(30 * MINUTE);
+    here.controller.press("primary"); // Take a break
+    await settle(here.controller);
+    const other = open(scriptedStore({ reads: [{}, { fail: true }, { fail: true }, { fail: true }] }));
+    await settle(other.controller);
+    await pause(here.controller);
+    here.controller.press("primary"); // Start break
+    await settle(here.controller);
+    const [{ id }] = other.controller.getSnapshot().sessions;
+    const move = (all: readonly Session[], now: number) => changeFocusEnd(all, id, T0 + 20 * MINUTE, now);
+    const first = other.controller.editSession(move);
+    await drain();
+    expect(await first).toBe(false);
+    const retry = other.controller.editSession(move);
+    expect(retry).not.toBeNull();
+    await drain();
+    expect(await retry).toBe(false);
+  });
+});
+
 describe("an Intention saved in a stale window after another took a break", () => {
   it("is kept on the Break offer, which both windows then show", async () => {
     const here = await ready();
@@ -934,6 +1015,29 @@ describe("the Check-in", () => {
     expect(controller.answer({ kind: "stoppedAt", at: T0 + MARK - 20 * MINUTE })).toBe(true);
     await settle(controller);
     expect(state()).toMatchObject({ kind: "breakOffer", focusMs: 100 * MINUTE, breakMs: 20 * MINUTE });
+  });
+
+  it("refuses an Undo that would reopen the Focus across a Session another window added", async () => {
+    const here = await focusFor(MARK + 5 * MINUTE);
+    await pause(here.controller);
+    expect(here.controller.answer({ kind: "stoppedAt", at: T0 + MARK - 20 * MINUTE })).toBe(true);
+    await settle(here.controller);
+    const other = await ready();
+    const landed = other.controller.editSession((all, now, newId, settings) => {
+      const added = addSession(all, settings, newId(), T0 + MARK - 10 * MINUTE, T0 + MARK, now);
+      return "session" in added ? added.session : null;
+    });
+    await settle(other.controller);
+    expect(await landed).toBe(true);
+    // This window hasn't re-read: it still offers Undo, and the store refuses it.
+    expect(here.state()).toMatchObject({ kind: "breakOffer", undoable: true });
+    expect(here.controller.undo()).toBe(true);
+    await settle(here.controller);
+    const stored = await openLocalStore().loadSessions();
+    expect(stored.find((session) => session.origin !== "added")!.focusEnd).toBe(
+      new Date(T0 + MARK - 20 * MINUTE).toISOString(),
+    );
+    expect(here.state()).toMatchObject({ kind: "breakOffer", undoable: false });
   });
 
   it("turns into the Correction when its window runs out with the app open", async () => {

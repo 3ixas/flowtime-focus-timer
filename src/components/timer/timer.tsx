@@ -1,27 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { Action, TimerKind, TimerState } from "@/lib/session/engine";
-import { INTENTION_MAX } from "@/lib/session/engine";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { TimerState } from "@/lib/session/engine";
+import { INTENTION_MAX, setNote } from "@/lib/session/engine";
 import { clockTime, countdownText, durationText, timerText } from "@/lib/session/format";
 import { openLocalStore } from "@/lib/store/local-store";
-import { BreakLengthSheet } from "./break-length-sheet";
-import { CheckInSheet, CorrectionSheet } from "./check-in-sheets";
 import { createChime } from "./chime";
+import { PRIMARY, QUIET } from "./labels";
 import { TimerController } from "./timer-controller";
 
-const PRIMARY: Record<TimerKind, string> = {
-  start: "Start Focus",
-  focus: "Take a break",
-  breakOffer: "Start break",
-  break: "Back to Focus",
-  breakEnded: "Start Focus",
-};
-
-const QUIET: Partial<Record<Action, string>> = {
-  endSession: "End session",
-  discard: "Discard",
-};
+// Loaded on first open: the timer route's first load stays within its budget.
+const HistorySheet = lazy(() => import("@/components/history/history-sheet"));
 
 /** The timer screen: one stage, one action slot, one quiet slot. */
 export function Timer() {
@@ -29,13 +18,29 @@ export function Timer() {
     () => new TimerController({ store: openLocalStore(), chime: createChime() }),
   );
   useEffect(() => controller.start(), [controller]);
+  // The sheets load beside the saved Sessions, and the timer is ready only
+  // once both have: a due Check-in always has its sheet, and nothing behind
+  // it can be tapped first. A failed load tries again, as a failed read does.
+  const [sheets, setSheets] = useState<typeof import("./sheets") | null>(null);
+  const [sheetsFailed, setSheetsFailed] = useState(false);
+  useEffect(() => {
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const load = () =>
+      import("./sheets").then(setSheets, () => {
+        setSheetsFailed(true);
+        retry = setTimeout(load, 2000);
+      });
+    load();
+    return () => clearTimeout(retry);
+  }, []);
   const snapshot = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
     controller.getSnapshot,
   );
-  const { ready, failed, unsaved, state, shown, stage, label, quiet, labelOut, announcement } =
-    snapshot;
+  const { failed, unsaved, state, shown, stage, label, quiet, labelOut, announcement, sessions } = snapshot;
+  const ready = snapshot.ready && sheets !== null;
+  const [historyOpen, setHistoryOpen] = useState(false);
   const quietText = quiet ? QUIET[quiet] : undefined;
   const [intention, setIntention] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -43,7 +48,7 @@ export function Timer() {
   // The Check-in, or the Correction of a Forgotten Focus: over the running timer until answered.
   const checkIn = state.kind === "focus" ? state.checkIn : null;
   const LockedSheet =
-    checkIn === "due" ? CheckInSheet : checkIn === "forgotten" ? CorrectionSheet : null;
+    checkIn === "due" ? sheets?.CheckInSheet : checkIn === "forgotten" ? sheets?.CorrectionSheet : null;
   // The sheet belongs to the start screen: leaving it (another window started
   // a Focus) closes the sheet rather than leaving it to reappear later.
   if (sheetOpen && ready && state.kind !== "start") setSheetOpen(false);
@@ -68,6 +73,24 @@ export function Timer() {
         <p role="status" className="ml-auto text-[15px] text-muted">
           {unsaved ? "Couldn’t save. Trying again." : ""}
         </p>
+        {ready && (
+          <button
+            type="button"
+            className="ml-1 flex h-11 items-center gap-1.5 rounded-[14px] px-2.5 text-[15px] font-medium"
+            aria-haspopup="dialog"
+            onClick={() => {
+              controller.holdTaps();
+              setHistoryOpen(true);
+            }}
+          >
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+              <path d="M3 3v5h5" />
+              <path d="M12 7v5l3 2" />
+            </svg>
+            History
+          </button>
+        )}
       </div>
       <div className="timer-stage flex min-h-0 flex-1 flex-col px-6" data-stage={stage}>
         {ready && (
@@ -81,12 +104,13 @@ export function Timer() {
               setSheetOpen(true);
             }}
             onEditIntention={(text) => controller.setIntention(text)}
+            onNote={(id, text) => controller.editSession((all, now) => setNote(all, id, text, now))}
             onUndo={() => controller.undo()}
           />
         )}
-        {!ready && failed && (
+        {!ready && (failed || sheetsFailed) && (
           <p role="alert" className="m-auto text-center text-[17px] text-muted">
-            Couldn&rsquo;t open your saved Sessions. Trying again.
+            {failed ? "Couldn’t open your saved Sessions." : "Couldn’t load the timer."} Trying again.
           </p>
         )}
       </div>
@@ -128,8 +152,21 @@ export function Timer() {
           holdTaps={() => controller.holdTaps()}
         />
       )}
-      {sheetOpen && state.kind === "start" && (
-        <BreakLengthSheet
+      {historyOpen && (
+        <Suspense fallback={null}>
+          <HistorySheet
+            controller={controller}
+            sessions={sessions}
+            state={state}
+            onClose={() => {
+              controller.holdTaps();
+              setHistoryOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
+      {sheetOpen && ready && state.kind === "start" && sheets && (
+        <sheets.BreakLengthSheet
           ratio={state.breakRatio}
           onChoose={(ratio) => controller.setBreakRatio(ratio)}
           onClose={() => {
@@ -205,10 +242,11 @@ interface StageProps {
   onStart: () => void;
   onBreakLength: () => void;
   onEditIntention: (text: string) => void;
+  onNote: (id: string, text: string) => void;
   onUndo: () => void;
 }
 
-function Stage({ state, intention, onIntention, onStart, onBreakLength, onEditIntention, onUndo }: StageProps) {
+function Stage({ state, intention, onIntention, onStart, onBreakLength, onEditIntention, onNote, onUndo }: StageProps) {
   switch (state.kind) {
     case "start":
       return (
@@ -295,6 +333,7 @@ function Stage({ state, intention, onIntention, onStart, onBreakLength, onEditIn
               </>
             )}
           </p>
+          <NoteField key={state.session.id} note={state.session.note} onSave={(text) => onNote(state.session.id, text)} />
         </>
       );
     }
@@ -379,6 +418,46 @@ function IntentionLine({
           done.current = true;
           setDraft(null);
         }}
+      />
+    </form>
+  );
+}
+
+/**
+ * "Add a note" on the Break offer: one line, saved when the field is left,
+ * on Return, or when the Break offer goes (Start break while typing).
+ */
+function NoteField({ note, onSave }: { note: string | null; onSave: (text: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const pending = useRef<{ text: string; save: (text: string) => void } | null>(null);
+  useEffect(() => {
+    pending.current = draft === null ? null : { text: draft, save: onSave };
+  });
+  useEffect(() => () => {
+    if (pending.current) pending.current.save(pending.current.text);
+  }, []);
+  const save = () => {
+    if (draft !== null) onSave(draft);
+    setDraft(null);
+  };
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        event.currentTarget.querySelector("input")?.blur();
+      }}
+    >
+      <input
+        className="timer-field mb-2.5 h-12 w-full rounded-[14px] bg-surface px-4 text-base placeholder:text-muted"
+        aria-label="Note"
+        placeholder="Add a note"
+        autoComplete="off"
+        enterKeyHint="done"
+        maxLength={INTENTION_MAX}
+        value={draft ?? note ?? ""}
+        onFocus={() => setDraft(note ?? "")}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={save}
       />
     </form>
   );

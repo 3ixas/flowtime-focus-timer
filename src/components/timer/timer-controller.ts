@@ -59,6 +59,8 @@ export interface TimerSnapshot {
   labelOut: boolean;
   /** Read out once by a polite live region when the state changes. */
   announcement: string;
+  /** Every stored Session, for History: a new array whenever one changes. */
+  sessions: readonly Session[];
 }
 
 export interface Chime {
@@ -158,6 +160,7 @@ export class TimerController {
     quiet: null,
     labelOut: false,
     announcement: "",
+    sessions: [],
   };
   private listeners = new Set<() => void>();
   /**
@@ -308,6 +311,11 @@ export class TimerController {
     return true;
   }
 
+  /** The time now, as the engine sees it. */
+  time(): number {
+    return this.now();
+  }
+
   /** Whether a tap would be taken now: false during the tap guard. */
   tapsOpen(): boolean {
     return this.snapshot.ready && this.monotonic() >= this.guardUntil;
@@ -320,6 +328,41 @@ export class TimerController {
     if (!write) return;
     this.write([write]);
     this.refresh();
+  }
+
+  /**
+   * An edit to one Session, from the Break offer or History: `make` gets the
+   * Sessions and the time, and returns the Session to write (null: nothing to
+   * change). Shown at once; returns null when there was nothing to write, or
+   * whether it landed in the store: false when refused (another window
+   * changed the Session first), with the Session as before the edit and a
+   * re-read under way.
+   */
+  editSession(
+    make: (
+      sessions: readonly Session[],
+      now: number,
+      newId: () => string,
+      settings: Settings,
+    ) => Session | null,
+  ): Promise<boolean> | null {
+    if (!this.snapshot.ready) return null;
+    const write = make(this.sessions, this.now(), this.newId, this.settings);
+    if (!write) return null;
+    const basis = this.sessions.find((session) => session.id === write.id) ?? null;
+    this.sessions = mergeSessions(this.sessions, [write]);
+    let landed!: (landed: boolean) => void;
+    const result = new Promise<boolean>((resolve) => (landed = resolve));
+    this.enqueue(async () => {
+      const how = await this.store.edit(basis, write);
+      // Refused: back to what was there before the edit, even if the
+      // re-read fails, so a retry is written rather than taken as done.
+      if (how === "refused") this.sessions = this.sessions.flatMap((s) => (s === write ? (basis ? [basis] : []) : [s]));
+      landed(how !== "refused");
+      return how === "written";
+    });
+    this.refresh();
+    return result;
   }
 
   /** Sets the Break ratio for every Focus that ends from now on. */
@@ -499,7 +542,7 @@ export class TimerController {
     if (viewKey(state) === viewKey(previous.state)) {
       // A correction that looks the same: keep it, so a later tick doesn't
       // mistake the passing time for another window's change.
-      if (recordKey(state) !== recordKey(previous.state)) {
+      if (recordKey(state) !== recordKey(previous.state) || previous.sessions !== this.sessions) {
         this.emit({
           ...previous,
           state,
@@ -604,7 +647,7 @@ export class TimerController {
   }
 
   private emit(snapshot: TimerSnapshot) {
-    this.snapshot = snapshot;
+    this.snapshot = { ...snapshot, sessions: this.sessions };
     for (const listener of this.listeners) listener();
   }
 }
