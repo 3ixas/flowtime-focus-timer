@@ -89,7 +89,7 @@ export function openLocalStore(): LocalStore {
         await Promise.all(
           sessions.map((session) => {
             const previous = byId.get(session.id);
-            return tx.store.put(previous ? mergeSession(previous, session) : session);
+            return tx.store.put(previous ? mergeSession(previous, session, basis) : session);
           }),
         );
         return true;

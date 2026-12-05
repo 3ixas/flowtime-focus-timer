@@ -438,6 +438,17 @@ describe("the Intention", () => {
     expect(d.sessions()[0].focusStart).toBe(new Date(T0).toISOString());
   });
 
+  it("keeps an edit made after the clock is set back before its last one", () => {
+    const d = device();
+    d.act("startFocus", { intention: "Read the spec" });
+    d.advance(5 * MINUTE);
+    const stored = d.sessions()[0];
+    const edited = setIntention(d.sessions(), "Write the summary", T0 - HOUR)!;
+    expect(mergeSession(stored, edited).intention).toBe("Write the summary");
+    const cleared = setIntention([mergeSession(stored, edited)], "", T0 - 2 * HOUR)!;
+    expect(mergeSession(mergeSession(stored, edited), cleared).intention).toBeNull();
+  });
+
   it("can't be set outside a running Focus", () => {
     const d = device();
     expect(setIntention(d.sessions(), "x", d.now)).toBeNull();
@@ -519,5 +530,34 @@ describe("merging a write with the stored Session", () => {
     expect(merged.focusEnd).toBe(ended.focusEnd);
     expect(merged.focusEnd).not.toBeNull();
     expect(merged.intention).toBe("Read the spec");
+  });
+
+  it("lets the edit committed last win, even when a clock set back stamps it earlier", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(10 * MINUTE);
+    const [basis] = d.sessions(); // a stale window's copy
+    // Another window, with the clock set back, edits twice and its stamps
+    // move just past the Intention's stamp at the start.
+    const first = setIntention([basis], "Read the spec", T0 - HOUR)!;
+    const stored = setIntention([first], "Read it again", T0 - HOUR)!;
+    // The stale window edits from its copy, stamped one edit behind.
+    const edited = setIntention([basis], "Write the summary", T0 - HOUR + SECOND)!;
+    expect(edited.updatedAt.intention! < stored.updatedAt.intention!).toBe(true);
+    const merged = mergeSession(stored, edited, basis);
+    expect(merged.intention).toBe("Write the summary");
+    expect(merged.updatedAt.intention! > stored.updatedAt.intention!).toBe(true);
+    // Without its copy to go by, the older stamp loses.
+    expect(mergeSession(stored, edited).intention).toBe("Read it again");
+  });
+
+  it("keeps a newer stored Intention that the write only carries along", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(MINUTE);
+    const [basis] = d.sessions();
+    const named = setIntention([basis], "Read the spec", T0 - HOUR)!; // clock set back
+    const ended = applyAction("takeBreak", [basis], DEFAULT_SETTINGS, T0 - HOUR, () => "x")![0];
+    expect(mergeSession(named, ended, basis).intention).toBe("Read the spec");
   });
 });

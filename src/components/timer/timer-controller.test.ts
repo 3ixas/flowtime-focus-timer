@@ -696,6 +696,18 @@ describe("Intention during Focus", () => {
     expect(session).toMatchObject({ intention: "Read the spec again", focusEnd: null });
   });
 
+  it("is saved when the clock is set back before the Focus started", async () => {
+    const { controller } = await ready();
+    controller.press("primary");
+    await pause(controller);
+    await settle(controller);
+    vi.setSystemTime(T0 - HOUR);
+    controller.setIntention("Read the spec");
+    await settle(controller);
+    const [session] = await openLocalStore().loadSessions();
+    expect(session.intention).toBe("Read the spec");
+  });
+
   it("isn't lost when its save fails once", async () => {
     const { controller } = open(scriptedStore({ failWrites: 0 }));
     await settle(controller);
@@ -733,6 +745,24 @@ describe("two windows on one Session", () => {
     const [session] = await openLocalStore().loadSessions();
     expect(session.focusEnd).not.toBeNull();
     expect(session.intention).toBe("Read the spec");
+  });
+
+  it("saves the Intention edited last, with the clock set back, from a stale window", async () => {
+    const here = await ready();
+    here.controller.press("primary"); // Start Focus
+    await settle(here.controller);
+    const other = await ready(); // reads the Focus before any Intention
+    await pause(here.controller);
+    await pause(other.controller);
+    vi.setSystemTime(T0 - HOUR);
+    here.controller.setIntention("Read the spec");
+    await settle(here.controller);
+    here.controller.setIntention("Read it again");
+    await settle(here.controller);
+    other.controller.setIntention("Write the summary"); // from its older copy
+    await settle(other.controller);
+    const [session] = await openLocalStore().loadSessions();
+    expect(session.intention).toBe("Write the summary");
   });
 });
 

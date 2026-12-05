@@ -162,10 +162,17 @@ export function currentSession(sessions: readonly Session[]): Session | null {
  * Combines a write with the stored record of the same Session. The phase
  * fields always come from the write: the store has already checked that the
  * write starts from the stored phase, so its transition stands even if a
- * clock set back makes it look older. Every other field (the Intention, the
- * Note) keeps whichever side edited it last, so a window acting on an older
- * copy (Take a break after another window set the Intention) can't undo
- * changes it never saw.
+ * clock set back makes it look older.
+ *
+ * Every other field (the Intention, the Note) is ordered by `basis`, the copy
+ * the write was made from. A field the write changed since `basis` is the
+ * latest edit: commits on one device run one at a time, in the order they
+ * were made, so it wins even when a clock set back stamps it earlier, and
+ * its stamp moves past the stored one. A field the write only carries along
+ * keeps whichever side edited it last, so a window acting on an older copy
+ * (Take a break after another window set the Intention) can't undo changes
+ * it never saw. Without a `basis` for this Session, every field goes by its
+ * stamp.
  */
 const PHASE_FIELDS: ReadonlySet<SessionField> = new Set<SessionField>([
   "focusStart",
@@ -178,13 +185,23 @@ const PHASE_FIELDS: ReadonlySet<SessionField> = new Set<SessionField>([
   "deletedAt",
 ]);
 
-export function mergeSession(stored: Session, incoming: Session): Session {
+export function mergeSession(
+  stored: Session,
+  incoming: Session,
+  basis: Session | null = null,
+): Session {
   const merged: Session = { ...incoming, updatedAt: { ...incoming.updatedAt } };
+  const from = basis?.id === incoming.id ? basis : null;
   for (const field of Object.keys(stored.updatedAt) as SessionField[]) {
     if (PHASE_FIELDS.has(field)) continue;
     const storedAt = stored.updatedAt[field];
     const incomingAt = incoming.updatedAt[field];
-    if (storedAt === undefined || (incomingAt !== undefined && incomingAt >= storedAt)) continue;
+    if (storedAt === undefined || (incomingAt !== undefined && incomingAt > storedAt)) continue;
+    if (from && incomingAt !== undefined && incomingAt !== from.updatedAt[field]) {
+      merged.updatedAt[field] = iso(ms(storedAt) + 1); // edited here, after what's stored
+      continue;
+    }
+    if (incomingAt === storedAt) continue;
     (merged as unknown as Record<SessionField, unknown>)[field] = stored[field];
     merged.updatedAt[field] = storedAt;
   }
@@ -260,7 +277,17 @@ export function deriveState(
 function edit(session: Session, changes: Partial<Pick<Session, SessionField>>, now: number): Session {
   const at = iso(now);
   const updatedAt = { ...session.updatedAt };
-  for (const field of Object.keys(changes) as SessionField[]) updatedAt[field] = at;
+  for (const field of Object.keys(changes) as SessionField[]) {
+    // An edit to the Intention or the Note is always later than the one it
+    // replaces, even when a clock set back says otherwise: `mergeSession`
+    // keeps whichever side edited last, and must not keep the older text.
+    // Phase fields keep the tap's own time; the store checks their order.
+    const previous = updatedAt[field];
+    updatedAt[field] =
+      PHASE_FIELDS.has(field) || previous === undefined || now > ms(previous)
+        ? at
+        : iso(ms(previous) + 1);
+  }
   return { ...session, ...changes, updatedAt, lastSeenAt: at };
 }
 
