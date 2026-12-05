@@ -1,69 +1,38 @@
-# Flowtime Focus Timer
+# Flowtime
 
-An offline-first productivity timer for the [Flowtime Technique](https://medium.com/@lightsandshadows/the-flowtime-technique-7685101bd191): work until your focus drops, then take a break proportional to the session.
+An honest Flowtime timer, a calm Focus log and insight into your own rhythm. Start a Focus, stop when the work stops, take a Break sized to the Focus, and see your day and year without pressure.
 
-[Use Flowtime](https://flowtime-focus-timer.vercel.app) · [![CI](https://github.com/3ixas/flowtime-focus-timer/actions/workflows/ci.yml/badge.svg)](https://github.com/3ixas/flowtime-focus-timer/actions/workflows/ci.yml)
+[flowtime.eliasb.dev](https://flowtime.eliasb.dev) · [![CI](https://github.com/3ixas/flowtime-focus-timer/actions/workflows/ci.yml/badge.svg)](https://github.com/3ixas/flowtime-focus-timer/actions/workflows/ci.yml)
 
-![Flowtime timer ready to begin a focus session, using a warm charcoal and terracotta interface](docs/flowtime-timer.jpg)
+## Status
 
-## What it does
+Being rebuilt from a clean slate. The first version stopped being trustworthy in daily use: on a locked iPhone nothing said when a Break was over, and long sessions reported the wrong time. It is kept at the [`v1-final`](https://github.com/3ixas/flowtime-focus-timer/tree/v1-final) tag and at [flowtime-focus-timer.vercel.app](https://flowtime-focus-timer.vercel.app) until the case study is rewritten.
 
-- Runs an accurate up-counting focus timer and calculates the next break automatically.
-- Recovers an active session after the tab or browser closes.
-- Stores history, notes, tags, preferences, and analytics locally without an account.
-- Works offline as an installable Progressive Web App.
-- Exports session history as CSV.
-- Supports keyboard operation, browser notifications, reduced motion, and screen-reader status announcements.
+The rebuild is planned in the open:
 
-## Engineering decisions
+- [Map: Flowtime clean-slate rebuild](https://github.com/3ixas/flowtime-focus-timer/issues/2): every decision, as a closed ticket.
+- [Spec](https://github.com/3ixas/flowtime-focus-timer/issues/24) and its build tickets.
+- [`DESIGN.md`](DESIGN.md): the visual and interaction contract, with prototypes in [`docs/design/`](docs/design/).
+- [`GLOSSARY.md`](GLOSSARY.md): the words the product, code and tickets use.
+- [`docs/evidence/`](docs/evidence/README.md): the proof the case study will rest on.
 
-### Derive time instead of counting ticks
+## What it will do
 
-Browsers throttle timers in background tabs. Flowtime stores the absolute start timestamp and derives elapsed time from `Date.now()`, so a delayed `setInterval` repaint does not change the recorded duration.
-
-```typescript
-const elapsed = Math.floor((Date.now() - startTime) / 1000)
-```
-
-### Model the timer as explicit states
-
-The UI moves through a typed state sequence:
-
-```text
-stopped → running → results → break → break-complete → stopped
-```
-
-Each keyboard shortcut and recovery action is interpreted against the current state, preventing impossible transitions from being represented as loose boolean combinations.
-
-### Keep personal data local
-
-Sessions and settings use a small versioned `localStorage` schema. This removes the account and backend dependency, enables offline use, and makes CSV export the user-controlled escape hatch.
-
-### Recover deliberately
-
-An unfinished session is persisted separately from completed history. On return, the app reconstructs elapsed time and asks the user whether to resume or finish rather than silently altering the record.
-
-## Interface and accessibility
-
-The current interface uses warm charcoal surfaces, cream typography, and a terracotta action colour. The implementation includes:
-
-- semantic controls and visible focus indicators;
-- full keyboard navigation and documented shortcuts;
-- `aria-live` status updates for timer transitions;
-- a `prefers-reduced-motion` mode;
-- notification and audio controls that remain optional.
-
-These are concrete implementation behaviours, not a claim of formal WCAG certification.
+- Keep time as timestamps, so a Focus is always end minus start, through reloads, sleep and a closed app.
+- Send the Break-end Alert as a push scheduled on the server, so it reaches a locked iPhone.
+- Ask "Still focusing?" once during a long Focus, and let you correct a Focus you forgot to stop.
+- Keep one history across iPhone and Mac, working offline first.
 
 ## Stack
 
-- Next.js 16 and React 19
-- TypeScript in strict mode
-- Tailwind CSS and Radix UI primitives
-- Vitest and React Testing Library
-- Web App Manifest, service worker, Web Audio API, and Notifications API
+- Next.js 16.5, React 19 and TypeScript in strict mode, as one client-rendered app
+- Tailwind CSS and shadcn/ui on the `DESIGN.md` tokens; Figtree and Newsreader
+- Vercel (functions in London) with Vercel Workflows for scheduled Alerts; Supabase in London for sync, from later slices
+- Vitest, Playwright on WebKit, axe
 
 ## Run locally
+
+Requires Node 26 (see `.nvmrc`).
 
 ```bash
 npm ci
@@ -72,24 +41,19 @@ npm run dev
 
 Open `http://localhost:3000`.
 
-## Verify
+## Checks
+
+CI runs all of these on every pull request:
 
 ```bash
-npm run lint
 npm run type-check
-npm run test:run
-npm run build
+npm run lint
+npm test            # unit tests and the WCAG 2.2 contrast test
+npm run build       # fails if the timer route's JavaScript is over 150 kB gzipped
+npx playwright install webkit
+npm run test:e2e    # WebKit end to end, with axe in light and dark
 ```
 
-The suite contains 189 tests covering timer state, recovery, break calculations, storage, statistics, export, notifications, and keyboard shortcuts.
+## Working on it
 
-## Project structure
-
-```text
-src/
-├── app/          # Timer, history, and settings routes
-├── components/   # Timer states, analytics, tags, recovery, and UI
-├── hooks/        # Timer, notifications, audio, shortcuts, and history
-├── lib/          # Storage, statistics, export, and calculations
-└── types/        # Shared state and data contracts
-```
+[`AGENTS.md`](AGENTS.md) holds the working rules for people and coding agents: what to read first, the gates, conventions, and the lessons kept from the first version.

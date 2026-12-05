@@ -7,8 +7,8 @@ Visual direction for the clean-slate rebuild, decided in [#13](https://github.co
 - **Product:** an honest Flowtime timer, a calm Focus log and insight into your own rhythm.
 - **Who and where:** one person, on iPhone first as an installed Home Screen web app, then on a MacBook. Native iOS is the next phase.
 - **Main job:** start Focus in one tap, stop when the work stops, take a fair Break, and see your day and year without pressure.
-- **Constraints:** one contextual primary action per state; no pause, streaks, goals or Pomodoro; absolute clock times; terms from `GLOSSARY.md` (Focus, Break, Session, Check-in, Forgotten Focus, Correction), which is on the unmerged `docs/glossary` branch, not yet on `main`.
-- **Success:** every core screen reads at a glance in light and dark, works with Reduce Motion and meets WCAG 2.1 AA contrast: 4.5:1 for text, and 3:1 for control boundaries (1.4.11).
+- **Constraints:** one contextual primary action per state; no pause, streaks, goals or Pomodoro; absolute clock times; terms from [`GLOSSARY.md`](GLOSSARY.md) (Focus, Break, Session, Check-in, Forgotten Focus, Correction).
+- **Success:** every core screen reads at a glance in light and dark, works with Reduce Motion and meets WCAG 2.2 AA, set in [Quality gates and proof](https://github.com/3ixas/flowtime-focus-timer/issues/20). For contrast that means 4.5:1 for text and 3:1 for control boundaries (1.4.11).
 
 ## Direction: warm and modern, with light that follows the day
 

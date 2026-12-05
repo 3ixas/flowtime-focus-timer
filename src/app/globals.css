@@ -1,100 +1,135 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
 
-@layer base {
-  /*
-   * Flowtime Design System — Warm Depth
-   * Deep warm charcoal tones, terracotta accent, serif display type
-   */
+/*
+ * DESIGN.md tokens. Names and roles follow its Tokens table; light and dark
+ * follow the system setting. tests/contrast.test.ts reads the values from this
+ * file, so a change here is checked against WCAG 2.2 AA in CI.
+ */
+:root {
+  color-scheme: light dark;
+
+  --bg: #ece9e4;
+  --surface: #f6f4f0;
+  --ink: #1e1c1a;
+  --on-ink: #f6f4f0;
+  --muted: #68635d;
+  --line: #dad6cf;
+  --control: #827c74;
+  --focus: #d98a55;
+  --focus-ink: #92522a;
+  --focus-tint: #f3dfcf;
+  --break: #7e9a7a;
+  --break-tint: #dce6d8;
+  --h0: #e2ded7;
+  --h1: #f0d3bc;
+  --h2: #e5af87;
+  --h3: #d4874f;
+  --h4: #a85f2d;
+
+  /* Day light, timer screens only: top · middle · bottom of each time stop. */
+  --daylight-morning: linear-gradient(#f4e6d6 0%, #efe9e0 45%, #ece9e4 100%);
+  --daylight-afternoon: linear-gradient(#eae5dc 0%, #ece8e2 50%, #f0e2d3 100%);
+  --daylight-evening: linear-gradient(#e4e2e8 0%, #eae5e2 55%, #f2e3d6 100%);
+
+  /* Mac: two-stop day light from bg at the top edge to the time stop's tint. */
+  --daylight-mac-morning: #f4e6d6;
+  --daylight-mac-afternoon: #f0e2d3;
+  --daylight-mac-evening: #f2e3d6;
+}
+
+@media (prefers-color-scheme: dark) {
   :root {
-    /* Background: Warm Charcoal palette */
-    --background: 25 20% 8%;            /* #16110D - base */
-    --background-deep: 25 25% 5%;       /* #100B08 - deepest */
-    --background-elevated: 25 18% 12%;  /* #1E160F - elevated */
+    --bg: #161514;
+    --surface: #211f1d;
+    --ink: #edeae4;
+    --on-ink: #161514;
+    --muted: #a09a92;
+    --line: #2e2c29;
+    --control: #757068;
+    --focus: #e39a62;
+    --focus-ink: #e9a672;
+    --focus-tint: #35261c;
+    --break: #93b38e;
+    --break-tint: #1f2a1e;
+    --h0: #24221f;
+    --h1: #3b2a1f;
+    --h2: #6a4228;
+    --h3: #a9652f;
+    --h4: #e39a62;
 
-    /* Foreground: Warm cream text */
-    --foreground: 35 40% 88%;           /* #F0E4D0 - primary */
-    --foreground-muted: 30 25% 55%;     /* #A0896E - muted */
-    --foreground-subtle: 35 40% 88% / 0.6; /* 60% warm cream - subtle */
+    --daylight-morning: linear-gradient(#2a211b 0%, #1a1816 50%, #161514 100%);
+    --daylight-afternoon: linear-gradient(#1b1a18 0%, #171615 55%, #241b15 100%);
+    --daylight-evening: linear-gradient(#14141a 0%, #161515 55%, #2b1d16 100%);
 
-    /* Accent: Terracotta */
-    --accent: 20 45% 56%;              /* #C4835A - primary */
-    --accent-bright: 20 48% 63%;       /* #D9956A - hover */
-    --accent-foreground: 25 20% 8%;    /* dark brown on terracotta */
-
-    /* Component tokens (shadcn compatibility) */
-    --card: 25 18% 10%;
-    --card-foreground: 35 40% 88%;
-    --popover: 25 18% 12%;
-    --popover-foreground: 35 40% 88%;
-    --primary: 20 45% 56%;
-    --primary-foreground: 25 20% 8%;
-    --secondary: 35 40% 88% / 0.05;
-    --secondary-foreground: 35 40% 88%;
-    --muted: 25 15% 12%;
-    --muted-foreground: 30 25% 55%;
-    --destructive: 0 62% 50%;
-    --destructive-foreground: 0 0% 100%;
-
-    /* Borders */
-    --border: 25 15% 14%;
-    --border-hover: 25 15% 18%;
-    --border-accent: 20 45% 56% / 0.30;
-    --input: 25 15% 18%;
-    --ring: 20 45% 56%;
-
-    /* Radius */
-    --radius: 0.5rem;
-
-    /* Charts — terracotta family */
-    --chart-1: 20 45% 56%;
-    --chart-2: 20 48% 63%;
-    --chart-3: 20 42% 46%;
-    --chart-4: 20 38% 40%;
-    --chart-5: 20 34% 35%;
+    --daylight-mac-morning: #2a211b;
+    --daylight-mac-afternoon: #241b15;
+    --daylight-mac-evening: #2b1d16;
   }
+}
+
+/*
+ * Tailwind utilities use the DESIGN.md names (bg-bg, text-ink, text-muted,
+ * border-control). The shadcn/ui names map onto the same tokens so added
+ * components start on the design system. `muted` is DESIGN.md's secondary text
+ * colour, not shadcn's muted surface: adapt any component that uses bg-muted.
+ */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-on-ink: var(--on-ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-control: var(--control);
+  --color-focus: var(--focus);
+  --color-focus-ink: var(--focus-ink);
+  --color-focus-tint: var(--focus-tint);
+  --color-break: var(--break);
+  --color-break-tint: var(--break-tint);
+  --color-h0: var(--h0);
+  --color-h1: var(--h1);
+  --color-h2: var(--h2);
+  --color-h3: var(--h3);
+  --color-h4: var(--h4);
+
+  --color-background: var(--bg);
+  --color-foreground: var(--ink);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--ink);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--ink);
+  --color-primary-foreground: var(--on-ink);
+  --color-secondary: var(--surface);
+  --color-secondary-foreground: var(--ink);
+  --color-accent: var(--surface);
+  --color-accent-foreground: var(--ink);
+  --color-muted-foreground: var(--muted);
+  --color-border: var(--line);
+  --color-input: var(--control);
+  --color-ring: var(--ink);
+
+  --font-sans: var(--font-figtree), ui-sans-serif, system-ui, sans-serif;
+  /* The live timer number only: running Focus, Break countdown, Check-in. */
+  --font-timer: var(--font-newsreader), ui-serif, Georgia, serif;
+
+  --radius-button: 18px;
+  --radius-sheet: 30px;
 }
 
 @layer base {
   * {
-    @apply border-border;
+    @apply border-line outline-ink;
   }
-
+  html {
+    @apply font-sans;
+    /* Tabular lining figures everywhere, so digits don't shift while counting. */
+    font-variant-numeric: lining-nums tabular-nums;
+  }
   body {
-    @apply bg-background-base text-foreground antialiased;
-    font-feature-settings: "rlig" 1, "calt" 1;
-  }
-
-  /* Accessibility: Respect reduced motion preference */
-  @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
-    }
-  }
-}
-
-@layer utilities {
-  .text-balance {
-    text-wrap: balance;
-  }
-
-  /* Gradient text — now renders as solid warm cream */
-  .text-gradient {
-    color: hsl(var(--foreground));
-  }
-
-  /* Accent text — now renders as solid terracotta */
-  .text-gradient-accent {
-    color: hsl(var(--accent));
-  }
-
-  /* Focus ring per design system */
-  .focus-ring {
-    @apply focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background-base;
+    /* bg from the first deploy: the Mac Dock app captures the title bar colour once. */
+    @apply bg-bg text-ink;
   }
 }

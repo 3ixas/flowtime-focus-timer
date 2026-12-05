@@ -1,0 +1,86 @@
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
+
+# Flowtime: agent guide
+
+Flowtime is a Flowtime-technique timer for one person on iPhone (an installed Home Screen web app) and MacBook (the Safari Dock app), live at `flowtime.eliasb.dev`. This repository is mid-rebuild: the first version is tagged `v1-final`; nothing from it carries over except the lessons below.
+
+## Read before you work
+
+- **The ticket** you were given. Its acceptance criteria are the contract.
+- **[Spec: Flowtime clean-slate rebuild](https://github.com/3ixas/flowtime-focus-timer/issues/24).** Its Implementation and Testing Decisions govern every slice. The decision tickets it links win over its summary.
+- **[`GLOSSARY.md`](GLOSSARY.md).** Use its terms (Focus, Break, Session, Intention, Note, Alert, Check-in, Forgotten Focus, Correction) in code, copy, tests and commits, and avoid the words it lists under _Avoid_.
+- **[`DESIGN.md`](DESIGN.md).** The visual and interaction contract: tokens, type, screens, copy, the core-loop rules and their acceptance criteria. The prototypes and renders are in [`docs/design/`](docs/design/).
+- **[`docs/evidence/README.md`](docs/evidence/README.md)** when a ticket names an evidence item: record it there when the check runs.
+
+## Commands
+
+Node 26 (`.nvmrc`), the version Vercel runs.
+
+```bash
+npm ci
+npm run dev          # http://localhost:3000
+npm run type-check   # next typegen, then tsc
+npm run lint
+npm test             # Vitest, including the WCAG contrast test
+npm run build        # next build, then the JS budget check
+npm run test:e2e     # Playwright on WebKit against the build; run npm run build first
+```
+
+The first `test:e2e` on a machine needs `npx playwright install webkit`.
+
+## Gates
+
+A slice merges only with CI green and an independent review. CI runs every gate on each PR:
+
+- type check, lint, Vitest and build;
+- Playwright on WebKit (iPhone and Mac Safari), with axe at zero violations in light and dark on every screen and state;
+- the contrast test (`tests/contrast.test.ts`), which reads the colours from `src/app/globals.css` and checks text at 4.5:1 and control outlines at 3:1 on every ground, including the day light at and between its stops;
+- the timer route's JavaScript at or under 150 kB gzipped (`scripts/check-js-budget.ts`), failing `npm run build` above it.
+
+Vercel runs plain `next build` (`vercel.json`): its build adapter writes the prerendered HTML the budget check reads to a different place, and CI is the gate that blocks a merge.
+
+Later slices add the security tests against a local Supabase. Every new screen or state gets an axe pass in both schemes.
+
+Device proof runs on `flowtime.eliasb.dev` after merge, by Elias, at the four milestones in the spec. Preview URLs can't stand in: push subscriptions and passkeys are bound to the domain.
+
+## Conventions
+
+- **Branches:** `feature/…`, `fix/…`, `design/…`, `docs/…`, `chore/…` from `main`.
+- **Commits:** `type(scope): description`, with types `feat`, `fix`, `design`, `refactor`, `test`, `docs`, `chore`. No tool attribution lines.
+- **PRs** reference the ticket and show the proof for each acceptance criterion.
+- **Styling:** Tailwind utilities use the `DESIGN.md` token names (`bg-bg`, `bg-surface`, `text-ink`, `text-muted`, `border-control`, `font-timer`). The shadcn/ui names map onto the same tokens, but shadcn's `muted` is a surface while ours is secondary text: adapt any added component that uses `bg-muted`. Change a token's value only in `src/app/globals.css` and `DESIGN.md` together.
+- **Fonts:** Figtree for all interface text; Newsreader (`font-timer`) for the live timer number only. Every number uses tabular lining figures, set globally.
+- **External services:** each one (a Supabase project, Resend, Turnstile, VAPID keys) needs Elias's yes before it is created.
+
+## Lessons that still apply
+
+From the first version:
+
+- **Time is timestamps.** Store when things start and end and derive every duration from them; a repainting interval only redraws. Browsers throttle and suspend timers, so counting ticks drifts and a suspended page counts nothing.
+- **Local dates, not UTC.** `toISOString().split("T")[0]` shifts the day near midnight. Key days by the local date (`toLocaleDateString("en-CA")` gives `YYYY-MM-DD`).
+- **Safari plays audio only after a gesture.** Unlock the audio context on the first tap, and keep a fallback if the chime file fails to load.
+- **Ask for permission at a moment that explains it**, never on page load. Once denied, the browser won't ask again; the interface has to say how to turn it back on.
+- **Never block zoom.** No `user-scalable=no` or `maximum-scale` in the viewport.
+- **Icon-only buttons need an accessible name**, and decorative icons get `aria-hidden="true"`.
+- **CSV export:** quote fields containing commas, quotes or newlines, and double any quote inside a field.
+
+From the rebuild:
+
+- **The framework is most of the budget.** An empty page with Next.js 16.5 and React 19 is about 137 kB of the timer route's 150 kB. Check `npm run build`'s budget line when adding any client dependency, and keep server-only libraries out of the timer route.
+- **`next dev` rewrites the Next.js block at the top of this file.** Keep it committed as written.
