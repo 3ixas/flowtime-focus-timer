@@ -246,6 +246,14 @@ function scriptedStore(script: {
       }
       return store.commit(basis, sessions);
     },
+    async saveSettings(settings) {
+      await wait(script.write);
+      if (failWrites > 0) {
+        failWrites -= 1;
+        throw new Error("write failed");
+      }
+      return store.saveSettings(settings);
+    },
   };
 }
 
@@ -527,5 +535,364 @@ describe("reading the local store", () => {
     await vi.advanceTimersByTimeAsync(TICK_MS);
     expect(controller.getSnapshot()).toMatchObject({ stage: "in", label: "focus", labelOut: false });
     expect(controller.getSnapshot().shown.kind).toBe("focus");
+  });
+});
+
+describe("start screen", () => {
+  it("starts Focus with the typed Intention, and shows today's total after", async () => {
+    const { controller, state } = await ready();
+    expect(state()).toMatchObject({ kind: "start", todayMs: null, breakRatio: 5 });
+    expect(controller.press("primary", { intention: " Draft the review " })).toBe(true);
+    expect(state()).toMatchObject({ kind: "focus" });
+    await pause(controller);
+    await vi.advanceTimersByTimeAsync(47 * MINUTE);
+    controller.press("primary"); // Take a break
+    await pause(controller);
+    controller.press("quiet"); // End session
+    await settle(controller);
+    expect(state()).toMatchObject({ kind: "start", todayMs: 47 * MINUTE + TAP_GUARD_MS });
+    const [session] = await openLocalStore().loadSessions();
+    expect(session.intention).toBe("Draft the review");
+  });
+
+  it("saves the Break ratio, uses it for the next Focus, and keeps it after a reopen", async () => {
+    const first = await ready();
+    first.controller.setBreakRatio(3);
+    expect(first.state()).toMatchObject({ kind: "start", breakRatio: 3 });
+    await settle(first.controller);
+    first.controller.stop();
+
+    const second = await ready();
+    expect(second.state()).toMatchObject({ kind: "start", breakRatio: 3 });
+    second.controller.press("primary");
+    await pause(second.controller);
+    await vi.advanceTimersByTimeAsync(30 * MINUTE);
+    second.controller.press("primary");
+    expect(second.state()).toMatchObject({ kind: "breakOffer", breakMs: 11 * MINUTE });
+  });
+
+  it("retries a Break ratio that failed to save, and says so meanwhile", async () => {
+    const { controller, state } = open(scriptedStore({ write: 100, failWrites: 1 }));
+    await settle(controller);
+    controller.setBreakRatio(6);
+    await vi.advanceTimersByTimeAsync(100);
+    await drain();
+    expect(controller.getSnapshot().unsaved).toBe(true);
+    expect(state()).toMatchObject({ breakRatio: 6 });
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 100);
+    await drain();
+    expect(controller.getSnapshot().unsaved).toBe(false);
+    expect((await openLocalStore().loadSettings()).breakRatio).toBe(6);
+  });
+
+  it("shows a Break ratio chosen in another window once this one is back in view", async () => {
+    const here = await ready();
+    const other = await ready();
+    other.controller.setBreakRatio(4);
+    await settle(other.controller);
+    // Coming back to this window reads the store again.
+    here.controller.stop();
+    here.controller.start();
+    await settle(here.controller);
+    expect(here.state()).toMatchObject({ kind: "start", breakRatio: 4 });
+  });
+
+  it("holds taps on both slots after a sheet appears or goes", async () => {
+    const { controller, state } = await ready();
+    controller.holdTaps();
+    controller.press("primary");
+    expect(state().kind).toBe("start");
+    await vi.advanceTimersByTimeAsync(TAP_GUARD_MS);
+    controller.press("primary");
+    expect(state().kind).toBe("focus");
+  });
+});
+
+describe("Undo", () => {
+  it("returns to the same Focus within 5 seconds, then is gone", async () => {
+    const { controller, state } = await ready();
+    controller.press("primary");
+    await pause(controller);
+    await vi.advanceTimersByTimeAsync(20 * MINUTE);
+    controller.press("primary"); // Take a break
+    expect(state()).toMatchObject({ kind: "breakOffer", undoable: true });
+    await vi.advanceTimersByTimeAsync(LABEL_FADE_MS);
+    expect(controller.getSnapshot().quiet).toBe("endSession");
+    await vi.advanceTimersByTimeAsync(4 * SECOND - LABEL_FADE_MS);
+    expect(controller.undo()).toBe(true);
+    expect(state()).toMatchObject({ kind: "focus", focusStart: T0 });
+    await settle(controller);
+    const [session] = await openLocalStore().loadSessions();
+    expect(session).toMatchObject({ focusEnd: null, focusStart: new Date(T0).toISOString() });
+
+    await pause(controller);
+    controller.press("primary"); // Take a break again
+    await vi.advanceTimersByTimeAsync(5 * SECOND + TICK_MS);
+    expect(state()).toMatchObject({ kind: "breakOffer", undoable: false });
+    expect(controller.undo()).toBe(false);
+  });
+
+  it("hides the Undo line on screen when its 5 seconds run out", async () => {
+    const { controller } = await ready();
+    controller.press("primary");
+    await pause(controller);
+    await vi.advanceTimersByTimeAsync(20 * MINUTE);
+    controller.press("primary");
+    await pause(controller);
+    expect(controller.getSnapshot().shown).toMatchObject({ kind: "breakOffer", undoable: true });
+    await vi.advanceTimersByTimeAsync(5 * SECOND - TAP_GUARD_MS + TICK_MS);
+    expect(controller.getSnapshot().shown).toMatchObject({ kind: "breakOffer", undoable: false });
+  });
+
+  it("can't bring back a Focus another window has already moved on from", async () => {
+    const here = await ready();
+    here.controller.press("primary");
+    await pause(here.controller);
+    await vi.advanceTimersByTimeAsync(20 * MINUTE);
+    here.controller.press("primary"); // Take a break
+    await settle(here.controller);
+    const other = await ready();
+    other.controller.press("primary"); // Start break there
+    await settle(other.controller);
+    here.controller.undo(); // stale: refused, then the Break is read back
+    await settle(here.controller);
+    expect(here.state().kind).toBe("break");
+    const [session] = await openLocalStore().loadSessions();
+    expect(session.focusEnd).not.toBeNull();
+  });
+});
+
+describe("a Focus under one minute", () => {
+  it("offers Discard in the quiet slot, which removes it", async () => {
+    const { controller, state } = await ready();
+    controller.press("primary");
+    await pause(controller);
+    controller.press("primary"); // Take a break under a minute in
+    await pause(controller);
+    expect(controller.getSnapshot()).toMatchObject({ quiet: "discard", label: "breakOffer" });
+    controller.press("quiet");
+    await settle(controller);
+    expect(state()).toMatchObject({ kind: "start", todayMs: null });
+    const [session] = await openLocalStore().loadSessions();
+    expect(session.deletedAt).not.toBeNull();
+  });
+});
+
+describe("Intention during Focus", () => {
+  it("adds and edits it in place, without moving the Focus", async () => {
+    const { controller, state } = await ready();
+    controller.press("primary");
+    await pause(controller);
+    controller.setIntention("Read the spec");
+    expect(controller.getSnapshot().shown).toMatchObject({
+      kind: "focus",
+      session: { intention: "Read the spec" },
+    });
+    await settle(controller);
+    controller.setIntention("Read the spec again");
+    await settle(controller);
+    expect(state()).toMatchObject({ kind: "focus", focusStart: T0 });
+    const [session] = await openLocalStore().loadSessions();
+    expect(session).toMatchObject({ intention: "Read the spec again", focusEnd: null });
+  });
+
+  it("is saved when the clock is set back before the Focus started", async () => {
+    const { controller } = await ready();
+    controller.press("primary");
+    await pause(controller);
+    await settle(controller);
+    vi.setSystemTime(T0 - HOUR);
+    controller.setIntention("Read the spec");
+    await settle(controller);
+    const [session] = await openLocalStore().loadSessions();
+    expect(session.intention).toBe("Read the spec");
+  });
+
+  it("isn't lost when its save fails once", async () => {
+    const { controller } = open(scriptedStore({ failWrites: 0 }));
+    await settle(controller);
+    controller.press("primary");
+    await settle(controller);
+    await pause(controller);
+    const failing = scriptedStore({ write: 100, failWrites: 1 });
+    controller.stop();
+    const reopened = open(failing);
+    await settle(reopened.controller);
+    reopened.controller.setIntention("Plan the week");
+    await vi.advanceTimersByTimeAsync(100);
+    await drain();
+    expect(reopened.controller.getSnapshot().unsaved).toBe(true);
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 100);
+    await drain();
+    expect(reopened.controller.getSnapshot().unsaved).toBe(false);
+    expect((await openLocalStore().loadSessions())[0].intention).toBe("Plan the week");
+  });
+});
+
+describe("two windows on one Session", () => {
+  it("keeps an Intention set in one window when a stale one ends the Focus", async () => {
+    const here = await ready();
+    here.controller.press("primary"); // Start Focus
+    await settle(here.controller);
+    const other = await ready(); // reads the Focus before it has an Intention
+    await pause(here.controller);
+    here.controller.setIntention("Read the spec");
+    await settle(here.controller);
+    await pause(other.controller);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    other.controller.press("primary"); // Take a break from its older copy
+    await settle(other.controller);
+    const [session] = await openLocalStore().loadSessions();
+    expect(session.focusEnd).not.toBeNull();
+    expect(session.intention).toBe("Read the spec");
+  });
+
+  it("saves the Intention edited last, with the clock set back, from a stale window", async () => {
+    const here = await ready();
+    here.controller.press("primary"); // Start Focus
+    await settle(here.controller);
+    const other = await ready(); // reads the Focus before any Intention
+    await pause(here.controller);
+    await pause(other.controller);
+    vi.setSystemTime(T0 - HOUR);
+    here.controller.setIntention("Read the spec");
+    await settle(here.controller);
+    here.controller.setIntention("Read it again");
+    await settle(here.controller);
+    other.controller.setIntention("Write the summary"); // from its older copy
+    await settle(other.controller);
+    const [session] = await openLocalStore().loadSessions();
+    expect(session.intention).toBe("Write the summary");
+  });
+});
+
+describe("an Intention saved in a stale window after another took a break", () => {
+  it("is kept on the Break offer, which both windows then show", async () => {
+    const here = await ready();
+    here.controller.press("primary"); // Start Focus
+    await settle(here.controller);
+    const other = await ready();
+    await pause(here.controller);
+    await pause(other.controller);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    here.controller.press("primary"); // Take a break
+    await settle(here.controller);
+    other.controller.setIntention("Read the spec"); // still showing the Focus
+    await settle(other.controller);
+    const [session] = await openLocalStore().loadSessions();
+    expect(session.focusEnd).not.toBeNull();
+    expect(session.intention).toBe("Read the spec");
+    expect(other.state()).toMatchObject({
+      kind: "breakOffer",
+      session: { intention: "Read the spec" },
+    });
+    // The window that took the break hasn't re-read: Undo brings the Intention back.
+    expect(here.controller.undo()).toBe(true);
+    await settle(here.controller);
+    expect(here.state()).toMatchObject({ kind: "focus", session: { intention: "Read the spec" } });
+  });
+});
+
+describe("Undo and the wall clock", () => {
+  it("doesn't come back when the clock is set back into its 5 seconds", async () => {
+    const { controller, state } = await ready();
+    controller.press("primary");
+    await pause(controller);
+    await vi.advanceTimersByTimeAsync(20 * MINUTE);
+    controller.press("primary"); // Take a break
+    const focusEnd = Date.now();
+    await vi.advanceTimersByTimeAsync(6 * SECOND);
+    expect(state()).toMatchObject({ kind: "breakOffer", undoable: false });
+    vi.setSystemTime(focusEnd + 2 * SECOND); // the wall clock only
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(state()).toMatchObject({ kind: "breakOffer", undoable: false });
+    expect(controller.undo()).toBe(false);
+  });
+});
+
+describe("Undo at the moment of the tap", () => {
+  it("is refused once its 5 seconds have run out, even before a repaint", async () => {
+    const { controller, state } = await ready();
+    controller.press("primary");
+    await pause(controller);
+    await vi.advanceTimersByTimeAsync(20 * MINUTE);
+    controller.press("primary"); // Take a break
+    const focusEnd = Date.now();
+    await vi.advanceTimersByTimeAsync(TICK_MS); // seen, with Undo offered
+    expect(state()).toMatchObject({ kind: "breakOffer", undoable: true });
+    // Six seconds pass on the monotonic clock with no repaint, and the wall
+    // clock is set back to two seconds after the end.
+    controller.stop();
+    vi.advanceTimersByTime(6 * SECOND);
+    vi.setSystemTime(focusEnd + 2 * SECOND);
+    expect(controller.undo()).toBe(false);
+  });
+});
+
+describe("a clock set back between phases", () => {
+  it("still ends the Focus, and keeps the Intention", async () => {
+    const { controller, state } = await ready();
+    controller.press("primary");
+    await pause(controller);
+    controller.setIntention("Read the spec");
+    await settle(controller);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    vi.setSystemTime(Date.now() - HOUR);
+    controller.press("primary"); // Take a break, stamped an hour earlier
+    await settle(controller);
+    expect(state().kind).toBe("breakOffer");
+    const [session] = await openLocalStore().loadSessions();
+    expect(session.focusEnd).not.toBeNull();
+    expect(session.intention).toBe("Read the spec");
+  });
+});
+
+describe("Undo after the clock is set back before the start", () => {
+  it("is offered on the new Break offer and takes the tap", async () => {
+    const { controller, state } = await ready();
+    controller.press("primary");
+    await pause(controller);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    vi.setSystemTime(T0 - 50 * MINUTE);
+    controller.press("primary"); // Take a break
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(state()).toMatchObject({ kind: "breakOffer", undoable: true });
+    expect(controller.undo()).toBe(true);
+    expect(state()).toMatchObject({ kind: "focus", focusStart: T0 });
+  });
+});
+
+describe("a second Take a break after Undo, with the clock still set back", () => {
+  it("offers Undo again for its own 5 seconds", async () => {
+    const { controller, state } = await ready();
+    controller.press("primary");
+    await pause(controller);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    vi.setSystemTime(T0 - 50 * MINUTE); // before the start
+    controller.press("primary"); // Take a break
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(controller.undo()).toBe(true);
+    await vi.advanceTimersByTimeAsync(10 * SECOND); // still before the start
+    controller.press("primary"); // Take a break again: same clamped end
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(state()).toMatchObject({ kind: "breakOffer", undoable: true });
+    expect(controller.undo()).toBe(true);
+  });
+
+  it("offers Undo again when the clock is set back to the first tap exactly", async () => {
+    const { controller, state } = await ready();
+    controller.press("primary");
+    await pause(controller);
+    await vi.advanceTimersByTimeAsync(20 * MINUTE);
+    controller.press("primary"); // Take a break
+    const firstTap = Date.now();
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(controller.undo()).toBe(true);
+    await vi.advanceTimersByTimeAsync(10 * SECOND);
+    vi.setSystemTime(firstTap); // both offers now end at the same moment
+    controller.press("primary"); // Take a break again
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(state()).toMatchObject({ kind: "breakOffer", undoable: true });
+    expect(controller.undo()).toBe(true);
   });
 });

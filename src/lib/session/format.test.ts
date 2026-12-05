@@ -19,6 +19,8 @@ describe("format", () => {
   it("writes lengths in words", () => {
     expect(durationText(47 * 60_000)).toBe("47 min");
     expect(durationText(65 * 60_000)).toBe("1 h 05 min");
+    expect(durationText(20_000)).toBe("Under 1 min");
+    expect(durationText(0)).toBe("0 min");
   });
 
   it("writes local clock times on the 24-hour clock", () => {

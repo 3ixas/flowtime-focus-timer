@@ -4,12 +4,15 @@
 // `now`, so a throttled or suspended page shows the right time on its next tick.
 
 import {
-  ACTIONS,
+  actionsFor,
   applyAction,
   currentSession,
   deriveState,
   DEFAULT_SETTINGS,
+  setIntention,
   settleBreak,
+  type Action,
+  type BreakRatio,
   type Session,
   type Settings,
   type TimerKind,
@@ -47,6 +50,8 @@ export interface TimerSnapshot {
   stage: "in" | "out" | "enter";
   /** The state whose primary action labels the button. */
   label: TimerKind;
+  /** The quiet slot's action, changing with the label. */
+  quiet: Action | null;
   labelOut: boolean;
   /** Read out once by a polite live region when the state changes. */
   announcement: string;
@@ -69,7 +74,12 @@ export interface TimerDeps {
   isVisible?: () => boolean;
 }
 
-const START: TimerState = { kind: "start" };
+const START: TimerState = { kind: "start", todayMs: null, breakRatio: DEFAULT_SETTINGS.breakRatio };
+
+/** The button's label and the quiet slot's action for a state. */
+function labels(state: TimerState): Pick<TimerSnapshot, "label" | "quiet"> {
+  return { label: state.kind, quiet: actionsFor(state).quiet };
+}
 
 function announce(state: TimerState): string {
   switch (state.kind) {
@@ -90,15 +100,23 @@ function announce(state: TimerState): string {
 function viewKey(state: TimerState): string {
   switch (state.kind) {
     case "focus":
-      return `focus ${timerText(state.elapsedMs)} ${clockTime(state.focusStart)}`;
+      return `focus ${timerText(state.elapsedMs)} ${clockTime(state.focusStart)} ${state.session.intention ?? ""}`;
     case "breakOffer":
-      return `offer ${durationText(state.focusMs)} ${durationText(state.breakMs)} ${clockTime(state.breakUntil)}`;
+      return [
+        "offer",
+        durationText(state.focusMs),
+        durationText(state.breakMs),
+        clockTime(state.breakUntil),
+        clockTime(state.focusEnd),
+        state.undoable,
+        state.discardable,
+      ].join(" ");
     case "break":
       return `break ${countdownText(state.remainingMs)} ${clockTime(state.breakPlannedEnd)}`;
     case "breakEnded":
       return `ended ${clockTime(state.breakEndedAt)} ${durationText(state.focusMs)}`;
     case "start":
-      return "start";
+      return `start ${state.todayMs === null ? "" : durationText(state.todayMs)} ${state.breakRatio}`;
   }
 }
 
@@ -120,16 +138,22 @@ export class TimerController {
     shown: START,
     stage: "in",
     label: "start",
+    quiet: null,
     labelOut: false,
     announcement: "",
   };
   private listeners = new Set<() => void>();
+  /**
+   * When Undo stops for the Break offer shown, on the monotonic clock, so a
+   * wall clock set back can't bring an expired Undo back.
+   */
+  private undoEnds: { key: string; at: number } | null = null;
   private guardUntil = -Infinity;
   private saving: Promise<void> = Promise.resolve();
   private writes = 0;
   /** Writes not yet in the local store, including any being retried. */
   private pendingWrites = 0;
-  /** A write was refused for another window's change; the re-read hasn't landed. */
+  /** The store holds another window's change over a write; the re-read hasn't landed. */
   private reconciling = false;
   /**
    * Nothing is shown, and no tap is taken, until the local store has been read
@@ -209,7 +233,7 @@ export class TimerController {
     // A cross-fade cut short must not leave the stage faded out.
     const { state, stage, labelOut } = this.snapshot;
     if (stage !== "in" || labelOut) {
-      this.emit({ ...this.snapshot, shown: state, stage: "in", label: state.kind, labelOut: false });
+      this.emit({ ...this.snapshot, shown: state, stage: "in", ...labels(state), labelOut: false });
     }
     this.settleUnsaved();
   }
@@ -223,15 +247,63 @@ export class TimerController {
     this.chime.unlock();
   }
 
-  press(slot: Slot) {
-    if (!this.snapshot.ready || this.monotonic() < this.guardUntil) return;
-    const action = ACTIONS[this.snapshot.state.kind][slot];
-    if (!action) return;
+  /**
+   * Taps the action slot or the quiet slot. On the start screen, `intention`
+   * is what was typed in its field. Returns whether the tap did anything.
+   */
+  press(slot: Slot, options: { intention?: string } = {}): boolean {
+    if (!this.snapshot.ready || this.monotonic() < this.guardUntil) return false;
+    const action = actionsFor(this.snapshot.state)[slot];
+    if (!action) return false;
     if (action === "startBreak") this.chime.unlock();
-    const writes = applyAction(action, this.sessions, this.settings, this.now(), this.newId);
-    if (!writes) return;
+    return this.perform(action, options);
+  }
+
+  /** Undo on the Break offer: back to the same Focus. */
+  undo(): boolean {
+    if (!this.snapshot.ready) return false;
+    // Checked afresh at the tap: the screen may not have repainted since Undo ran out.
+    const now = this.now();
+    const state = this.limitUndo(deriveState(this.sessions, this.settings, now), now);
+    if (!actionsFor(state).other.includes("undo")) return false;
+    return this.perform("undo");
+  }
+
+  /** Adds, edits or clears the running Focus's Intention. */
+  setIntention(text: string) {
+    if (!this.snapshot.ready) return;
+    const write = setIntention(this.sessions, text, this.now());
+    if (!write) return;
+    this.write([write]);
+    this.refresh();
+  }
+
+  /** Sets the Break ratio for every Focus that ends from now on. */
+  setBreakRatio(breakRatio: BreakRatio) {
+    if (!this.snapshot.ready || breakRatio === this.settings.breakRatio) return;
+    const settings = { ...this.settings, breakRatio };
+    this.settings = settings;
+    this.enqueue(async () => {
+      await this.store.saveSettings(settings);
+      return true;
+    });
+    this.refresh();
+  }
+
+  /** Both slots ignore taps for a moment: a sheet has just appeared or gone. */
+  holdTaps() {
+    this.guardUntil = Math.max(this.guardUntil, this.monotonic() + TAP_GUARD_MS);
+  }
+
+  private perform(action: Action, options: { intention?: string } = {}): boolean {
+    const writes = applyAction(action, this.sessions, this.settings, this.now(), this.newId, options);
+    if (!writes) return false;
+    // A Take a break tapped here is a new offer with its own 5 seconds, even
+    // when a clock set back gives it the same end as an earlier one.
+    if (action === "takeBreak") this.undoEnds = null;
     this.write(writes);
     this.refresh();
+    return true;
   }
 
   /** Reads the local store. A request made during a read reads again after it. */
@@ -303,10 +375,18 @@ export class TimerController {
   }
 
   private write(writes: Session[]) {
-    this.writes += 1;
-    this.pendingWrites += 1;
     const basis = currentSession(this.sessions);
     this.sessions = mergeSessions(this.sessions, writes);
+    this.enqueue(() => this.store.commit(basis, writes));
+  }
+
+  /**
+   * Queues a change to the local store. `run` resolves to whether it was
+   * written: false when another window's change came first.
+   */
+  private enqueue(run: () => Promise<boolean>) {
+    this.writes += 1;
+    this.pendingWrites += 1;
     const generation = this.generation;
     // A failed write is retried until it lands. Later writes queue behind it,
     // so a tap that depends on it (Take a break after Start Focus) never
@@ -314,16 +394,16 @@ export class TimerController {
     const attempt = async (): Promise<void> => {
       let committed: boolean;
       try {
-        committed = await this.store.commit(basis, writes);
+        committed = await run();
       } catch (error) {
-        console.error("Couldn't save the Session", error);
+        console.error("Couldn't save the change", error);
         if (!this.snapshot.unsaved) this.emit({ ...this.snapshot, unsaved: true });
         await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
         return attempt();
       }
       this.pendingWrites -= 1;
       if (!committed) {
-        // Another window changed the Session first: show what it stored.
+        // Another window changed the Session first: show what is stored.
         this.reconciling = true;
         if (generation === this.generation) void this.reload();
       }
@@ -337,7 +417,7 @@ export class TimerController {
     if (!this.loaded) return;
     const now = this.now();
     const previous = this.snapshot;
-    let state = deriveState(this.sessions, this.settings, now);
+    let state = this.limitUndo(deriveState(this.sessions, this.settings, now), now);
 
     // A Break that has run out is recorded with its planned end.
     if (state.kind === "breakEnded" && state.session.breakEnd === null) {
@@ -349,7 +429,7 @@ export class TimerController {
     }
 
     if (!previous.ready) {
-      this.emit({ ...previous, ready: true, failed: false, state, shown: state, label: state.kind });
+      this.emit({ ...previous, ready: true, failed: false, state, shown: state, ...labels(state) });
       return;
     }
 
@@ -370,7 +450,12 @@ export class TimerController {
       // A correction that looks the same: keep it, so a later tick doesn't
       // mistake the passing time for another window's change.
       if (recordKey(state) !== recordKey(previous.state)) {
-        this.emit({ ...previous, state, shown: previous.stage === "out" ? previous.shown : state });
+        this.emit({
+          ...previous,
+          state,
+          shown: previous.stage === "out" ? previous.shown : state,
+          ...(previous.labelOut ? {} : labels(state)),
+        });
       }
       return;
     }
@@ -378,10 +463,26 @@ export class TimerController {
       ...previous,
       state,
       shown: previous.stage === "out" ? previous.shown : state,
+      ...(previous.labelOut ? {} : labels(state)),
       // Another window's change corrected the screen in place: say so again.
       announcement:
         recordKey(state) === recordKey(previous.state) ? previous.announcement : announce(state),
     });
+  }
+
+  /** Undo ends 5 seconds after the Focus did, measured on the monotonic clock once seen. */
+  private limitUndo(state: TimerState, now: number): TimerState {
+    if (state.kind !== "breakOffer") return state;
+    // Each Take a break is its own offer, even when a clock set back gives
+    // two of them the same clamped end: key by when it was tapped.
+    const key = `${state.session.id} ${state.undoUntil}`;
+    if (this.undoEnds?.key !== key) {
+      const left = state.undoable ? state.undoUntil - now : -Infinity;
+      this.undoEnds = { key, at: this.monotonic() + left };
+    }
+    return state.undoable && this.monotonic() >= this.undoEnds.at
+      ? { ...state, undoable: false }
+      : state;
   }
 
   /** The in-place cross-fade: the stage fades out, swaps, then fades in. */
@@ -399,7 +500,7 @@ export class TimerController {
     });
     this.timers.push(
       setTimeout(() => {
-        this.emit({ ...this.snapshot, label: this.snapshot.state.kind, labelOut: false });
+        this.emit({ ...this.snapshot, ...labels(this.snapshot.state), labelOut: false });
       }, LABEL_FADE_MS),
       setTimeout(() => {
         this.emit({ ...this.snapshot, shown: this.snapshot.state, stage: "enter" });

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  actionsFor,
   applyAction,
+  focusTodayMs,
+  keptStored,
+  mergeSession,
+  rebaseEdit,
+  setIntention,
+  UNDO_MS,
   breakLengthMs,
   DEFAULT_SETTINGS,
   deriveState,
@@ -37,13 +44,16 @@ function device(settings: Settings = DEFAULT_SETTINGS) {
     },
     state: () => deriveState(sessions(), settings, now),
     sessions,
-    act(action: Action) {
-      const writes = applyAction(action, sessions(), settings, now, () => `s${++ids}`);
+    act(action: Action, options?: { intention?: string }) {
+      const writes = applyAction(action, sessions(), settings, now, () => `s${++ids}`, options);
       if (!writes) throw new Error(`${action} not allowed in ${deriveState(sessions(), settings, now).kind}`);
       const byId = new Map(sessions().map((s) => [s.id, s]));
       for (const write of writes) byId.set(write.id, write);
       stored = [...byId.values()].map((s) => JSON.stringify(s));
       return writes;
+    },
+    write(session: Session) {
+      stored = sessions().map((s) => JSON.stringify(s.id === session.id ? session : s));
     },
     settle() {
       const settled = settleBreak(sessions(), now);
@@ -86,7 +96,7 @@ describe("Break length", () => {
 describe("the core loop", () => {
   it("goes Start Focus → Take a break → Start break → Break ended → End session", () => {
     const d = device();
-    expect(d.state()).toEqual({ kind: "start" });
+    expect(d.state()).toMatchObject({ kind: "start" });
 
     d.act("startFocus");
     d.advance(47 * MINUTE + 12 * SECOND);
@@ -115,7 +125,7 @@ describe("the core loop", () => {
 
     d.advance(3 * MINUTE);
     d.act("endSession");
-    expect(d.state()).toEqual({ kind: "start" });
+    expect(d.state()).toMatchObject({ kind: "start" });
 
     const [session] = d.sessions();
     expect(session).toMatchObject({
@@ -155,7 +165,7 @@ describe("the core loop", () => {
     d.advance(20 * MINUTE);
     d.act("takeBreak");
     d.act("endSession");
-    expect(d.state()).toEqual({ kind: "start" });
+    expect(d.state()).toMatchObject({ kind: "start" });
     expect(d.sessions()[0]).toMatchObject({ breakStart: null, breakEnd: null });
   });
 
@@ -183,6 +193,7 @@ describe("the core loop", () => {
     expect(allowed("takeBreak")).toBe(true);
     expect(allowed("startBreak")).toBe(false);
     expect(allowed("endSession")).toBe(false);
+    d.advance(10 * MINUTE);
     d.act("takeBreak");
     expect(allowed("startBreak")).toBe(true);
     expect(allowed("endSession")).toBe(true);
@@ -315,6 +326,271 @@ describe("the current Session", () => {
     d.act("endSession");
     const [ended] = d.sessions();
     const deleted: Session = { ...ended, id: "gone", endedAt: null, deletedAt: new Date(d.now).toISOString() };
-    expect(deriveState([ended, deleted], DEFAULT_SETTINGS, d.now)).toEqual({ kind: "start" });
+    expect(deriveState([ended, deleted], DEFAULT_SETTINGS, d.now)).toMatchObject({ kind: "start" });
+  });
+});
+
+describe("Undo", () => {
+  it("returns to the same Focus with its start unchanged for 5 seconds after it ends", () => {
+    const d = device();
+    d.act("startFocus");
+    const start = d.sessions()[0].focusStart;
+    d.advance(40 * MINUTE);
+    d.act("takeBreak");
+    expect(d.state()).toMatchObject({ kind: "breakOffer", undoable: true });
+    d.advance(UNDO_MS - 1);
+    d.act("undo");
+    const [session] = d.sessions();
+    expect(session).toMatchObject({ focusStart: start, focusEnd: null, endedAt: null });
+    expect(d.sessions()).toHaveLength(1);
+    d.advance(5 * MINUTE);
+    // The time between ending and Undo is part of the Focus: it never stopped.
+    expect(d.state()).toMatchObject({ kind: "focus", elapsedMs: 45 * MINUTE + UNDO_MS - 1 });
+  });
+
+  it("is gone after 5 seconds, and when the clock is set back before the end", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(40 * MINUTE);
+    d.act("takeBreak");
+    d.advance(UNDO_MS);
+    expect(d.state()).toMatchObject({ kind: "breakOffer", undoable: false });
+    expect(() => d.act("undo")).toThrow();
+
+    d.setClock(T0 + 30 * MINUTE);
+    expect(d.state()).toMatchObject({ kind: "breakOffer", undoable: false });
+  });
+
+  it("is only offered on the Break offer", () => {
+    const d = device();
+    expect(actionsFor(d.state()).other).toEqual([]);
+    d.act("startFocus");
+    expect(() => d.act("undo")).toThrow();
+    d.advance(10 * MINUTE);
+    d.act("takeBreak");
+    d.act("startBreak");
+    expect(() => d.act("undo")).toThrow();
+  });
+});
+
+describe("Undo after the clock is set back before the Focus started", () => {
+  it("is still offered for 5 seconds from the tap", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(10 * MINUTE);
+    d.setClock(T0 - 50 * MINUTE); // before the start
+    d.act("takeBreak");
+    const [session] = d.sessions();
+    expect(session.focusEnd).toBe(session.focusStart); // clamped: no negative Focus
+    expect(d.state()).toMatchObject({ kind: "breakOffer", undoable: true });
+    d.advance(UNDO_MS);
+    expect(d.state()).toMatchObject({ kind: "breakOffer", undoable: false });
+  });
+});
+
+describe("a Focus under one minute", () => {
+  it("is offered for discard in the quiet slot instead of End session", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(59 * SECOND);
+    d.act("takeBreak");
+    expect(d.state()).toMatchObject({ kind: "breakOffer", discardable: true });
+    expect(actionsFor(d.state()).quiet).toBe("discard");
+    expect(() => d.act("endSession")).toThrow();
+
+    d.act("discard");
+    const [session] = d.sessions();
+    expect(session.deletedAt).toBe(new Date(d.now).toISOString());
+    expect(session.updatedAt.deletedAt).toBe(session.deletedAt);
+    expect(d.state()).toMatchObject({ kind: "start", todayMs: null });
+  });
+
+  it("isn't offered from a minute on", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(MINUTE);
+    d.act("takeBreak");
+    expect(d.state()).toMatchObject({ kind: "breakOffer", discardable: false });
+    expect(actionsFor(d.state()).quiet).toBe("endSession");
+    expect(() => d.act("discard")).toThrow();
+  });
+});
+
+describe("the Intention", () => {
+  it("is kept from the start screen, trimmed, and left out when empty", () => {
+    const d = device();
+    d.act("startFocus", { intention: "  Draft the quarterly review  " });
+    expect(d.sessions()[0].intention).toBe("Draft the quarterly review");
+
+    const empty = device();
+    empty.act("startFocus", { intention: "   " });
+    expect(empty.sessions()[0].intention).toBeNull();
+  });
+
+  it("can be added or edited during Focus, and cleared", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(5 * MINUTE);
+    const added = setIntention(d.sessions(), "Read the spec", d.now);
+    expect(added).toMatchObject({ intention: "Read the spec", focusEnd: null });
+    expect(added!.updatedAt.intention).toBe(new Date(d.now).toISOString());
+    d.write(added!);
+    expect(setIntention(d.sessions(), " Read the spec ", d.now)).toBeNull();
+    expect(setIntention(d.sessions(), "", d.now)).toMatchObject({ intention: null });
+    expect(d.sessions()[0].focusStart).toBe(new Date(T0).toISOString());
+  });
+
+  it("keeps an edit made after the clock is set back before its last one", () => {
+    const d = device();
+    d.act("startFocus", { intention: "Read the spec" });
+    d.advance(5 * MINUTE);
+    const stored = d.sessions()[0];
+    const edited = setIntention(d.sessions(), "Write the summary", T0 - HOUR)!;
+    expect(mergeSession(stored, edited).intention).toBe("Write the summary");
+    const cleared = setIntention([mergeSession(stored, edited)], "", T0 - 2 * HOUR)!;
+    expect(mergeSession(mergeSession(stored, edited), cleared).intention).toBeNull();
+  });
+
+  it("can't be set outside a running Focus", () => {
+    const d = device();
+    expect(setIntention(d.sessions(), "x", d.now)).toBeNull();
+    d.act("startFocus");
+    d.advance(MINUTE);
+    d.act("takeBreak");
+    expect(setIntention(d.sessions(), "x", d.now)).toBeNull();
+  });
+
+  it("is capped at 200 characters", () => {
+    const d = device();
+    d.act("startFocus", { intention: "a".repeat(300) });
+    expect(d.sessions()[0].intention).toHaveLength(200);
+  });
+});
+
+describe("today's Focus", () => {
+  it("adds up every ended Focus that started today, local time", () => {
+    const d = device();
+    expect(d.state()).toMatchObject({ kind: "start", todayMs: null, breakRatio: 5 });
+    d.act("startFocus");
+    d.advance(47 * MINUTE);
+    d.act("takeBreak");
+    d.act("endSession");
+    d.act("startFocus");
+    d.advance(HOUR);
+    d.act("takeBreak");
+    d.act("endSession");
+    expect(d.state()).toMatchObject({ kind: "start", todayMs: HOUR + 47 * MINUTE });
+  });
+
+  it("leaves out yesterday, a running Focus and discarded Sessions", () => {
+    const d = device();
+    d.setClock(new Date(2026, 11, 4, 23, 30).getTime());
+    d.act("startFocus");
+    d.advance(50 * MINUTE); // into the 5th, but it belongs to the 4th
+    d.act("takeBreak");
+    d.act("endSession");
+    expect(focusTodayMs(d.sessions(), d.now)).toBeNull();
+    d.act("startFocus");
+    expect(focusTodayMs(d.sessions(), d.now + HOUR)).toBeNull();
+    d.advance(30 * SECOND);
+    d.act("takeBreak");
+    d.act("discard");
+    expect(focusTodayMs(d.sessions(), d.now)).toBeNull();
+  });
+});
+
+describe("merging a write with the stored Session", () => {
+  it("keeps each field from whichever side edited it last", () => {
+    const d = device();
+    d.act("startFocus");
+    const [older] = d.sessions();
+    d.advance(MINUTE);
+    const named = setIntention(d.sessions(), "Read the spec", d.now)!;
+    d.advance(MINUTE);
+    // A stale copy ends the Focus without having seen the Intention.
+    const ended = applyAction("takeBreak", [older], DEFAULT_SETTINGS, d.now, () => "x")![0];
+    const merged = mergeSession(named, ended);
+    expect(merged).toMatchObject({ intention: "Read the spec", focusEnd: ended.focusEnd });
+    expect(merged.updatedAt.intention).toBe(named.updatedAt.intention);
+
+    // A later clear wins over the older Intention.
+    d.advance(MINUTE);
+    const cleared = setIntention([named], "", d.now)!;
+    expect(mergeSession(named, cleared).intention).toBeNull();
+  });
+
+  it("keeps the write's phase even when a clock set back makes it look older", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(10 * MINUTE);
+    const [stored] = d.sessions();
+    const named = setIntention([stored], "Read the spec", d.now)!;
+    d.setClock(d.now - HOUR); // the clock is set back
+    d.advance(30 * MINUTE);
+    const ended = applyAction("takeBreak", [named], DEFAULT_SETTINGS, d.now, () => "x")![0];
+    const merged = mergeSession(named, ended);
+    expect(merged.focusEnd).toBe(ended.focusEnd);
+    expect(merged.focusEnd).not.toBeNull();
+    expect(merged.intention).toBe("Read the spec");
+  });
+
+  it("lets the edit committed last win, even when a clock set back stamps it earlier", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(10 * MINUTE);
+    const [basis] = d.sessions(); // a stale window's copy
+    // Another window, with the clock set back, edits twice and its stamps
+    // move just past the Intention's stamp at the start.
+    const first = setIntention([basis], "Read the spec", T0 - HOUR)!;
+    const stored = setIntention([first], "Read it again", T0 - HOUR)!;
+    // The stale window edits from its copy, stamped one edit behind.
+    const edited = setIntention([basis], "Write the summary", T0 - HOUR + SECOND)!;
+    expect(edited.updatedAt.intention! < stored.updatedAt.intention!).toBe(true);
+    const merged = mergeSession(stored, edited, basis);
+    expect(merged.intention).toBe("Write the summary");
+    expect(merged.updatedAt.intention! > stored.updatedAt.intention!).toBe(true);
+    // Without its copy to go by, the older stamp loses.
+    expect(mergeSession(stored, edited).intention).toBe("Read it again");
+  });
+
+  it("keeps a newer stored Intention that the write only carries along, and says so", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(MINUTE);
+    const [basis] = d.sessions();
+    const named = setIntention([basis], "Read the spec", T0 - HOUR)!; // clock set back
+    const ended = applyAction("takeBreak", [basis], DEFAULT_SETTINGS, T0 - HOUR, () => "x")![0];
+    const merged = mergeSession(named, ended, basis);
+    expect(merged.intention).toBe("Read the spec");
+    expect(keptStored(merged, ended)).toBe(true);
+    const renamed = setIntention([named], "Read it again", T0)!;
+    expect(keptStored(mergeSession(named, renamed, named), renamed)).toBe(false);
+  });
+});
+
+describe("an Intention edit after another window changed the phase", () => {
+  it("lands on the stored Session and keeps its phase", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(10 * MINUTE);
+    const [basis] = d.sessions(); // the stale window's Focus
+    const ended = applyAction("takeBreak", [basis], DEFAULT_SETTINGS, d.now, () => "x")![0];
+    d.advance(SECOND);
+    const named = setIntention([basis], "Read the spec", d.now)!;
+    const rebased = rebaseEdit(ended, named, basis)!;
+    expect(rebased).toMatchObject({ intention: "Read the spec", focusEnd: ended.focusEnd });
+    expect(rebased.updatedAt.focusEnd).toBe(ended.updatedAt.focusEnd);
+    expect(rebased.lastSeenAt).toBe(ended.lastSeenAt);
+  });
+
+  it("isn't made for a write that changes the phase", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(10 * MINUTE);
+    const [basis] = d.sessions();
+    const ended = applyAction("takeBreak", [basis], DEFAULT_SETTINGS, d.now, () => "x")![0];
+    const endedAgain = applyAction("takeBreak", [basis], DEFAULT_SETTINGS, d.now + SECOND, () => "x")![0];
+    expect(rebaseEdit(ended, endedAgain, basis)).toBeNull();
+    expect(rebaseEdit(ended, setIntention([basis], "x", d.now)!, null)).toBeNull();
   });
 });

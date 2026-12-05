@@ -113,7 +113,7 @@ All screens below are rendered in [`docs/design/prototypes/stress-test.html`](do
 | Screen | Ground | Primary action | Quiet action / copy |
 |---|---|---|---|
 | Running Focus | Day light | Take a break | Intention above the number (optional); "Since 08:53" |
-| Break offer | Day light | Start break | End session; "Add a note"; "47 min of Focus"; "Break until 15:01" |
+| Break offer | Day light | Start break | End session, or Discard after a Focus under one minute; "Add a note"; "47 min of Focus"; "Break until 15:01" |
 | Break running | Day light | Back to Focus | "No alert on this device · Break ends 15:01" replaces "Until" when there is no alert |
 | Break ended | Day light | Start Focus | End session; "Break ended at 15:01" (not a timer, so sans) |
 | Start screen | Day light | Start Focus | "1 h 47 min of Focus today" (or "No Focus yet today"); "Intention (optional)" field and "Break 1/5 of Focus" above Start; layout in [Core loop on iPhone](#core-loop-on-iphone) |
@@ -142,7 +142,7 @@ How the loop feels in the hand: start Focus, take a Break, return, end the Sessi
 
 - **One action slot.** The 56 px primary button keeps the same position and size in every timer state. Only its label changes. It sits at the bottom, above the quiet slot.
 - **One quiet slot.** It is 46 px tall and sits directly under the button.
-  - It holds End session on the Break offer and on Break ended.
+  - It holds End session on the Break offer and on Break ended. After a Focus under one minute, the Break offer's quiet slot holds Discard instead: a Focus that short is most likely a mis-tap, and Discard keeps it out of History.
   - In every other state it stays empty but keeps its space, so the button never moves.
   - Navigation never goes in it.
 - **The top stays still while time runs.** During Focus and Break the top carries the phase label ("Focus" or "Break" with its dot), the History control and the day light.
