@@ -315,7 +315,8 @@ const PROBLEMS: Record<AddProblem, string> = {
 function Add({ controller, now, done }: { controller: TimerController; now: number; done: () => void }) {
   const [initial] = useState(() => {
     const end = Math.floor(now / (5 * 60_000)) * 5 * 60_000;
-    return { date: today(now), start: clockTime(end - 30 * 60_000), end: clockTime(end) };
+    // The day of the proposed start: just after midnight, that's yesterday.
+    return { date: today(end - 30 * 60_000), start: clockTime(end - 30 * 60_000), end: clockTime(end) };
   });
   const [date, setDate] = useState(initial.date);
   const [startText, setStart] = useState(initial.start);

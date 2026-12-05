@@ -445,6 +445,10 @@ export function deriveState(
     // Break ratio in the same moment. An end moved in History doesn't: no
     // tap to undo.
     const tapped = session.updatedAt.breakRatio === session.updatedAt.focusEnd;
+    // Undo reopens the Focus up to now: not across a Session added since.
+    const crossed = sessions.some(
+      (other) => other !== session && other.deletedAt === null && ms(other.focusStart) > focusStart,
+    );
     return {
       kind: "breakOffer",
       session,
@@ -453,7 +457,7 @@ export function deriveState(
       breakMs,
       breakUntil: now + breakMs,
       // A clock set back before the tap hides Undo rather than stretching it.
-      undoable: tapped && now >= ended && now < undoUntil,
+      undoable: tapped && !crossed && now >= ended && now < undoUntil,
       undoUntil,
       discardable: focusMs < DISCARD_UNDER_MS,
     };

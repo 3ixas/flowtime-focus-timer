@@ -380,6 +380,17 @@ test("saves only what was changed: a Note leaves a short Focus's end alone", asy
   await expect(quiet(page)).toHaveText("Discard");
 });
 
+test("proposes the half hour before now, on its own day, just after midnight", async ({ page }) => {
+  await openAt(page, new Date("2026-12-06T00:15:00.000Z")); // 00:15 in London
+  await openHistory(page);
+  await choose(page, "Add a Session");
+  await expect(history(page).getByLabel("Date")).toHaveValue("2026-12-05");
+  await expect(history(page).getByLabel("Start")).toHaveValue("23:45");
+  await choose(page, "Save");
+  await expect(history(page).getByRole("heading", { name: "Yesterday" })).toBeVisible();
+  await expect(rows(page).first()).toContainText("30 min");
+});
+
 test("adds a Session across midnight to its start day", async ({ page }) => {
   await openAt(page, T0);
   await openHistory(page);

@@ -341,6 +341,17 @@ describe("Undo", () => {
     d.write(writes![0]);
     expect(d.state()).toMatchObject({ kind: "breakOffer", undoable: true, focusMs: HOUR });
   });
+
+  it("isn't offered once a Session is added after the Focus: reopening it would cross that one", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(2 * HOUR + MINUTE);
+    d.write(answerCheckIn(d.sessions, DEFAULT_SETTINGS, d.now, { kind: "stoppedAt", at: T0 + HOUR })![0]);
+    const added = addSession(d.sessions, DEFAULT_SETTINGS, "a1", T0 + 90 * MINUTE, T0 + 100 * MINUTE, d.now);
+    d.write((added as { session: Session }).session);
+    expect(d.state()).toMatchObject({ kind: "breakOffer", undoable: false });
+    expect(applyAction("undo", d.sessions, DEFAULT_SETTINGS, d.now, () => "x")).toBeNull();
+  });
 });
 
 describe("the times typed to add a Session", () => {

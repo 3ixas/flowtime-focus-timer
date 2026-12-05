@@ -3,7 +3,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openLocalStore, type LocalStore } from "@/lib/store/local-store";
 import { setNote, type Session } from "@/lib/session/engine";
-import { changeFocusEnd } from "@/lib/session/history";
+import { addSession, changeFocusEnd } from "@/lib/session/history";
 import {
   LABEL_FADE_MS,
   STAGE_OUT_MS,
@@ -1015,6 +1015,29 @@ describe("the Check-in", () => {
     expect(controller.answer({ kind: "stoppedAt", at: T0 + MARK - 20 * MINUTE })).toBe(true);
     await settle(controller);
     expect(state()).toMatchObject({ kind: "breakOffer", focusMs: 100 * MINUTE, breakMs: 20 * MINUTE });
+  });
+
+  it("refuses an Undo that would reopen the Focus across a Session another window added", async () => {
+    const here = await focusFor(MARK + 5 * MINUTE);
+    await pause(here.controller);
+    expect(here.controller.answer({ kind: "stoppedAt", at: T0 + MARK - 20 * MINUTE })).toBe(true);
+    await settle(here.controller);
+    const other = await ready();
+    const landed = other.controller.editSession((all, now, newId, settings) => {
+      const added = addSession(all, settings, newId(), T0 + MARK - 10 * MINUTE, T0 + MARK, now);
+      return "session" in added ? added.session : null;
+    });
+    await settle(other.controller);
+    expect(await landed).toBe(true);
+    // This window hasn't re-read: it still offers Undo, and the store refuses it.
+    expect(here.state()).toMatchObject({ kind: "breakOffer", undoable: true });
+    expect(here.controller.undo()).toBe(true);
+    await settle(here.controller);
+    const stored = await openLocalStore().loadSessions();
+    expect(stored.find((session) => session.origin !== "added")!.focusEnd).toBe(
+      new Date(T0 + MARK - 20 * MINUTE).toISOString(),
+    );
+    expect(here.state()).toMatchObject({ kind: "breakOffer", undoable: false });
   });
 
   it("turns into the Correction when its window runs out with the app open", async () => {

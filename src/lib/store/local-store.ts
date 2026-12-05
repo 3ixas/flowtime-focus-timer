@@ -10,6 +10,7 @@ import {
   landEdit,
   type Landed,
   mergeSession,
+  overlapping,
   rebaseEdit,
   samePhase,
   type Session,
@@ -90,7 +91,12 @@ export function openLocalStore(): LocalStore {
       const writing = (async () => {
         const stored = await tx.store.getAll();
         const byId = new Map(stored.map((session) => [session.id, session]));
-        if (!samePhase(currentSession(stored), basis)) {
+        // Undo reopening a Focus across a Session another window added since
+        // is refused like a phase change: its end is a phase field.
+        const reopensOver = sessions.some(
+          (session) => session.focusEnd === null && byId.get(session.id)?.focusEnd && overlapping(session, stored),
+        );
+        if (reopensOver || !samePhase(currentSession(stored), basis)) {
           // Another window changed the phase first. An edit to the Intention
           // or the Note still lands on that Session; anything else is refused.
           // Either way the caller re-reads to show what is stored.
