@@ -95,7 +95,7 @@ test("adds and edits the Intention during Focus without touching its start", asy
 
   await page.reload();
   await expect(onScreen(page).getByRole("button", { name: "Read the spec" })).toBeVisible();
-  await expect(onScreen(page).getByText("Since 13:00")).toBeVisible();
+  await expect(onScreen(page).getByText("No alert on this device · Check-in at 15:00")).toBeVisible();
 });
 
 test("chooses the Break length from four presets with examples, and keeps the choice", async ({ page }) => {
@@ -192,7 +192,7 @@ test("offers Undo for 5 seconds after the Focus ends, back to the same Focus", a
   await onScreen(page).getByRole("button", { name: "Undo" }).click();
   await page.clock.runFor(GUARD);
   await expect(primary(page)).toHaveText("Take a break");
-  await expect(onScreen(page).getByText("Since 13:00")).toBeVisible();
+  await expect(onScreen(page).getByText("No alert on this device · Check-in at 15:00")).toBeVisible();
   await expect(liveNumber(page)).toHaveText(/^52:0\d$/);
 
   await tap(page, "Take a break");

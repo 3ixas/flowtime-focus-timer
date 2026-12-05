@@ -12,9 +12,11 @@ export type BreakRatio = 3 | 4 | 5 | 6;
 export interface Settings {
   /** Break = Focus ÷ ratio. Fixed into the Session when its Focus ends. */
   breakRatio: BreakRatio;
+  /** The Check-in mark: how long into a Focus the Check-in asks. */
+  checkInMinutes: 60 | 90 | 120 | 180;
 }
 
-export const DEFAULT_SETTINGS: Settings = { breakRatio: 5 };
+export const DEFAULT_SETTINGS: Settings = { breakRatio: 5, checkInMinutes: 120 };
 
 /** A stored Session: timestamps only (the spec's Session shape). */
 export interface Session {
@@ -55,6 +57,32 @@ export type Action =
   | "undo"
   | "discard";
 
+/**
+ * An answer to the Check-in ("Yes, keep going", or "When did you stop?" and
+ * Save), or a Correction of a Forgotten Focus (keep it all, trim it to a
+ * chosen end, discard it). Times are epoch milliseconds.
+ */
+export type Answer =
+  | { kind: "keepGoing" }
+  | { kind: "stoppedAt"; at: number }
+  | { kind: "keep" }
+  | { kind: "trim"; at: number }
+  | { kind: "discard" };
+
+/**
+ * Where a running Focus stands with its one Check-in: before its mark, due
+ * (answerable for 30 minutes), answered, or left unanswered past that window,
+ * which makes it a Forgotten Focus.
+ */
+export type CheckIn = "ahead" | "due" | "answered" | "forgotten";
+
+/**
+ * The least a caller has already seen of the current Focus's Check-in. It
+ * only ever moves the Check-in on (ahead → due → forgotten), so a wall clock
+ * set back can't take back a Check-in or a Forgotten Focus once shown.
+ */
+export type CheckInFloor = "due" | "forgotten" | null;
+
 export const BREAK_RATIOS: readonly BreakRatio[] = [3, 4, 5, 6];
 
 const MINUTE = 60_000;
@@ -64,6 +92,10 @@ export const UNDO_MS = 5000;
 export const DISCARD_UNDER_MS = MINUTE;
 /** The longest Intention kept. */
 export const INTENTION_MAX = 200;
+/** How long a Check-in stays answerable after its mark: the Alert's 30-minute TTL. */
+export const CHECK_IN_WINDOW_MS = 30 * MINUTE;
+/** The ± step of "When did you stop?" and of Trim. */
+export const END_STEP_MS = 5 * MINUTE;
 
 /** What the timer shows. Times are epoch milliseconds. */
 export type TimerState =
@@ -73,7 +105,15 @@ export type TimerState =
       todayMs: number | null;
       breakRatio: BreakRatio;
     }
-  | { kind: "focus"; session: Session; focusStart: number; elapsedMs: number }
+  | {
+      kind: "focus";
+      session: Session;
+      focusStart: number;
+      elapsedMs: number;
+      /** The Check-in mark. */
+      checkInAt: number;
+      checkIn: CheckIn;
+    }
   | {
       kind: "breakOffer";
       session: Session;
@@ -101,8 +141,8 @@ export type TimerState =
 export type TimerKind = TimerState["kind"];
 
 export interface StateActions {
-  /** The action slot. */
-  primary: Action;
+  /** The action slot: none while a Check-in or Correction waits for its answer. */
+  primary: Action | null;
   /** The quiet slot, under the button. */
   quiet: Action | null;
   /** Actions offered elsewhere on the screen, such as Undo. */
@@ -115,7 +155,11 @@ export function actionsFor(state: TimerState): StateActions {
     case "start":
       return { primary: "startFocus", quiet: null, other: [] };
     case "focus":
-      return { primary: "takeBreak", quiet: null, other: [] };
+      // Only an answer moves a Focus on from its Check-in: Take a break
+      // would end a Forgotten Focus now, counting time nobody saw.
+      return state.checkIn === "due" || state.checkIn === "forgotten"
+        ? { primary: null, quiet: null, other: [] }
+        : { primary: "takeBreak", quiet: null, other: [] };
     case "breakOffer":
       return {
         primary: "startBreak",
@@ -182,6 +226,7 @@ const PHASE_FIELDS: ReadonlySet<SessionField> = new Set<SessionField>([
   "breakPlannedEnd",
   "breakEnd",
   "endedAt",
+  "checkInAnsweredAt",
   "deletedAt",
 ]);
 
@@ -262,10 +307,18 @@ export function focusTodayMs(sessions: readonly Session[], now: number): number 
   return total;
 }
 
+function checkInOf(session: Session, checkInAt: number, now: number, floor: CheckInFloor): CheckIn {
+  if (session.checkInAnsweredAt !== null) return "answered";
+  if (floor === "forgotten" || now >= checkInAt + CHECK_IN_WINDOW_MS) return "forgotten";
+  return floor === "due" || now >= checkInAt ? "due" : "ahead";
+}
+
 export function deriveState(
   sessions: readonly Session[],
   settings: Settings,
   now: number,
+  /** What the caller has already seen of the running Focus's Check-in. */
+  checkInFloor: CheckInFloor = null,
 ): TimerState {
   const session = currentSession(sessions);
   if (!session) {
@@ -275,7 +328,15 @@ export function deriveState(
   const focusStart = ms(session.focusStart);
   const focusMs = focusLengthMs(session);
   if (focusMs === null) {
-    return { kind: "focus", session, focusStart, elapsedMs: Math.max(0, now - focusStart) };
+    const checkInAt = focusStart + settings.checkInMinutes * MINUTE;
+    return {
+      kind: "focus",
+      session,
+      focusStart,
+      elapsedMs: Math.max(0, now - focusStart),
+      checkInAt,
+      checkIn: checkInOf(session, checkInAt, now, checkInFloor),
+    };
   }
 
   if (session.breakStart === null || session.breakPlannedEnd === null) {
@@ -372,10 +433,13 @@ export function applyAction(
   settings: Settings,
   now: number,
   newId: () => string,
-  /** The Intention typed on the start screen, for Start Focus there. */
-  options: { intention?: string | null } = {},
+  options: {
+    /** The Intention typed on the start screen, for Start Focus there. */
+    intention?: string | null;
+    checkInFloor?: CheckInFloor;
+  } = {},
 ): Session[] | null {
-  const state = deriveState(sessions, settings, now);
+  const state = deriveState(sessions, settings, now, options.checkInFloor);
   const allowed = actionsFor(state);
   if (action !== allowed.primary && action !== allowed.quiet && !allowed.other.includes(action)) {
     return null;
@@ -420,6 +484,59 @@ export function applyAction(
       const ended = close(state.session, now);
       return action === "endSession" ? [ended] : [ended, newSession(newId(), settings, now)];
     }
+  }
+}
+
+/**
+ * The range an end chosen in "When did you stop?" or Trim can take, in
+ * `END_STEP_MS` steps: from a minute into the Focus (anything shorter would be
+ * a mis-tap) up to now. Never past now: a clock set back to within a minute
+ * of the start shortens the minimum instead.
+ */
+export function endRange(focusStart: number, now: number): { min: number; max: number } {
+  const max = Math.max(focusStart, now);
+  return { min: Math.min(focusStart + DISCARD_UNDER_MS, max), max };
+}
+
+/**
+ * Answers the Check-in while it is due, or corrects a Forgotten Focus, at
+ * `now`. Returns the Session to write, or null when the answer doesn't fit
+ * where the Check-in stands. An end is kept within `endRange`. "I stopped
+ * at…" ends the Focus there and offers its Break; a Correction closes the
+ * Session.
+ */
+export function answerCheckIn(
+  sessions: readonly Session[],
+  settings: Settings,
+  now: number,
+  answer: Answer,
+  checkInFloor: CheckInFloor = null,
+): Session[] | null {
+  const state = deriveState(sessions, settings, now, checkInFloor);
+  if (state.kind !== "focus") return null;
+  const { session, focusStart } = state;
+  const due = answer.kind === "keepGoing" || answer.kind === "stoppedAt";
+  if (state.checkIn !== (due ? "due" : "forgotten")) return null;
+
+  const at = iso(now);
+  // A clock set back before the start can't make a negative Focus.
+  const end = iso(Math.max(now, focusStart));
+  const range = endRange(focusStart, now);
+  const chosen = (time: number) => iso(Math.min(range.max, Math.max(range.min, time)));
+  const ratio = settings.breakRatio;
+  switch (answer.kind) {
+    case "keepGoing":
+      return [edit(session, { checkInAnsweredAt: at }, now)];
+    case "stoppedAt":
+      return [
+        edit(session, { focusEnd: chosen(answer.at), breakRatio: ratio, checkInAnsweredAt: at }, now),
+      ];
+    case "keep":
+      return [edit(session, { focusEnd: end, breakRatio: ratio, endedAt: end }, now)];
+    case "trim":
+      return [edit(session, { focusEnd: chosen(answer.at), breakRatio: ratio, endedAt: end }, now)];
+    case "discard":
+      return [edit(session, { deletedAt: at, endedAt: at }, now)];
   }
 }
 

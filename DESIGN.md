@@ -182,6 +182,9 @@ How the loop feels in the hand: start Focus, take a Break, return, end the Sessi
 - **"I stopped at…"** opens "When did you stop?".
   - It has ± steps of 5 minutes, and the time starts at the Check-in (#10).
   - Save ends the Focus at that time and shows the Break offer for it.
+  - The time stays between a minute into the Focus and now. These limits apply to Trim too.
+- **The Correction** opens with Trim chosen, at the Check-in time. Keep ends the Focus at the moment of Save.
+- **A window that runs out on screen:** if the 30 minutes pass while the Check-in or "When did you stop?" is open, the Correction replaces it.
 
 ### Returning
 

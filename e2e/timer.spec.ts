@@ -78,7 +78,7 @@ test("runs the core loop: Focus, Break offer, Break, Break ended, End session", 
 
   await tap(page, "Start Focus");
   await expect(onScreen(page).getByText("Focus", { exact: true })).toBeVisible();
-  await expect(onScreen(page).getByText("Since 13:00")).toBeVisible();
+  await expect(onScreen(page).getByText("No alert on this device · Check-in at 15:00")).toBeVisible();
   await page.clock.runFor(47 * MINUTE + 12 * SECOND - GUARD);
   await expect(liveNumber(page)).toHaveText("47:12");
 
@@ -115,7 +115,7 @@ test("Back to Focus ends the Break early and starts a new Focus", async ({ page 
   await tap(page, "Start break");
   await page.clock.runFor(2 * MINUTE);
   await tap(page, "Back to Focus");
-  await expect(onScreen(page).getByText("Since 13:32")).toBeVisible();
+  await expect(onScreen(page).getByText("No alert on this device · Check-in at 15:32")).toBeVisible();
   await expect(liveNumber(page)).toHaveText("0:00");
 });
 
@@ -176,7 +176,9 @@ test.describe("at 375 px wide", () => {
   test("fits a Focus over an hour, h:mm:ss, without clipping", async ({ page }) => {
     await openAt(page, T0);
     await tap(page, "Start Focus");
-    await page.clock.runFor(9 * HOUR + 59 * MINUTE + 58 * SECOND);
+    await page.clock.runFor(2 * HOUR - GUARD);
+    await page.getByRole("button", { name: "Yes, keep going" }).click();
+    await page.clock.runFor(7 * HOUR + 59 * MINUTE + 58 * SECOND);
     await expect(liveNumber(page)).toHaveText("9:59:58");
     await expect(liveNumber(page)).toHaveCSS("font-size", "82px");
     const box = (await liveNumber(page).boundingBox())!;
@@ -253,7 +255,7 @@ test("opens on the current state after a reload in every state", async ({ page }
   await expect(primary(page)).toHaveText("Start Focus");
 });
 
-test("reopens with the clock advanced hours and shows the right time", async ({
+test("reopens with the clock advanced hours and shows the right time, as a Forgotten Focus", async ({
   playwright,
   browserName,
 }, testInfo) => {
@@ -279,7 +281,7 @@ test("reopens with the clock advanced hours and shows the right time", async ({
     const page = first.pages()[0] ?? (await first.newPage());
     await page.goto("/");
     await primary(page).click();
-    await expect(onScreen(page).getByText("Since 13:00")).toBeVisible();
+    await expect(onScreen(page).getByText("No alert on this device · Check-in at 15:00")).toBeVisible();
     // The Session is in the local store before the browser quits.
     await expect
       .poll(() =>
@@ -304,9 +306,9 @@ test("reopens with the clock advanced hours and shows the right time", async ({
     await second.clock.install({ time: T0.getTime() + 3 * HOUR + 25 * MINUTE });
     const page = second.pages()[0] ?? (await second.newPage());
     await page.goto("/");
-    await expect(liveNumber(page)).toHaveText(/^3:25:0\d$/);
-    await expect(onScreen(page).getByText("Since 13:00")).toBeVisible();
-    await expect(primary(page)).toHaveText("Take a break");
+    // Past its Check-in window: a Forgotten Focus, with the time it ran.
+    await expect(page.getByRole("dialog", { name: "Focus ran 3 h 25 min" })).toBeVisible();
+    await expect(page.locator('[role="timer"]')).toHaveText(/^3:25:0\d$/);
   } finally {
     await second.close();
   }
