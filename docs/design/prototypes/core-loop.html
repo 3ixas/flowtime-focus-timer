@@ -1,0 +1,672 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Flowtime">
+<title>Flowtime core loop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400&display=swap" rel="stylesheet">
+<style>
+:root{
+  --page:#F2F0EC; --page-ink:#1E1C1A; --page-muted:#68635D; --page-line:#DCD8D1;
+  --bg:#ECE9E4; --surface:#F6F4F0; --ink:#1E1C1A; --muted:#68635D; --line:#DAD6CF;
+  --btn:#1E1C1A; --btn-ink:#F6F4F0;
+  --focus:#D98A55; --focus-ink:#92522A; --focus-tint:#F3DFCF;
+  --break:#7E9A7A; --break-tint:#DCE6D8; --control:#827C74;
+  --h0:#E2DED7; --h1:#F0D3BC; --h2:#E5AF87; --h3:#D4874F; --h4:#A85F2D;
+  --scrim:rgba(20,18,16,.38);
+  --m-morning:linear-gradient(180deg,#F4E6D6 0%,#EFE9E0 45%,#ECE9E4 100%);
+  --m-afternoon:linear-gradient(180deg,#EAE5DC 0%,#ECE8E2 50%,#F0E2D3 100%);
+  --m-evening:linear-gradient(180deg,#E4E2E8 0%,#EAE5E2 55%,#F2E3D6 100%);
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --page:#100F0E; --page-ink:#EDEAE4; --page-muted:#A09A92; --page-line:#2A2826;
+    --bg:#161514; --surface:#211F1D; --ink:#EDEAE4; --muted:#A09A92; --line:#2E2C29;
+    --btn:#EDEAE4; --btn-ink:#161514;
+    --focus:#E39A62; --focus-ink:#E9A672; --focus-tint:#35261C;
+    --break:#93B38E; --break-tint:#1F2A1E; --control:#757068;
+    --h0:#24221F; --h1:#3B2A1F; --h2:#6A4228; --h3:#A9652F; --h4:#E39A62;
+    --scrim:rgba(0,0,0,.5);
+    --m-morning:linear-gradient(180deg,#2A211B 0%,#1A1816 50%,#161514 100%);
+    --m-afternoon:linear-gradient(180deg,#1B1A18 0%,#171615 55%,#241B15 100%);
+    --m-evening:linear-gradient(180deg,#14141A 0%,#161515 55%,#2B1D16 100%);
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --page:#100F0E; --page-ink:#EDEAE4; --page-muted:#A09A92; --page-line:#2A2826;
+  --bg:#161514; --surface:#211F1D; --ink:#EDEAE4; --muted:#A09A92; --line:#2E2C29;
+  --btn:#EDEAE4; --btn-ink:#161514;
+  --focus:#E39A62; --focus-ink:#E9A672; --focus-tint:#35261C;
+  --break:#93B38E; --break-tint:#1F2A1E; --control:#757068;
+  --h0:#24221F; --h1:#3B2A1F; --h2:#6A4228; --h3:#A9652F; --h4:#E39A62;
+  --scrim:rgba(0,0,0,.5);
+  --m-morning:linear-gradient(180deg,#2A211B 0%,#1A1816 50%,#161514 100%);
+  --m-afternoon:linear-gradient(180deg,#1B1A18 0%,#171615 55%,#241B15 100%);
+  --m-evening:linear-gradient(180deg,#14141A 0%,#161515 55%,#2B1D16 100%);
+  color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{background:var(--page);color:var(--page-ink);font:15px/1.45 Figtree,system-ui,sans-serif}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer}
+.num{font-variant-numeric:tabular-nums lining-nums;font-feature-settings:"tnum","lnum"}
+.muted{color:var(--muted)}
+
+/* ---------- stage: desktop frame vs. full-bleed phone ---------- */
+#stage{min-height:100%;display:flex;gap:40px;align-items:flex-start;justify-content:center;padding:28px 16px 48px}
+#panel{width:280px;flex:none;display:flex;flex-direction:column;gap:18px;padding-top:8px}
+#panel h1{font-size:20px;font-weight:600;letter-spacing:-.01em}
+#panel .dirnote{font-size:13.5px;color:var(--page-muted);line-height:1.45}
+#panel .dirnote b{color:var(--page-ink);font-weight:600}
+#device{--sat:54px;--sab:34px;width:390px;height:844px;flex:none;border-radius:52px;overflow:hidden;position:relative;
+  box-shadow:0 0 0 1px var(--page-line),0 24px 48px -28px rgba(0,0,0,.35);background:var(--bg)}
+.fake-sb{position:absolute;top:0;left:0;right:0;height:54px;display:flex;align-items:center;justify-content:space-between;padding:6px 34px 0 44px;font-weight:600;font-size:16px;z-index:50;pointer-events:none;color:var(--ink)}
+.fake-home{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:134px;height:5px;border-radius:3px;background:var(--ink);opacity:.85;z-index:50;pointer-events:none}
+@media (max-width:560px){
+  body{background:var(--bg)}
+  #stage{display:block;padding:0}
+  #panel{display:none}
+  #device{--sat:max(env(safe-area-inset-top),12px);--sab:max(env(safe-area-inset-bottom),12px);position:fixed;inset:0;width:100%;height:var(--vvh,auto);border-radius:0;box-shadow:none}
+  .fake-sb,.fake-home{display:none}
+}
+
+/* ---------- app shell ---------- */
+#app{position:absolute;inset:0;color:var(--ink);overflow:hidden}
+.page{position:absolute;inset:0;display:flex;flex-direction:column}
+.sky{position:absolute;inset:0;z-index:0;background:var(--m-afternoon)}
+.sky.morning{background:var(--m-morning)} .sky.evening{background:var(--m-evening)}
+.flat{background:var(--bg)}
+#timer{z-index:1}
+.topbar{position:relative;z-index:2;flex:none;height:44px;margin-top:var(--sat);padding:0 14px 0 24px;display:flex;align-items:center;justify-content:space-between}
+.phase{display:flex;align-items:center;gap:8px;font-weight:500;font-size:15px;min-height:20px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--focus)}
+.dot.b{background:var(--break)}
+.navbtn{display:flex;align-items:center;gap:6px;height:44px;padding:0 10px;border-radius:14px;font-weight:500;font-size:15px;color:var(--ink)}
+.navbtn svg{display:block}
+.body{position:relative;z-index:1;flex:1;min-height:0;display:flex;flex-direction:column;padding:0 24px}
+.stagebox{flex:1;min-height:0;display:flex;flex-direction:column}
+.dock{flex:none;position:relative;z-index:1;padding:0 24px calc(var(--sab) + 8px)}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;height:56px;border-radius:18px;background:var(--btn);color:var(--btn-ink);font-weight:600;font-size:17px;position:relative;overflow:hidden}
+.btn:active{opacity:.88}
+.btn .lbl{display:block}
+.btn.sec{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--control)}
+.quiet{display:block;width:100%;height:46px;text-align:center;font-weight:500;font-size:16px;color:var(--muted)}
+.quiet[hidden]{display:block;visibility:hidden}
+.tabs{flex:none;position:relative;z-index:3;display:flex;justify-content:space-around;padding:6px 40px calc(var(--sab) - 4px);border-top:1px solid color-mix(in oklab,var(--line) 70%,transparent)}
+.tabs button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;height:50px;justify-content:center;font-size:12px;font-weight:500;color:var(--muted)}
+.tabs button[aria-current="page"]{color:var(--ink)}
+.dir-B .dock{padding-bottom:6px}
+
+/* timer content */
+.center{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:10px}
+.big{font-weight:500;letter-spacing:-.03em;line-height:1}
+.serif{font-family:Newsreader,Georgia,serif;font-weight:400;letter-spacing:-.02em;font-size:108px;line-height:1}
+.serif.long{font-size:82px}
+.since{font-size:17px}
+.intent{font-size:17px;max-width:300px;color:var(--muted);min-height:25px;border-radius:10px;padding:2px 8px}
+.intent input{width:260px;border:0;border-bottom:1.5px solid var(--control);background:transparent;text-align:center;font-size:17px;padding:2px 0;outline:none}
+.alertline{display:flex;justify-content:center;gap:6px;font-size:14.5px;color:var(--muted);text-align:center;background:color-mix(in oklab,var(--surface) 80%,transparent);box-shadow:inset 0 0 0 1px var(--line);border-radius:14px;padding:12px 14px;margin-top:6px}
+.alertline button{color:var(--ink);font-weight:600}
+.field{display:flex;align-items:center;width:100%;height:48px;border-radius:14px;background:color-mix(in oklab,var(--surface) 70%,transparent);padding:0 16px;font-size:16px;margin-bottom:10px;box-shadow:inset 0 0 0 1px var(--control);border:0;outline:none}
+.field::placeholder{color:var(--muted)}
+.ratio{display:block;margin:0 auto 10px;height:32px;padding:0 10px;font-size:14.5px;color:var(--muted)}
+.ratio b{color:var(--ink);font-weight:600}
+.offer .center{align-items:stretch;text-align:left;justify-content:center;gap:28px}
+.offer .done{font-size:17px}.offer .done b{font-weight:600}
+.offer .big{font-size:76px}
+.offer .until{font-size:19px;margin-top:10px}
+.undo{display:flex;justify-content:center;gap:6px;font-size:14.5px;color:var(--muted);margin-bottom:10px;min-height:22px}
+.undo button{color:var(--ink);font-weight:600}
+.ended-h{font-size:32px;font-weight:500;letter-spacing:-.02em}
+
+/* C: low horizon */
+.dir-C .center{justify-content:flex-end;align-items:flex-start;text-align:left;padding-bottom:22px;gap:8px}
+.dir-C .intent{padding-left:0;max-width:none}
+.dir-C .intent input{text-align:left}
+.dir-C .offer .center{justify-content:flex-end}
+.markers{display:flex;gap:4px}
+.markers button{height:44px;padding:0 10px;font-size:15px;font-weight:500;color:var(--muted);position:relative}
+.markers button[aria-current="page"]{color:var(--ink)}
+.markers button[aria-current="page"]::after{content:"";position:absolute;left:10px;right:10px;bottom:8px;height:2px;border-radius:1px;background:var(--ink)}
+#pager{position:absolute;inset:0;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}
+#pager::-webkit-scrollbar{display:none}
+#pager>.page{position:relative;flex:0 0 100%;scroll-snap-align:start;scroll-snap-stop:always}
+
+/* stage swap motion */
+.swap{transition:opacity .16s ease,transform .18s cubic-bezier(.2,.8,.2,1)}
+.swap.out{opacity:0;transform:translateY(-8px)}
+.swap.pre{opacity:0;transform:translateY(8px);transition:none}
+.btn .lbl{transition:opacity .15s ease}
+.btn .lbl.out{opacity:0}
+.rm .swap.out,.rm .swap.pre{transform:none}
+
+/* history */
+.hist{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:0 24px 24px}
+.hhead{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;height:52px;margin:0 -14px;padding:0 4px;background:var(--bg)}
+.hhead span{font-weight:600;font-size:17px}
+.iconbtn{width:44px;height:44px;display:flex;align-items:center;justify-content:center;border-radius:14px;color:var(--ink)}
+.lead{margin-top:10px}
+.lead .big{font-size:56px}
+.lead .big small{font-size:.55em;letter-spacing:0;font-weight:500;color:var(--muted);margin:0 6px 0 3px}
+.lead p{margin-top:6px;font-size:16px}
+.stats{display:flex;gap:28px;margin-top:18px}
+.stats div{font-size:14px;color:var(--muted)}
+.stats b{display:block;font-size:22px;font-weight:500;color:var(--ink);letter-spacing:-.01em}
+.timeline{margin-top:24px}
+.track{position:relative;height:16px;border-radius:5px;background:var(--h0);overflow:hidden}
+.sf,.sbk{position:absolute;top:0;bottom:0}
+.sf{background:var(--focus);border-radius:3px}.sbk{background:var(--break);opacity:.9}
+.ticks{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:6px}
+.sect{margin-top:26px;font-size:15px;font-weight:600}
+.year{margin-top:10px;display:grid;grid-template-columns:repeat(53,1fr);grid-auto-flow:column;grid-template-rows:repeat(7,1fr);gap:2.2px}
+.year i{display:block;aspect-ratio:1;border-radius:50%;background:var(--h0)}
+.year i.fut{background:transparent;box-shadow:inset 0 0 0 1px var(--line)}
+.months{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-top:6px}
+.rows{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.r{display:flex;justify-content:space-between;align-items:center;border-radius:12px;padding:11px 14px;font-size:15px}
+.r.f{background:var(--focus-tint)}
+.r.b{background:var(--break-tint);padding:7px 14px;font-size:13.5px}
+.r .t{color:var(--muted);font-size:13.5px}.r .w{font-weight:500}
+.runbar{flex:none;display:flex;align-items:center;gap:12px;margin:0 12px calc(var(--sab) + 4px);padding:8px 8px 8px 16px;border-radius:20px;background:var(--surface);box-shadow:0 0 0 1px var(--line),0 10px 24px -14px rgba(0,0,0,.35)}
+.dir-B .runbar{margin-bottom:10px}
+.runbar .info{flex:1;display:flex;align-items:center;gap:8px;min-height:44px;font-size:15px;text-align:left}
+.runbar .info b{font-weight:600}
+.runbar .btn{width:auto;height:44px;padding:0 16px;border-radius:14px;font-size:15px}
+.set .grp{margin-top:18px;border-radius:16px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);overflow:hidden}
+.set .row{display:flex;align-items:center;justify-content:space-between;min-height:50px;padding:0 16px;font-size:16px;border-top:1px solid var(--line);width:100%;text-align:left}
+.set .row:first-child{border-top:0}
+.set .row .v{color:var(--muted)}
+.set h4{margin:26px 4px 0;font-size:13px;font-weight:600;color:var(--muted)}
+.set p.note{font-size:13px;color:var(--muted);margin:8px 4px 0}
+
+/* prototype controls (panel + settings) */
+.ctl{display:flex;flex-direction:column;gap:6px}
+.ctl label{font-size:12.5px;font-weight:600;color:var(--page-muted)}
+.set .ctl{padding:12px 16px;border-top:1px solid var(--line)}
+.set .ctl:first-child{border-top:0}
+.set .ctl label{color:var(--muted)}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--control);border-radius:999px;padding:3px;align-self:flex-start}
+.seg button{font-size:13.5px;color:var(--muted);padding:6px 12px;border-radius:999px;min-height:32px}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+#panel .seg button[aria-pressed="true"]{background:var(--page-ink);color:var(--page)}
+#panel .seg{border-color:var(--page-line)}
+#panel .seg button{color:var(--page-muted)}
+.sims{display:flex;flex-wrap:wrap;gap:6px}
+.sims button{font-size:13.5px;padding:7px 12px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--control);min-height:34px}
+
+/* sheets */
+.scrim{position:absolute;inset:0;background:var(--scrim);z-index:20;opacity:0;transition:opacity .28s ease;pointer-events:none}
+.scrim.on{opacity:1;pointer-events:auto}
+.sheet{position:absolute;left:0;right:0;bottom:0;z-index:21;background:var(--surface);border-radius:30px 30px 0 0;padding:10px 24px calc(var(--sab) + 8px);color:var(--ink);transform:translateY(100%);transition:transform .32s cubic-bezier(.2,.8,.2,1),opacity .28s ease}
+.sheet{pointer-events:none}
+.sheet.on{transform:none;pointer-events:auto}
+.rm .sheet{transform:none;opacity:0}
+.rm .sheet.on{opacity:1}
+.grab{width:38px;height:5px;border-radius:3px;background:var(--line);margin:0 auto 18px}
+.nograb{height:23px}
+.sheet h3{font-size:22px;font-weight:600;letter-spacing:-.01em}
+.sheet .sub{font-size:16px;color:var(--muted);margin-top:4px}
+.sheet .acts{margin-top:22px;display:flex;flex-direction:column;gap:10px}
+.opts{margin:20px 0 18px;display:flex;flex-direction:column;gap:8px}
+.opt{display:flex;align-items:center;flex-wrap:wrap;gap:14px;border-radius:16px;padding:14px 16px;box-shadow:inset 0 0 0 1.5px var(--control);font-size:16px;width:100%;text-align:left}
+.opt.on{box-shadow:inset 0 0 0 2px var(--ink)}
+.radio{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--muted);flex:none}
+.opt.on .radio{box-shadow:inset 0 0 0 6px var(--ink)}
+.opt .grow{flex:1}.opt .val{font-weight:500}
+.stepper{display:flex;align-items:center;justify-content:space-between;flex-basis:100%;padding:0 2px}
+.pm{width:44px;height:44px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--control);display:flex;align-items:center;justify-content:center;font-size:22px}
+.stepper .v{text-align:center}
+.stepper .v b{display:block;font-size:30px;font-weight:500;letter-spacing:-.02em}
+.stepper .v span{font-size:14px;color:var(--muted)}
+#sheets{position:absolute;inset:0;z-index:30;pointer-events:none}
+#histSheet{top:calc(var(--sat) + 6px);padding:0;display:flex;flex-direction:column;background:var(--bg);border-radius:30px 30px 0 0}
+#histSheet .grab{margin:8px auto 0}
+.dim{opacity:.35}
+</style>
+</head>
+<body>
+<div id="stage">
+  <aside id="panel">
+    <h1>Flowtime · core loop</h1>
+    <p class="dirnote" id="dirnote"></p>
+    <div id="panelCtl"></div>
+  </aside>
+  <div id="device">
+    <div class="fake-sb"><span class="num" id="sbclock">9:41</span><span></span></div>
+    <div id="app"></div>
+    <div class="fake-home"></div>
+  </div>
+</div>
+<script>
+(() => {
+const $ = (s, r=document) => r.querySelector(s);
+const MIN = 60000, H = 60*MIN;
+const store = { get(k){ try { return localStorage.getItem('ft-proto-'+k); } catch(e){ return null; } },
+                set(k,v){ try { localStorage.setItem('ft-proto-'+k, v); } catch(e){} } };
+const qp = new URLSearchParams(location.search);
+
+/* ---------- prototype settings ---------- */
+const P = {
+  dir: qp.get('d') || store.get('dir') || 'A',
+  speed: +(qp.get('speed') || store.get('speed') || 10),
+  alerts: store.get('alerts') || 'on',
+  theme: store.get('theme') || 'system',
+  rm: store.get('rm') || 'system',
+};
+let r0 = Date.now(), v0 = Date.now();
+const vnow = () => v0 + (Date.now() - r0) * P.speed;
+function setSpeed(s){ const v = vnow(); r0 = Date.now(); v0 = v; P.speed = s; store.set('speed', s); }
+
+/* ---------- formatting ---------- */
+const pad = n => String(n).padStart(2,'0');
+const hm = t => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+const durTxt = ms => { const m = Math.max(0, Math.round(ms/MIN)); return m < 60 ? `${m} min` : `${Math.floor(m/60)} h ${pad(m%60)} min`; };
+const clockTxt = ms => { const s = Math.max(0, Math.floor(ms/1000)); const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60;
+  return h ? `${h}:${pad(m)}:${pad(x)}` : `${m}:${pad(x)}`; };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* ---------- session state ---------- */
+const S = { phase:'idle', intention:'', ratio:5, focusStart:0, focusEnd:0, breakStart:0, breakEnd:0, breakMin:0,
+  log:[], sheet:null, hist:false, settings:false, tab:'timer', undoUntil:0, checkinDone:false, editIntent:false,
+  stopAt:0, trimAt:0, fChoice:'trim' };
+(function seed(){ const n = vnow();
+  S.log.push({t:'f', s:n-250*MIN, e:n-185*MIN, i:'Reading: Shape Up'}, {t:'b', s:n-185*MIN, e:n-172*MIN},
+             {t:'f', s:n-160*MIN, e:n-118*MIN, i:''}, {t:'b', s:n-118*MIN, e:n-110*MIN});
+})();
+const breakFor = focusMs => Math.max(1, Math.round(focusMs/MIN/S.ratio));
+const todayFocus = () => S.log.filter(x=>x.t==='f').reduce((a,x)=>a+(x.e-x.s),0) + (S.phase==='focus' ? vnow()-S.focusStart : 0);
+const dayStop = () => { const h = new Date(vnow()).getHours(); return h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening'; };
+
+/* ---------- audio chime (unlocked by Start break) ---------- */
+let actx = null;
+function unlockAudio(){ try { actx = actx || new (window.AudioContext||window.webkitAudioContext)(); actx.resume(); } catch(e){} }
+function chime(){ if(!actx) return; const t = actx.currentTime;
+  [[660,0],[880,.22]].forEach(([f,d]) => { const o = actx.createOscillator(), g = actx.createGain(); o.type='sine'; o.frequency.value=f;
+    g.gain.setValueAtTime(0,t+d); g.gain.linearRampToValueAtTime(.18,t+d+.02); g.gain.exponentialRampToValueAtTime(.001,t+d+1.2);
+    o.connect(g).connect(actx.destination); o.start(t+d); o.stop(t+d+1.3); }); }
+
+/* ---------- motion ---------- */
+const mqRM = matchMedia('(prefers-reduced-motion: reduce)');
+const reduced = () => P.rm === 'on' || (P.rm === 'system' && mqRM.matches);
+
+/* ---------- icons ---------- */
+const I = {
+  hist:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>`,
+  timer:`<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M10 2h4"/></svg>`,
+  down:`<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
+  back:`<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>`,
+  gear:`<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`,
+};
+
+/* ---------- per-phase content ---------- */
+const PRIMARY = { idle:'Start Focus', focus:'Take a break', offer:'Start break', break:'Back to Focus', ended:'Start Focus' };
+const QUIET = { offer:'End session', ended:'End session' };
+const alertsOn = () => P.alerts === 'on';
+
+function phaseLabel(){
+  if (S.phase === 'focus') return `<div class="phase"><span class="dot"></span>Focus</div>`;
+  if (S.phase === 'break') return `<div class="phase"><span class="dot b"></span>Break</div>`;
+  return `<div class="phase"></div>`;
+}
+function timerNum(ms){ const t = clockTxt(ms); return `<div class="serif num ${t.split(':').length>2?'long':''}" data-live="num">${t}</div>`; }
+function stageHTML(){
+  const C = P.dir === 'C';
+  const ph = C ? phaseLabel() : '';
+  switch (S.phase){
+    case 'idle': {
+      const tf = todayFocus();
+      const line = P.alerts === 'off' ? `<div class="alertline">Alerts off · <button data-act="alertsOn">Turn on</button></div>`
+                 : P.alerts === 'stopped' ? `<div class="alertline">Alerts stopped working · <button data-act="alertsOn">Turn back on</button></div>` : '';
+      return `${line}<div class="center"><div class="since muted num">${tf ? durTxt(tf)+' of Focus today' : 'No Focus yet today'}</div></div>
+        <input class="field" id="intentIn" placeholder="Intention (optional)" value="${esc(S.intention)}" autocomplete="off" enterkeyhint="go">
+        <button class="ratio num" data-act="ratio">Break <b>1/${S.ratio}</b> of Focus</button>`;
+    }
+    case 'focus': {
+      const it = S.editIntent ? `<div class="intent"><input id="intentEdit" value="${esc(S.intention)}" placeholder="Intention" enterkeyhint="done"></div>`
+        : `<button class="intent ${S.intention?'':'empty'}" data-act="editIntent">${S.intention ? esc(S.intention) : 'Add an intention'}</button>`;
+      const sub = alertsOn() ? `Since ${hm(S.focusStart)}` : `No alert on this device · Check-in at ${hm(S.focusStart+2*H)}`;
+      return `<div class="center">${ph}${it}${timerNum(vnow()-S.focusStart)}<div class="since muted num">${sub}</div></div>`;
+    }
+    case 'offer': {
+      const fm = S.focusEnd - S.focusStart;
+      const undo = Date.now() < S.undoUntil ? `<div class="undo num" data-live="undo">Focus ended at ${hm(S.focusEnd)} · <button data-act="undo">Undo</button></div>` : `<div class="undo"></div>`;
+      return `<div class="offer" style="display:flex;flex-direction:column;flex:1"><div class="center">
+          <div class="done num"><b>${durTxt(fm)}</b> <span class="muted">of Focus</span></div>
+          <div><div class="big num">${S.breakMin} min</div><div class="until num" data-live="until">Break until ${hm(vnow()+S.breakMin*MIN)}</div></div>
+        </div></div>${undo}<input class="field" placeholder="Add a note" autocomplete="off">`;
+    }
+    case 'break': {
+      const sub = alertsOn() ? `Until ${hm(S.breakEnd)}` : `No alert on this device · Break ends ${hm(S.breakEnd)}`;
+      return `<div class="center">${ph}${timerNum(S.breakEnd - vnow() + 999)}<div class="since muted num">${sub}</div></div>`;
+    }
+    case 'ended':
+      return `<div class="center"><div class="ended-h num">Break ended at ${hm(S.breakEnd)}</div><div class="since muted num">${durTxt(S.focusEnd-S.focusStart)} of Focus before it</div></div>`;
+  }
+}
+
+/* ---------- history ---------- */
+function yearDots(){
+  let s = 7; const rnd = () => ((s = (s*16807) % 2147483647) / 2147483647);
+  const now = new Date(vnow()), Y = now.getFullYear(), jan1 = new Date(Y,0,1), start = new Date(jan1); start.setDate(1 - jan1.getDay());
+  const today = new Date(Y, now.getMonth(), now.getDate());
+  let out = '', days = 0;
+  for (let i = 0; i < 53*7; i++){
+    const d = new Date(start); d.setDate(start.getDate() + i);
+    if (d < jan1 || d.getFullYear() > Y){ out += '<i style="visibility:hidden"></i>'; continue; }
+    if (d > today){ out += '<i class="fut"></i>'; continue; }
+    const r = rnd(), wk = d.getDay() === 0 || d.getDay() === 6;
+    let v = d >= new Date(Y,3,6) ? (wk ? (r<.7?0:1) : (r<.12?0 : r<.35?1 : r<.65?2 : r<.9?3 : 4)) : 0;
+    if (+d === +today) v = 3;
+    if (v) days++;
+    out += `<i style="background:var(--h${v})"></i>`;
+  }
+  return { out, days };
+}
+let YEAR = null;
+function histHTML(){
+  const n = vnow(), tf = todayFocus();
+  const fs = S.log.filter(x=>x.t==='f');
+  const t0 = Math.min(...S.log.map(x=>x.s), S.phase!=='idle'?S.focusStart:n), lo = Math.floor((t0 - 30*MIN)/H)*H, hi = Math.ceil((n + 30*MIN)/H)*H;
+  const pc = t => ((t - lo) / (hi - lo) * 100).toFixed(2);
+  let segs = S.log.map(x => `<span class="${x.t==='f'?'sf':'sbk'}" style="left:${pc(x.s)}%;width:${(pc(x.e)-pc(x.s)).toFixed(2)}%"></span>`).join('');
+  if (S.phase === 'focus') segs += `<span class="sf" style="left:${pc(S.focusStart)}%;width:${(pc(n)-pc(S.focusStart)).toFixed(2)}%"></span>`;
+  const pairs = []; S.log.forEach(x => { if (x.t === 'f') pairs.push({f:x}); else if (pairs.length) pairs[pairs.length-1].b = x; });
+  const rows = pairs.reverse().map(p => `<div class="r f"><span><span class="w">${p.f.i ? esc(p.f.i) : 'Focus'}</span><br><span class="t num">${hm(p.f.s)} – ${hm(p.f.e)}</span></span><span class="w num">${durTxt(p.f.e-p.f.s)}</span></div>`
+    + (p.b ? `<div class="r b"><span class="num">Break · ${durTxt(p.b.e-p.b.s)}</span><span class="t num">${hm(p.b.s)} – ${hm(p.b.e)}</span></div>` : '')).join('');
+  const longest = fs.reduce((a,x)=>Math.max(a,x.e-x.s),0);
+  if (!YEAR) YEAR = yearDots();
+  const m = Math.round(tf/MIN);
+  return `<div class="lead"><div class="big num" data-live="total">${Math.floor(m/60)}<small>h</small>${pad(m%60)}<small>m</small></div>
+      <p class="muted">of Focus today</p></div>
+    <div class="timeline"><div class="track">${segs}</div><div class="ticks num"><span>${hm(lo)}</span><span>${hm((lo+hi)/2)}</span><span>${hm(hi)}</span></div></div>
+    <div class="stats"><div><b class="num">${durTxt(longest).replace(' min','m').replace(' h ','h ')}</b>Longest</div><div><b class="num">09:58</b>Usual start</div></div>
+    <div class="sect">This year <span class="muted num" style="font-weight:400">· ${YEAR.days} days of Focus</span></div>
+    <div class="year" aria-hidden="true">${YEAR.out}</div>
+    <div class="months"><span>Jan</span><span>Apr</span><span>Jul</span><span>Oct</span><span>Dec</span></div>
+    <div class="rows">${rows}</div>`;
+}
+function settingsHTML(){
+  return `<div class="set">
+    <div class="grp">
+      <button class="row" data-act="ratio"><span>Break ratio</span><span class="v num">1/${S.ratio}</span></button>
+      <div class="row"><span>Check-in</span><span class="v num">2 h</span></div>
+      <div class="row"><span>Chime</span><span class="v">On</span></div>
+      <div class="row"><span>Send test alert</span><span class="v"></span></div>
+      <div class="row"><span>Tags</span><span class="v"></span></div>
+      <div class="row"><span>Export</span><span class="v"></span></div>
+    </div>
+    <h4>Prototype</h4>
+    <div class="grp">${controlsHTML()}</div>
+    <p class="note">Only in this prototype.</p>
+  </div>`;
+}
+function runbarInfo(){
+  switch (S.phase){
+    case 'focus': return `<span class="dot"></span><b>Focus</b><span class="num" data-live="barnum">${clockTxt(vnow()-S.focusStart)}</span>`;
+    case 'break': return `<span class="dot b"></span><b>Break</b><span class="num" data-live="barnum">${clockTxt(S.breakEnd-vnow()+999)}</span>`;
+    case 'offer': return `<b>Break</b><span class="muted num">${S.breakMin} min</span>`;
+    case 'ended': return `<span class="num">Break ended at ${hm(S.breakEnd)}</span>`;
+  }
+  return '';
+}
+function runbarHTML(){
+  if (S.phase === 'idle') return '';
+  return `<div class="runbar"><button class="info" data-act="toTimer">${runbarInfo()}</button><button class="btn" data-act="primary"><span class="lbl">${PRIMARY[S.phase]}</span></button></div>`;
+}
+function histPanelHTML(withClose){
+  const left = S.settings ? `<button class="iconbtn" data-act="settingsBack" aria-label="Back">${I.back}</button>`
+             : withClose ? `<button class="iconbtn" data-act="closeHist" aria-label="Close History">${I.down}</button>` : `<span style="width:44px"></span>`;
+  const right = S.settings ? `<span style="width:44px"></span>` : `<button class="iconbtn" data-act="settings" aria-label="Settings">${I.gear}</button>`;
+  return `<div class="hist" id="histScroll"><div class="hhead">${left}<span>${S.settings ? 'Settings' : 'Today'}</span>${right}</div>${S.settings ? settingsHTML() : histHTML()}</div>${S.settings ? '' : runbarHTML()}`;
+}
+
+/* ---------- prototype controls ---------- */
+function seg(name, opts, cur){ return `<div class="seg" role="group">${opts.map(([v,l]) => `<button data-set="${name}" data-v="${v}" aria-pressed="${String(v)===String(cur)}">${l}</button>`).join('')}</div>`; }
+function controlsHTML(){
+  return `<div class="ctl"><label>Direction</label>${seg('dir',[['A','A · Still frame'],['B','B · Two places'],['C','C · Low horizon']],P.dir)}</div>
+    <div class="ctl"><label>Clock speed</label>${seg('speed',[[1,'Real'],[10,'10×'],[60,'60×']],P.speed)}</div>
+    <div class="ctl"><label>Alerts on this device</label>${seg('alerts',[['on','On'],['off','Off'],['stopped','Stopped']],P.alerts)}</div>
+    <div class="ctl"><label>Appearance</label>${seg('theme',[['system','System'],['light','Light'],['dark','Dark']],P.theme)}</div>
+    <div class="ctl"><label>Reduce Motion</label>${seg('rm',[['system','System'],['on','On']],P.rm)}</div>
+    <div class="ctl"><label>Simulate</label><div class="sims">
+      <button data-sim="breakAlert">Open from Break alert</button><button data-sim="checkin">Check-in at 2 h</button>
+      <button data-sim="forgotten">Forgotten Focus</button><button data-sim="reset">Reset</button></div></div>`;
+}
+const DIRNOTE = {
+  A:'<b>A · Still frame.</b> The approved layout. History is a full sheet from the top-right button; pull down or tap the chevron to close. Settings are behind the gear in History.',
+  B:'<b>B · Two places.</b> The same frame with a labelled Timer · History bar at the bottom. The primary button sits higher to make room.',
+  C:'<b>C · Low horizon.</b> The stretch. The number sits low and left above the button; the top is left to the day light. Swipe sideways, or tap Timer · History, to move between pages.',
+};
+
+/* ---------- build shell ---------- */
+const app = $('#app');
+function shell(){
+  YEAR = null;
+  app.className = 'dir-' + P.dir + (reduced() ? ' rm' : '');
+  const top = P.dir === 'A' ? `<div class="topbar"><div id="phaseSlot">${phaseLabel()}</div><button class="navbtn" data-act="openHist">${I.hist}History</button></div>`
+            : P.dir === 'B' ? `<div class="topbar"><div id="phaseSlot">${phaseLabel()}</div></div>`
+            : `<div class="topbar" style="padding-left:14px"><div class="markers"><button data-act="pageTimer" aria-current="page">Timer</button><button data-act="pageHist">History</button></div></div>`;
+  const timer = `<section class="page" id="timer"><div class="sky ${dayStop()}"></div>${top}
+      <div class="body"><div class="stagebox swap" id="stagebox"></div></div>
+      <div class="dock"><button class="btn" id="primary" data-act="primary"><span class="lbl"></span></button><button class="quiet" id="quiet" data-act="quiet"></button></div></section>`;
+  if (P.dir === 'A'){
+    app.innerHTML = `${timer}<div class="scrim" id="histScrim"></div><div class="sheet" id="histSheet" aria-label="History"></div><div id="sheets"></div>`;
+    dragToClose($('#histSheet'), closeHist);
+  } else if (P.dir === 'B'){
+    app.innerHTML = `<div class="page" style="z-index:1"><div style="position:relative;flex:1;min-height:0">${timer}
+        <section class="page flat swap" id="histPage" style="z-index:2;display:none;padding-top:var(--sat)"></section></div>
+        <nav class="tabs flat"><button data-act="tabTimer" aria-current="page">${I.timer}Timer</button><button data-act="tabHist">${I.hist.replace('20','22').replace('20','22')}History</button></nav></div>
+      <div id="sheets"></div>`;
+  } else {
+    app.innerHTML = `<div id="pager">${timer}<section class="page flat" id="histPage" style="padding-top:var(--sat)"></section></div><div id="sheets"></div>`;
+    const pager = $('#pager');
+    pager.addEventListener('scroll', () => { const t = pager.scrollLeft > pager.clientWidth/2 ? 'history' : 'timer';
+      if (t !== S.tab){ S.tab = t; markers(); if (t === 'history') renderHist(); } }, {passive:true});
+    // C history page carries its own markers at the top
+  }
+  render(true);
+  $('#dirnote').innerHTML = DIRNOTE[P.dir];
+  $('#panelCtl').innerHTML = `<div style="display:flex;flex-direction:column;gap:16px">${controlsHTML()}</div>`;
+}
+function markers(){ app.querySelectorAll('.markers button').forEach(b => b.setAttribute('aria-current', (b.dataset.act === 'pageHist') === (S.tab === 'history') ? 'page' : 'false')); }
+
+/* ---------- render ---------- */
+let lastPhase = null, guardUntil = 0;
+function render(instant){
+  const sb = $('#stagebox'); if (!sb) return;
+  const changed = lastPhase !== S.phase;
+  const apply = () => {
+    sb.innerHTML = stageHTML();
+    sb.classList.toggle('idle', S.phase === 'idle');
+    const ps = $('#phaseSlot'); if (ps) ps.innerHTML = phaseLabel();
+    const sky = $('.sky'); if (sky) sky.className = 'sky ' + dayStop();
+    bindInputs();
+  };
+  if (changed && !instant){
+    guardUntil = performance.now() + 450;
+    sb.classList.add('out');
+    setTimeout(() => { apply(); sb.classList.remove('out'); sb.classList.add('pre'); void sb.offsetWidth; sb.classList.remove('pre'); }, 160);
+    const lbl = $('#primary .lbl'); lbl.classList.add('out');
+    setTimeout(() => { lbl.textContent = PRIMARY[S.phase]; lbl.classList.remove('out'); }, 150);
+  } else {
+    apply(); $('#primary .lbl').textContent = PRIMARY[S.phase];
+  }
+  const q = $('#quiet'); q.textContent = QUIET[S.phase] || ''; q.hidden = !QUIET[S.phase];
+  lastPhase = S.phase;
+  renderHist(); renderSheet();
+}
+function histHost(){ return P.dir === 'A' ? $('#histSheet') : $('#histPage'); }
+function renderHist(){
+  const host = histHost(); if (!host) return;
+  const visible = P.dir === 'A' ? S.hist : S.tab === 'history';
+  if (!visible && P.dir !== 'C') return;
+  const sc = $('#histScroll'), y = sc ? sc.scrollTop : 0;
+  if (P.dir === 'A') host.innerHTML = `<div class="grab"></div>` + histPanelHTML(true);
+  else if (P.dir === 'C') host.innerHTML = `<div class="topbar" style="margin-top:0;padding-left:14px"><div class="markers"><button data-act="pageTimer">Timer</button><button data-act="pageHist" aria-current="page">History</button></div></div>` + histPanelHTML(false);
+  else host.innerHTML = histPanelHTML(false);
+  const sc2 = $('#histScroll'); if (sc2) sc2.scrollTop = y;
+  markers();
+}
+
+/* ---------- sheets ---------- */
+function sheetHTML(){
+  switch (S.sheet){
+    case 'checkin': return { dismiss:false, html:`<div class="nograb"></div><h3>Still focusing?</h3><p class="sub num">This Focus started at ${hm(S.focusStart)}.</p>
+      <div class="acts"><button class="btn" data-act="checkYes">Yes, keep going</button><button class="btn sec" data-act="checkStop">I stopped at…</button></div>` };
+    case 'stopat': return { dismiss:false, html:`<div class="nograb"></div><h3>When did you stop?</h3><p class="sub num">This Focus started at ${hm(S.focusStart)}.</p>
+      <div class="opts"><div class="opt on" style="cursor:default"><div class="stepper"><button class="pm" data-act="stopMinus" aria-label="5 minutes earlier">−</button><span class="v num"><b>${hm(S.stopAt)}</b><span>Ended at · ${durTxt(S.stopAt-S.focusStart)}</span></span><button class="pm" data-act="stopPlus" aria-label="5 minutes later">+</button></div></div></div>
+      <button class="btn" data-act="stopSave">Save</button>` };
+    case 'forgotten': { const ran = vnow() - S.focusStart; const o = (k, inner) => `<button class="opt ${S.fChoice===k?'on':''}" data-act="fchoice" data-k="${k}">${inner}</button>`;
+      return { dismiss:false, html:`<div class="nograb"></div><h3 class="num">Focus ran ${durTxt(ran)}</h3><p class="sub num">Started at ${hm(S.focusStart)}. Did you stop earlier?</p>
+      <div class="opts">${o('keep', `<span class="radio"></span><span class="grow">Keep</span><span class="val num muted">${durTxt(ran)}</span>`)}
+        <div class="opt ${S.fChoice==='trim'?'on':''}" data-act="fchoice" data-k="trim" role="button" tabindex="0"><span class="radio"></span><span class="grow">Trim</span><span class="val num">${durTxt(S.trimAt-S.focusStart)}</span>
+          ${S.fChoice==='trim' ? `<div class="stepper" style="margin-top:12px"><button class="pm" data-act="trimMinus" aria-label="5 minutes earlier">−</button><span class="v num"><b>${hm(S.trimAt)}</b><span>Ended at</span></span><button class="pm" data-act="trimPlus" aria-label="5 minutes later">+</button></div>` : ''}</div>
+        ${o('discard', `<span class="radio"></span><span class="grow">Discard</span>`)}</div>
+      <button class="btn" data-act="fsave">Save</button>` }; }
+    case 'ratio': { const r = k => `<button class="opt ${S.ratio===k?'on':''}" data-act="setRatio" data-k="${k}"><span class="radio"></span><span class="grow num">1/${k}</span><span class="val num muted">${Math.round(45/k)} min after 45 min</span></button>`;
+      return { dismiss:true, html:`<div class="grab"></div><h3>Break length</h3><p class="sub">A share of the Focus before it.</p><div class="opts">${[3,4,5,6].map(r).join('')}</div><button class="btn" data-act="closeSheet">Done</button>` }; }
+  }
+  return null;
+}
+let shownSheet = null;
+function renderSheet(){
+  const host = $('#sheets'); if (!host) return;
+  const s = sheetHTML();
+  if (!s){ if (shownSheet){ guardUntil = performance.now() + 450; const el = host.querySelector('.sheet'), sc = host.querySelector('.scrim'); el && el.classList.remove('on'); sc && sc.classList.remove('on'); setTimeout(() => { if (!S.sheet) host.innerHTML=''; }, 320); } shownSheet = null; return; }
+  if (shownSheet === S.sheet){ host.querySelector('.sheet').innerHTML = s.html; return; }
+  host.innerHTML = `<div class="scrim" ${s.dismiss ? 'data-act="closeSheet"' : ''}></div><div class="sheet" role="dialog" aria-modal="true">${s.html}</div>`;
+  shownSheet = S.sheet; guardUntil = performance.now() + 450;
+  requestAnimationFrame(() => requestAnimationFrame(() => { host.querySelector('.scrim').classList.add('on'); host.querySelector('.sheet').classList.add('on'); }));
+  if (s.dismiss) dragToClose(host.querySelector('.sheet'), () => { S.sheet = null; renderSheet(); });
+}
+function openHist(){
+  S.hist = true; S.settings = false; renderHist();
+  const sh = $('#histSheet'), sc = $('#histScrim');
+  requestAnimationFrame(() => requestAnimationFrame(() => { sh.classList.add('on'); sc.classList.add('on'); }));
+}
+function closeHist(){ S.hist = false; const sh = $('#histSheet'), sc = $('#histScrim'); sh.style.transform=''; sh.classList.remove('on'); sc.classList.remove('on'); }
+function dragToClose(el, close){
+  let y0 = null, dy = 0;
+  el.addEventListener('touchstart', e => { const sc = el.querySelector('.hist'); if (sc && sc.scrollTop > 0 && !e.target.closest('.hhead,.grab')) return; y0 = e.touches[0].clientY; dy = 0; el.style.transition = 'none'; }, {passive:true});
+  el.addEventListener('touchmove', e => { if (y0 === null) return; dy = Math.max(0, e.touches[0].clientY - y0); if (!reduced()) el.style.transform = `translateY(${dy}px)`; }, {passive:true});
+  el.addEventListener('touchend', () => { if (y0 === null) return; el.style.transition = ''; el.style.transform = ''; if (dy > 110) close(); y0 = null; });
+}
+
+/* ---------- actions ---------- */
+function go(phase){ S.phase = phase; render(false); }
+const A = {
+  primary(){
+    if (performance.now() < guardUntil) return;
+    if (S.phase === 'idle' || S.phase === 'ended'){
+      const inp = $('#intentIn'); if (inp) S.intention = inp.value.trim();
+      S.focusStart = vnow(); S.checkinDone = false; S.editIntent = false; document.activeElement && document.activeElement.blur(); go('focus');
+    } else if (S.phase === 'focus'){
+      S.focusEnd = vnow(); S.log.push({t:'f', s:S.focusStart, e:S.focusEnd, i:S.intention});
+      S.breakMin = breakFor(S.focusEnd - S.focusStart); S.undoUntil = Date.now() + 5000; go('offer');
+    } else if (S.phase === 'offer'){
+      unlockAudio(); S.breakStart = vnow(); S.breakEnd = S.breakStart + S.breakMin*MIN; go('break');
+    } else if (S.phase === 'break'){
+      S.log.push({t:'b', s:S.breakStart, e:vnow()}); S.focusStart = vnow(); S.checkinDone = false; go('focus');
+    }
+  },
+  quiet(){ if (performance.now() < guardUntil || !QUIET[S.phase]) return; S.intention = ''; go('idle'); },
+  undo(){ if (S.phase !== 'offer') return; S.log.pop(); S.undoUntil = 0; go('focus'); },
+  editIntent(){ S.editIntent = true; render(true); const i = $('#intentEdit'); i && i.focus(); },
+  alertsOn(){ setP('alerts','on'); },
+  ratio(){ S.sheet = 'ratio'; renderSheet(); },
+  setRatio(el){ S.ratio = +el.dataset.k; renderSheet(); render(true); },
+  closeSheet(){ S.sheet = null; renderSheet(); },
+  checkYes(){ if (performance.now() < guardUntil) return; S.checkinDone = true; S.sheet = null; renderSheet(); },
+  checkStop(){ if (performance.now() < guardUntil) return; S.stopAt = Math.min(vnow(), S.focusStart + 2*H); S.sheet = 'stopat'; renderSheet(); },
+  stopMinus(){ S.stopAt = Math.max(S.focusStart + MIN, S.stopAt - 5*MIN); renderSheet(); },
+  stopPlus(){ S.stopAt = Math.min(vnow(), S.stopAt + 5*MIN); renderSheet(); },
+  stopSave(){ if (performance.now() < guardUntil) return; S.focusEnd = S.stopAt; S.log.push({t:'f', s:S.focusStart, e:S.focusEnd, i:S.intention}); S.breakMin = breakFor(S.focusEnd-S.focusStart);
+    S.undoUntil = 0; S.sheet = null; go('offer'); },
+  fchoice(el){ S.fChoice = el.dataset.k; renderSheet(); },
+  trimMinus(){ S.trimAt = Math.max(S.focusStart + MIN, S.trimAt - 5*MIN); renderSheet(); },
+  trimPlus(){ S.trimAt = Math.min(vnow(), S.trimAt + 5*MIN); renderSheet(); },
+  fsave(){ if (performance.now() < guardUntil) return; if (S.fChoice === 'keep') S.log.push({t:'f', s:S.focusStart, e:vnow(), i:S.intention});
+    if (S.fChoice === 'trim') S.log.push({t:'f', s:S.focusStart, e:S.trimAt, i:S.intention});
+    S.sheet = null; S.intention = ''; go('idle'); },
+  openHist(){ openHist(); }, closeHist(){ closeHist(); }, toTimer(){ if (P.dir === 'A') closeHist(); else if (P.dir === 'B') A.tabTimer(); else A.pageTimer(); },
+  settings(){ S.settings = true; renderHist(); const sc = $('#histScroll'); if (sc) sc.scrollTop = 0; },
+  settingsBack(){ S.settings = false; renderHist(); },
+  tabTimer(){ S.tab = 'timer'; S.settings = false; tabs(); }, tabHist(){ S.tab = 'history'; tabs(); },
+  pageTimer(){ S.tab = 'timer'; $('#pager').scrollTo({left:0, behavior: reduced() ? 'auto' : 'smooth'}); markers(); },
+  pageHist(){ S.tab = 'history'; renderHist(); const p = $('#pager'); p.scrollTo({left:p.clientWidth, behavior: reduced() ? 'auto' : 'smooth'}); markers(); },
+};
+function tabs(){
+  const hp = $('#histPage');
+  app.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-current', (b.dataset.act === 'tabHist') === (S.tab === 'history') ? 'page' : 'false'));
+  if (S.tab === 'history'){ renderHist(); hp.style.display = 'flex'; hp.classList.add('pre'); void hp.offsetWidth; hp.classList.remove('pre'); }
+  else hp.style.display = 'none';
+}
+const SIM = {
+  breakAlert(){ const n = vnow(); if (S.phase !== 'break'){ S.focusStart = n - 59*MIN; S.focusEnd = n - 12*MIN; S.log.push({t:'f', s:S.focusStart, e:S.focusEnd, i:S.intention}); S.breakMin = 9; S.breakStart = S.focusEnd; }
+    S.breakEnd = n - 3*MIN; S.breakStart = Math.min(S.breakStart, S.breakEnd - MIN); S.log.push({t:'b', s:S.breakStart, e:S.breakEnd}); S.sheet = null; closeAll(); S.phase = 'ended'; lastPhase = 'ended'; render(true); },
+  checkin(){ const n = vnow(); if (S.phase !== 'focus'){ S.phase = 'focus'; } S.focusStart = n - 2*H; S.checkinDone = true; closeAll(); render(true); lastPhase = 'focus'; S.sheet = 'checkin'; renderSheet(); },
+  forgotten(){ const n = vnow(); S.phase = 'focus'; S.focusStart = n - 332*MIN; S.trimAt = S.focusStart + 77*MIN; S.fChoice = 'trim'; S.checkinDone = true; closeAll(); render(true); lastPhase = 'focus'; S.sheet = 'forgotten'; renderSheet(); },
+  reset(){ try { localStorage.clear(); } catch(e){} location.href = location.pathname + '?d=' + P.dir; },
+};
+function closeAll(){ if (P.dir === 'A' && S.hist) closeHist(); if (P.dir === 'B' && S.tab !== 'timer'){ S.tab='timer'; tabs(); } if (P.dir === 'C' && S.tab !== 'timer') A.pageTimer(); }
+function setP(k, v){
+  if (k === 'speed') setSpeed(+v); else { P[k] = v; store.set(k, v); }
+  if (k === 'theme'){ if (v === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = v; }
+  if (k === 'dir'){ S.hist = false; S.settings = false; S.tab = 'timer'; shownSheet = null; shell(); return; }
+  if (k === 'rm') app.classList.toggle('rm', reduced());
+  render(true);
+  $('#panelCtl').innerHTML = `<div style="display:flex;flex-direction:column;gap:16px">${controlsHTML()}</div>`;
+}
+
+document.addEventListener('click', e => {
+  const s = e.target.closest('[data-set]'); if (s){ setP(s.dataset.set, s.dataset.v); return; }
+  const m = e.target.closest('[data-sim]'); if (m){ SIM[m.dataset.sim](); return; }
+  const a = e.target.closest('[data-act]'); if (a && A[a.dataset.act]){ if (a.dataset.act==='fchoice' && e.target.closest('.pm')) return; A[a.dataset.act](a); }
+});
+document.addEventListener('click', e => { if (e.target.id === 'histScrim') closeHist(); });
+document.addEventListener('keydown', e => { const r = e.target.closest && e.target.closest('[role="button"][data-act]'); if (r && e.target === r && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); r.click(); } });
+function bindInputs(){
+  const ie = $('#intentEdit'); if (ie){ const done = () => { S.intention = ie.value.trim(); S.editIntent = false; render(true); };
+    ie.addEventListener('blur', done); ie.addEventListener('keydown', e => { if (e.key === 'Enter') ie.blur(); }); }
+  const ii = $('#intentIn'); if (ii){ ii.addEventListener('input', () => { S.intention = ii.value; }); ii.addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preventDefault(); A.primary(); } }); }
+}
+
+/* ---------- keyboard-aware height (iOS) ---------- */
+if (window.visualViewport){ const vv = visualViewport; const f = () => { document.documentElement.style.setProperty('--vvh', vv.height + 'px'); window.scrollTo(0,0); };
+  vv.addEventListener('resize', f); f(); }
+
+/* ---------- tick ---------- */
+function tick(){
+  const n = vnow();
+  const sbc = $('#sbclock'); if (sbc) sbc.textContent = hm(n).replace(/^0/,'');
+  if (S.phase === 'focus'){
+    const el = $('[data-live="num"]'); if (el){ const t = clockTxt(n - S.focusStart); el.textContent = t; el.classList.toggle('long', t.split(':').length > 2); }
+    if (!S.checkinDone && n - S.focusStart >= 2*H && !S.sheet){ S.checkinDone = true; S.sheet = 'checkin'; renderSheet(); }
+  }
+  if (S.phase === 'break'){
+    if (n >= S.breakEnd){ S.log.push({t:'b', s:S.breakStart, e:S.breakEnd}); chime(); go('ended'); }
+    else { const el = $('[data-live="num"]'); if (el) el.textContent = clockTxt(S.breakEnd - n + 999); }
+  }
+  if (S.phase === 'offer'){ const u = $('[data-live="until"]'); if (u) u.textContent = `Break until ${hm(n + S.breakMin*MIN)}`;
+    if (S.undoUntil && Date.now() >= S.undoUntil){ S.undoUntil = 0; const ud = $('[data-live="undo"]'); if (ud){ ud.innerHTML = ''; ud.removeAttribute('data-live'); } } }
+  const bn = $('[data-live="barnum"]'); if (bn) bn.textContent = S.phase === 'focus' ? clockTxt(n - S.focusStart) : clockTxt(S.breakEnd - n + 999);
+  const tot = $('[data-live="total"]'); if (tot){ const m = Math.round(todayFocus()/MIN); tot.innerHTML = `${Math.floor(m/60)}<small>h</small>${pad(m%60)}<small>m</small>`; }
+}
+
+if (P.theme !== 'system') document.documentElement.dataset.theme = P.theme;
+mqRM.addEventListener && mqRM.addEventListener('change', () => app.classList.toggle('rm', reduced()));
+shell();
+setInterval(tick, 250);
+})();
+</script>
+</body>
+</html>
