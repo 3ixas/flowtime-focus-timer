@@ -51,7 +51,9 @@ A slice merges only with CI green and an independent review. CI runs every gate 
 - type check, lint, Vitest and build;
 - Playwright on WebKit (iPhone and Mac Safari), with axe at zero violations in light and dark on every screen and state;
 - the contrast test (`tests/contrast.test.ts`), which reads the colours from `src/app/globals.css` and checks text at 4.5:1 and control outlines at 3:1 on every ground, including the day light at and between its stops;
-- the timer route's JavaScript at or under 150 kB gzipped (`scripts/check-js-budget.ts`), failing the build above it.
+- the timer route's JavaScript at or under 150 kB gzipped (`scripts/check-js-budget.ts`), failing `npm run build` above it.
+
+Vercel runs plain `next build` (`vercel.json`): its build adapter writes the prerendered HTML the budget check reads to a different place, and CI is the gate that blocks a merge.
 
 Later slices add the security tests against a local Supabase. Every new screen or state gets an axe pass in both schemes.
 
