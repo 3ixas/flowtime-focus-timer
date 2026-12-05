@@ -176,9 +176,12 @@ test.describe("at 375 px wide", () => {
   test("fits a Focus over an hour, h:mm:ss, without clipping", async ({ page }) => {
     await openAt(page, T0);
     await tap(page, "Start Focus");
-    await page.clock.runFor(2 * HOUR - GUARD);
-    await page.getByRole("button", { name: "Yes, keep going" }).click();
-    await page.clock.runFor(7 * HOUR + 59 * MINUTE + 58 * SECOND);
+    // Past the Check-in, which appears on a tick at 2 h, and its tap guard.
+    await page.clock.runFor(2 * HOUR + GUARD);
+    const checkIn = page.getByRole("dialog", { name: "Still focusing?" });
+    await checkIn.getByRole("button", { name: "Yes, keep going" }).click();
+    await expect(checkIn).toBeHidden();
+    await page.clock.runFor(7 * HOUR + 59 * MINUTE + 58 * SECOND - 2 * GUARD);
     await expect(liveNumber(page)).toHaveText("9:59:58");
     await expect(liveNumber(page)).toHaveCSS("font-size", "82px");
     const box = (await liveNumber(page).boundingBox())!;
