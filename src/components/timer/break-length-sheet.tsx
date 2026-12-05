@@ -1,12 +1,8 @@
 // Rendered inside the timer, a client component.
-import { useEffect, useRef } from "react";
 import { BREAK_RATIOS, breakLengthMs, type BreakRatio } from "@/lib/session/engine";
 import { durationText } from "@/lib/session/format";
+import { useDismissableSheet } from "./dismissable-sheet";
 
-/** The sheet slides away over this long (fades, with Reduce Motion). */
-const CLOSE_MS = 200;
-/** Pulled down this far, the sheet closes. */
-const PULL_CLOSE_PX = 80;
 const EXAMPLE_FOCUS_MS = 45 * 60_000;
 
 /**
@@ -22,75 +18,17 @@ export function BreakLengthSheet({
   onChoose: (ratio: BreakRatio) => void;
   onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const closeTimer = useRef<number | null>(null);
-
-  useEffect(() => {
-    const element = dialog.current;
-    if (!element || element.open) return;
-    element.showModal();
+  const { dialogProps, pullProps, close } = useDismissableSheet(onClose, (element) => {
     // The chosen preset takes focus, not Done.
     element.querySelector<HTMLInputElement>("input:checked")?.focus();
-    return () => {
-      if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
-    };
-  }, []);
-
-  const close = () => {
-    const element = dialog.current;
-    if (!element || closeTimer.current !== null) return;
-    element.dataset.closing = "";
-    closeTimer.current = window.setTimeout(() => {
-      element.close();
-      onClose();
-    }, CLOSE_MS);
-  };
-
-  // Pull down on the top of the sheet to close it. It follows the finger (not
-  // with Reduce Motion) and springs back if let go early. Only the top takes
-  // the gesture, so the rest of the sheet still scrolls and zooms.
-  const pull = useRef<{ id: number; y: number } | null>(null);
-  const follow = (dy: number) => {
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (dialog.current) dialog.current.style.transform = dy > 0 && !still ? `translateY(${dy}px)` : "";
-  };
-  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === "mouse") return;
-    pull.current = { id: event.pointerId, y: event.clientY };
-  };
-  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (pull.current?.id !== event.pointerId) return;
-    follow(Math.max(0, event.clientY - pull.current.y));
-  };
-  const onPointerEnd = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (pull.current?.id !== event.pointerId) return;
-    const dy = event.clientY - pull.current.y;
-    pull.current = null;
-    follow(0);
-    if (event.type === "pointerup" && dy > PULL_CLOSE_PX) close();
-  };
+  });
 
   return (
-    <dialog
-      ref={dialog}
-      className="sheet"
-      aria-labelledby="break-length-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-      // A click on the dialog itself, outside its content, is a tap on the scrim.
-      onClick={(event) => {
-        if (event.target === event.currentTarget) close();
-      }}
-    >
+    <dialog {...dialogProps} className="sheet" aria-labelledby="break-length-title">
       <div className="sheet-body">
         <div
           className="sheet-pull -mx-6 -mt-2.5 px-6 pt-2.5"
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerEnd}
-          onPointerCancel={onPointerEnd}
+          {...pullProps}
         >
           <div aria-hidden="true" className="mx-auto mb-[18px] h-[5px] w-[38px] rounded-full bg-line" />
           <h2 id="break-length-title" className="text-[22px] font-semibold tracking-[-0.01em]">

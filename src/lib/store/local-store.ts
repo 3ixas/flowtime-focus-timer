@@ -7,8 +7,11 @@ import {
   currentSession,
   DEFAULT_SETTINGS,
   keptStored,
+  landEdit,
+  type Landed,
   mergeSession,
   rebaseEdit,
+  samePhase,
   type Session,
   type Settings,
 } from "@/lib/session/engine";
@@ -37,25 +40,16 @@ export interface LocalStore {
    * another window's newer edit.
    */
   commit(basis: Session | null, sessions: readonly Session[]): Promise<boolean>;
+  /**
+   * Writes an edit to one Session (from the Break offer or History), made
+   * from `basis`, the copy it was made from (null: an added Session). Read
+   * and written in one transaction, landed by `landEdit`. Anything but
+   * "written" means what is stored differs from what was written, so the
+   * caller re-reads.
+   */
+  edit(basis: Session | null, write: Session): Promise<Landed>;
   loadSettings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<void>;
-}
-
-/**
- * Whether two open Sessions are in the same phase of the same Session. An
- * answered Check-in is a phase too: a Correction made on a copy that hadn't
- * seen "Yes, keep going" mustn't end the Focus.
- */
-function samePhase(a: Session | null, b: Session | null): boolean {
-  if (a === null || b === null) return a === b;
-  return (
-    a.id === b.id &&
-    a.focusEnd === b.focusEnd &&
-    a.breakStart === b.breakStart &&
-    a.breakPlannedEnd === b.breakPlannedEnd &&
-    a.breakEnd === b.breakEnd &&
-    a.checkInAnsweredAt === b.checkInAnsweredAt
-  );
 }
 
 export function openLocalStore(): LocalStore {
@@ -120,6 +114,16 @@ export function openLocalStore(): LocalStore {
           }),
         );
         return asWritten;
+      })();
+      const [wrote] = await Promise.all([writing, tx.done]);
+      return wrote;
+    },
+    async edit(basis, write) {
+      const tx = (await connect()).transaction("sessions", "readwrite");
+      const writing = (async () => {
+        const { record, landed } = landEdit(await tx.store.getAll(), basis, write);
+        if (record) await tx.store.put(record);
+        return landed;
       })();
       const [wrote] = await Promise.all([writing, tx.done]);
       return wrote;

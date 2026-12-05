@@ -255,6 +255,41 @@
     outline: 2px solid var(--ink);
     outline-offset: 3px;
   }
+  /*
+   * History: a full sheet on the flat ground, its rows scrolling between the
+   * header and the bar pinned at the bottom while a Session runs.
+   */
+  .history-sheet[open] {
+    display: flex;
+  }
+  .history-sheet {
+    flex-direction: column;
+    height: calc(100% - env(safe-area-inset-top) - 6px);
+    max-height: none;
+    padding: 0;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  .history-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 24px 24px;
+  }
+  .history-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 12px calc(max(env(safe-area-inset-bottom), 12px) + 4px);
+    padding: 8px 8px 8px 16px;
+    border-radius: 20px;
+    background: var(--surface);
+    box-shadow:
+      0 0 0 1px var(--line),
+      0 10px 24px -14px rgb(0 0 0 / 0.35);
+  }
   @media (prefers-color-scheme: dark) {
     .sheet::backdrop {
       background: rgb(0 0 0 / 0.5);
