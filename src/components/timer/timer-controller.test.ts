@@ -145,9 +145,14 @@ describe("persistence", () => {
     await settle(first.controller);
     first.controller.stop(); // the tab is killed
 
-    await vi.advanceTimersByTimeAsync(3 * HOUR + 7 * SECOND);
+    // Short of the 2 h Check-in.
+    await vi.advanceTimersByTimeAsync(HOUR + 50 * MINUTE + 7 * SECOND);
     const second = await ready();
-    expect(second.state()).toMatchObject({ kind: "focus", focusStart: T0, elapsedMs: 3 * HOUR + 7 * SECOND });
+    expect(second.state()).toMatchObject({
+      kind: "focus",
+      focusStart: T0,
+      elapsedMs: HOUR + 50 * MINUTE + 7 * SECOND,
+    });
 
     await pause(second.controller);
     second.controller.press("primary"); // Take a break: written at once
@@ -155,7 +160,7 @@ describe("persistence", () => {
     second.controller.stop();
 
     const third = await ready();
-    expect(third.state()).toMatchObject({ kind: "breakOffer", breakMs: 37 * MINUTE });
+    expect(third.state()).toMatchObject({ kind: "breakOffer", breakMs: 23 * MINUTE });
     await pause(third.controller);
     third.controller.press("primary"); // Start break
     await settle(third.controller);
@@ -163,7 +168,7 @@ describe("persistence", () => {
 
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     const fourth = await ready();
-    expect(fourth.state()).toMatchObject({ kind: "break", remainingMs: 27 * MINUTE });
+    expect(fourth.state()).toMatchObject({ kind: "break", remainingMs: 13 * MINUTE });
   });
 
   it("records a Break that ran out while the app was closed, without a chime", async () => {
@@ -894,5 +899,125 @@ describe("a second Take a break after Undo, with the clock still set back", () =
     await vi.advanceTimersByTimeAsync(TICK_MS);
     expect(state()).toMatchObject({ kind: "breakOffer", undoable: true });
     expect(controller.undo()).toBe(true);
+  });
+});
+
+describe("the Check-in", () => {
+  const MARK = 2 * HOUR;
+  const WINDOW = 30 * MINUTE;
+
+  async function focusFor(ms: number) {
+    const opened = await ready();
+    opened.controller.press("primary"); // Start Focus
+    await settle(opened.controller);
+    await vi.advanceTimersByTimeAsync(ms);
+    return opened;
+  }
+
+  it("appears at the mark with the app open, and takes no answer for 450 ms", async () => {
+    const { controller, state } = await focusFor(MARK - TICK_MS);
+    expect(state()).toMatchObject({ kind: "focus", checkIn: "ahead" });
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(state()).toMatchObject({ kind: "focus", checkIn: "due" });
+    expect(controller.press("primary")).toBe(false); // no Take a break under the sheet
+    expect(controller.answer({ kind: "keepGoing" })).toBe(false);
+    await vi.advanceTimersByTimeAsync(TAP_GUARD_MS);
+    expect(controller.answer({ kind: "keepGoing" })).toBe(true);
+    await settle(controller);
+    expect(state()).toMatchObject({ kind: "focus", checkIn: "answered" });
+    expect((await openLocalStore().loadSessions())[0].checkInAnsweredAt).not.toBeNull();
+  });
+
+  it("ends the Focus at “I stopped at…” and offers its Break", async () => {
+    const { controller, state } = await focusFor(MARK + 5 * MINUTE);
+    await pause(controller);
+    expect(controller.answer({ kind: "stoppedAt", at: T0 + MARK - 20 * MINUTE })).toBe(true);
+    await settle(controller);
+    expect(state()).toMatchObject({ kind: "breakOffer", focusMs: 100 * MINUTE, breakMs: 20 * MINUTE });
+  });
+
+  it("turns into the Correction when its window runs out with the app open", async () => {
+    const { controller, state } = await focusFor(MARK + WINDOW - TICK_MS);
+    expect(state()).toMatchObject({ checkIn: "due" });
+    await pause(controller);
+    expect(state()).toMatchObject({ checkIn: "forgotten" });
+    // The new sheet holds taps too: no answer lands on it from the old one.
+    expect(controller.answer({ kind: "keep" })).toBe(false);
+    await pause(controller);
+    expect(controller.answer({ kind: "keepGoing" })).toBe(false);
+    expect(controller.answer({ kind: "keep" })).toBe(true);
+    await settle(controller);
+    await pause(controller);
+    expect(state()).toMatchObject({ kind: "start" });
+  });
+
+  it("shows the Check-in on return within its window, and the Correction after it", async () => {
+    const first = await focusFor(0);
+    first.controller.stop(); // the app is closed
+
+    await vi.advanceTimersByTimeAsync(MARK + WINDOW - MINUTE);
+    const second = await ready();
+    expect(second.state()).toMatchObject({ kind: "focus", checkIn: "due" });
+    second.controller.stop();
+
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    const third = await ready();
+    expect(third.state()).toMatchObject({ kind: "focus", checkIn: "forgotten" });
+    await pause(third.controller);
+    expect(third.controller.answer({ kind: "trim", at: T0 + MARK })).toBe(true);
+    await settle(third.controller);
+    await pause(third.controller);
+    expect(third.state()).toMatchObject({ kind: "start", todayMs: MARK });
+  });
+
+  it("isn't taken back by a wall clock set back before its mark", async () => {
+    const { controller, state } = await focusFor(MARK + MINUTE);
+    expect(state()).toMatchObject({ checkIn: "due" });
+    vi.setSystemTime(T0 + MARK - HOUR); // the wall clock only
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(state()).toMatchObject({ checkIn: "due" });
+    await pause(controller);
+    expect(controller.answer({ kind: "keepGoing" })).toBe(true);
+    await settle(controller);
+    expect(state()).toMatchObject({ checkIn: "answered" });
+  });
+
+  it("stays a Forgotten Focus when the wall clock goes back into the window", async () => {
+    const { controller, state } = await focusFor(MARK + WINDOW + MINUTE);
+    expect(state()).toMatchObject({ checkIn: "forgotten" });
+    vi.setSystemTime(T0 + MARK + MINUTE);
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(state()).toMatchObject({ checkIn: "forgotten" });
+    await pause(controller);
+    expect(controller.answer({ kind: "keepGoing" })).toBe(false);
+    expect(controller.answer({ kind: "discard" })).toBe(true);
+    await settle(controller);
+    expect((await openLocalStore().loadSessions())[0].deletedAt).not.toBeNull();
+  });
+
+  it("is forgotten after a device sleep that the monotonic clock didn't count", async () => {
+    const { state } = await focusFor(MARK + MINUTE);
+    expect(state()).toMatchObject({ checkIn: "due" });
+    // Asleep: the wall clock moves on hours, the monotonic clock doesn't.
+    vi.setSystemTime(Date.now() + 5 * HOUR);
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(state()).toMatchObject({ checkIn: "forgotten" });
+  });
+
+  it("refuses a Correction from a window that hadn't seen “Yes, keep going”", async () => {
+    const here = await focusFor(0);
+    const other = await ready(); // reads the running Focus
+    await vi.advanceTimersByTimeAsync(MARK + MINUTE);
+    expect(here.controller.answer({ kind: "keepGoing" })).toBe(true);
+    await settle(here.controller);
+
+    await vi.advanceTimersByTimeAsync(WINDOW);
+    expect(other.state()).toMatchObject({ checkIn: "forgotten" }); // its copy is stale
+    await pause(other.controller);
+    expect(other.controller.answer({ kind: "discard" })).toBe(true);
+    await settle(other.controller);
+    expect(other.state()).toMatchObject({ kind: "focus", checkIn: "answered" });
+    const [session] = await openLocalStore().loadSessions();
+    expect(session).toMatchObject({ deletedAt: null, endedAt: null, focusEnd: null });
   });
 });

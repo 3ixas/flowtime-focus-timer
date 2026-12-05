@@ -6,6 +6,7 @@ import { INTENTION_MAX } from "@/lib/session/engine";
 import { clockTime, countdownText, durationText, timerText } from "@/lib/session/format";
 import { openLocalStore } from "@/lib/store/local-store";
 import { BreakLengthSheet } from "./break-length-sheet";
+import { CheckInSheet, CorrectionSheet } from "./check-in-sheets";
 import { createChime } from "./chime";
 import { TimerController } from "./timer-controller";
 
@@ -39,6 +40,10 @@ export function Timer() {
   const [intention, setIntention] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
   const screen = useFollowVisualViewport();
+  // The Check-in, or the Correction of a Forgotten Focus: over the running timer until answered.
+  const checkIn = state.kind === "focus" ? state.checkIn : null;
+  const LockedSheet =
+    checkIn === "due" ? CheckInSheet : checkIn === "forgotten" ? CorrectionSheet : null;
   // The sheet belongs to the start screen: leaving it (another window started
   // a Focus) closes the sheet rather than leaving it to reappear later.
   if (sheetOpen && ready && state.kind !== "start") setSheetOpen(false);
@@ -112,6 +117,17 @@ export function Timer() {
       <p className="sr-only" aria-live="polite">
         {announcement}
       </p>
+      {ready && LockedSheet && state.kind === "focus" && (
+        <LockedSheet
+          key={`${state.checkIn} ${state.session.id}`}
+          focusStart={state.focusStart}
+          checkInAt={state.checkInAt}
+          now={state.focusStart + state.elapsedMs}
+          onAnswer={(answer) => controller.answer(answer)}
+          tapsOpen={() => controller.tapsOpen()}
+          holdTaps={() => controller.holdTaps()}
+        />
+      )}
       {sheetOpen && state.kind === "start" && (
         <BreakLengthSheet
           ratio={state.breakRatio}
@@ -240,7 +256,10 @@ function Stage({ state, intention, onIntention, onStart, onBreakLength, onEditIn
             onSave={onEditIntention}
           />
           <LiveNumber text={timerText(state.elapsedMs)} />
-          <p className="text-[17px] text-muted">Since {clockTime(state.focusStart)}</p>
+          {/* Until Alerts exist, no Check-in reaches this device but the one on screen. */}
+          <p className="text-[17px] text-muted">
+            No alert on this device · Check-in at {clockTime(state.checkInAt)}
+          </p>
         </div>
       );
     case "breakOffer": {

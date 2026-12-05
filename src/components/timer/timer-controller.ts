@@ -5,14 +5,18 @@
 
 import {
   actionsFor,
+  answerCheckIn,
   applyAction,
+  CHECK_IN_WINDOW_MS,
   currentSession,
   deriveState,
   DEFAULT_SETTINGS,
   setIntention,
   settleBreak,
   type Action,
+  type Answer,
   type BreakRatio,
+  type CheckInFloor,
   type Session,
   type Settings,
   type TimerKind,
@@ -96,11 +100,24 @@ function announce(state: TimerState): string {
   }
 }
 
+/** The sheet a state puts over the timer: the Check-in, or the Correction of a Forgotten Focus. */
+function sheetOf(state: TimerState): "checkIn" | "correction" | null {
+  if (state.kind !== "focus") return null;
+  return state.checkIn === "due" ? "checkIn" : state.checkIn === "forgotten" ? "correction" : null;
+}
+
 /** Changes whenever something on screen would change: every value it shows. */
 function viewKey(state: TimerState): string {
   switch (state.kind) {
     case "focus":
-      return `focus ${timerText(state.elapsedMs)} ${clockTime(state.focusStart)} ${state.session.intention ?? ""}`;
+      return [
+        "focus",
+        timerText(state.elapsedMs),
+        clockTime(state.focusStart),
+        clockTime(state.checkInAt),
+        state.checkIn,
+        state.session.intention ?? "",
+      ].join(" ");
     case "breakOffer":
       return [
         "offer",
@@ -148,6 +165,12 @@ export class TimerController {
    * wall clock set back can't bring an expired Undo back.
    */
   private undoEnds: { key: string; at: number } | null = null;
+  /**
+   * The running Focus whose Check-in this screen has shown, and when its
+   * window closes on the monotonic clock: a wall clock set back can't take
+   * the Check-in back, or bring it back once the Focus is forgotten.
+   */
+  private checkInSeen: { key: string; forgottenAt: number } | null = null;
   private guardUntil = -Infinity;
   private saving: Promise<void> = Promise.resolve();
   private writes = 0;
@@ -252,7 +275,7 @@ export class TimerController {
    * is what was typed in its field. Returns whether the tap did anything.
    */
   press(slot: Slot, options: { intention?: string } = {}): boolean {
-    if (!this.snapshot.ready || this.monotonic() < this.guardUntil) return false;
+    if (!this.tapsOpen()) return false;
     const action = actionsFor(this.snapshot.state)[slot];
     if (!action) return false;
     if (action === "startBreak") this.chime.unlock();
@@ -264,9 +287,30 @@ export class TimerController {
     if (!this.snapshot.ready) return false;
     // Checked afresh at the tap: the screen may not have repainted since Undo ran out.
     const now = this.now();
-    const state = this.limitUndo(deriveState(this.sessions, this.settings, now), now);
+    const state = this.derive(now);
     if (!actionsFor(state).other.includes("undo")) return false;
     return this.perform("undo");
+  }
+
+  /** Answers the Check-in, or corrects a Forgotten Focus. Returns whether it was taken. */
+  answer(answer: Answer): boolean {
+    if (!this.tapsOpen()) return false;
+    const writes = answerCheckIn(
+      this.sessions,
+      this.settings,
+      this.now(),
+      answer,
+      this.checkInFloor(),
+    );
+    if (!writes) return false;
+    this.write(writes);
+    this.refresh();
+    return true;
+  }
+
+  /** Whether a tap would be taken now: false during the tap guard. */
+  tapsOpen(): boolean {
+    return this.snapshot.ready && this.monotonic() >= this.guardUntil;
   }
 
   /** Adds, edits or clears the running Focus's Intention. */
@@ -296,7 +340,10 @@ export class TimerController {
   }
 
   private perform(action: Action, options: { intention?: string } = {}): boolean {
-    const writes = applyAction(action, this.sessions, this.settings, this.now(), this.newId, options);
+    const writes = applyAction(action, this.sessions, this.settings, this.now(), this.newId, {
+      ...options,
+      checkInFloor: this.checkInFloor(),
+    });
     if (!writes) return false;
     // A Take a break tapped here is a new offer with its own 5 seconds, even
     // when a clock set back gives it the same end as an earlier one.
@@ -417,7 +464,7 @@ export class TimerController {
     if (!this.loaded) return;
     const now = this.now();
     const previous = this.snapshot;
-    let state = this.limitUndo(deriveState(this.sessions, this.settings, now), now);
+    let state = this.derive(now);
 
     // A Break that has run out is recorded with its planned end.
     if (state.kind === "breakEnded" && state.session.breakEnd === null) {
@@ -427,6 +474,9 @@ export class TimerController {
         state = deriveState(this.sessions, this.settings, now);
       }
     }
+
+    // A sheet that appears, changes or goes takes no tap meant for what was there.
+    if (sheetOf(state) !== sheetOf(previous.state)) this.holdTaps();
 
     if (!previous.ready) {
       this.emit({ ...previous, ready: true, failed: false, state, shown: state, ...labels(state) });
@@ -468,6 +518,34 @@ export class TimerController {
       announcement:
         recordKey(state) === recordKey(previous.state) ? previous.announcement : announce(state),
     });
+  }
+
+  /** The state at `now`, with the Check-in and Undo held to what this screen has seen. */
+  private derive(now: number): TimerState {
+    const state = deriveState(this.sessions, this.settings, now, this.checkInFloor());
+    if (state.kind === "focus" && (state.checkIn === "due" || state.checkIn === "forgotten")) {
+      const key = `${state.session.id} ${state.session.focusStart}`;
+      if (state.checkIn === "forgotten") {
+        this.checkInSeen = { key, forgottenAt: -Infinity };
+      } else if (this.checkInSeen?.key !== key) {
+        const left = state.checkInAt + CHECK_IN_WINDOW_MS - now;
+        this.checkInSeen = { key, forgottenAt: this.monotonic() + left };
+      }
+    }
+    return this.limitUndo(state, now);
+  }
+
+  /**
+   * The running Focus's Check-in as this screen has seen it: due once shown,
+   * forgotten once its window has run out on the monotonic clock. The wall
+   * clock still moves it on: a device asleep for hours barely moves the
+   * monotonic clock.
+   */
+  private checkInFloor(): CheckInFloor {
+    const session = currentSession(this.sessions);
+    if (!session || session.focusEnd !== null || session.checkInAnsweredAt !== null) return null;
+    if (this.checkInSeen?.key !== `${session.id} ${session.focusStart}`) return null;
+    return this.monotonic() >= this.checkInSeen.forgottenAt ? "forgotten" : "due";
   }
 
   /** Undo ends 5 seconds after the Focus did, measured on the monotonic clock once seen. */

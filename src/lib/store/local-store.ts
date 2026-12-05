@@ -41,7 +41,11 @@ export interface LocalStore {
   saveSettings(settings: Settings): Promise<void>;
 }
 
-/** Whether two open Sessions are in the same phase of the same Session. */
+/**
+ * Whether two open Sessions are in the same phase of the same Session. An
+ * answered Check-in is a phase too: a Correction made on a copy that hadn't
+ * seen "Yes, keep going" mustn't end the Focus.
+ */
 function samePhase(a: Session | null, b: Session | null): boolean {
   if (a === null || b === null) return a === b;
   return (
@@ -49,7 +53,8 @@ function samePhase(a: Session | null, b: Session | null): boolean {
     a.focusEnd === b.focusEnd &&
     a.breakStart === b.breakStart &&
     a.breakPlannedEnd === b.breakPlannedEnd &&
-    a.breakEnd === b.breakEnd
+    a.breakEnd === b.breakEnd &&
+    a.checkInAnsweredAt === b.checkInAnsweredAt
   );
 }
 

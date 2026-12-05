@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   actionsFor,
+  answerCheckIn,
   applyAction,
+  CHECK_IN_WINDOW_MS,
   focusTodayMs,
   keptStored,
   mergeSession,
@@ -14,6 +16,8 @@ import {
   sessionDay,
   settleBreak,
   type Action,
+  type Answer,
+  type CheckInFloor,
   type Session,
   type Settings,
 } from "./engine";
@@ -52,6 +56,15 @@ function device(settings: Settings = DEFAULT_SETTINGS) {
       stored = [...byId.values()].map((s) => JSON.stringify(s));
       return writes;
     },
+    /** Answers the Check-in or corrects a Forgotten Focus; null when refused. */
+    answer(answer: Answer, floor: CheckInFloor = null) {
+      const writes = answerCheckIn(sessions(), settings, now, answer, floor);
+      if (!writes) return null;
+      const byId = new Map(sessions().map((s) => [s.id, s]));
+      for (const write of writes) byId.set(write.id, write);
+      stored = [...byId.values()].map((s) => JSON.stringify(s));
+      return writes;
+    },
     write(session: Session) {
       stored = sessions().map((s) => JSON.stringify(s.id === session.id ? session : s));
     },
@@ -78,7 +91,7 @@ describe("Break length", () => {
   });
 
   it("uses the ratio in the settings when the Focus ends, 1/5 by default", () => {
-    const d = device({ breakRatio: 3 });
+    const d = device({ ...DEFAULT_SETTINGS, breakRatio: 3 });
     d.act("startFocus");
     d.advance(30 * MINUTE);
     d.act("takeBreak");
@@ -592,5 +605,222 @@ describe("an Intention edit after another window changed the phase", () => {
     const endedAgain = applyAction("takeBreak", [basis], DEFAULT_SETTINGS, d.now + SECOND, () => "x")![0];
     expect(rebaseEdit(ended, endedAgain, basis)).toBeNull();
     expect(rebaseEdit(ended, setIntention([basis], "x", d.now)!, null)).toBeNull();
+  });
+});
+
+describe("the Check-in", () => {
+  const MARK = 2 * HOUR;
+  const at = (time: number) => new Date(time).toISOString();
+
+  it("is due at the mark, 2 h by default, and answerable for 30 minutes", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(MARK - 1);
+    expect(d.state()).toMatchObject({ kind: "focus", checkIn: "ahead", checkInAt: T0 + MARK });
+    d.advance(1);
+    expect(d.state()).toMatchObject({ kind: "focus", checkIn: "due" });
+    d.advance(CHECK_IN_WINDOW_MS - 1);
+    expect(d.state()).toMatchObject({ kind: "focus", checkIn: "due" });
+    d.advance(1);
+    expect(d.state()).toMatchObject({ kind: "focus", checkIn: "forgotten" });
+  });
+
+  it("asks at the mark in the settings", () => {
+    const d = device({ ...DEFAULT_SETTINGS, checkInMinutes: 90 });
+    d.act("startFocus");
+    d.advance(90 * MINUTE);
+    expect(d.state()).toMatchObject({ kind: "focus", checkIn: "due", checkInAt: T0 + 90 * MINUTE });
+  });
+
+  it("takes no Take a break until it is answered, and asks only once", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(MARK + MINUTE);
+    expect(actionsFor(d.state())).toEqual({ primary: null, quiet: null, other: [] });
+    expect(applyAction("takeBreak", d.sessions(), DEFAULT_SETTINGS, d.now, () => "x")).toBeNull();
+
+    d.answer({ kind: "keepGoing" });
+    expect(d.sessions()[0].checkInAnsweredAt).toBe(at(d.now));
+    expect(d.state()).toMatchObject({ kind: "focus", checkIn: "answered" });
+    d.advance(10 * HOUR); // never a second Check-in, never forgotten
+    expect(d.state()).toMatchObject({ kind: "focus", checkIn: "answered" });
+    d.act("takeBreak");
+    expect(d.state()).toMatchObject({ kind: "breakOffer", focusMs: 12 * HOUR + MINUTE });
+  });
+
+  it("ends the Focus at the time chosen in “When did you stop?” and offers its Break", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(MARK + 12 * MINUTE);
+    d.answer({ kind: "stoppedAt", at: T0 + MARK - 25 * MINUTE });
+    expect(d.state()).toMatchObject({
+      kind: "breakOffer",
+      focusEnd: T0 + 95 * MINUTE,
+      focusMs: 95 * MINUTE,
+      breakMs: 19 * MINUTE,
+      breakUntil: d.now + 19 * MINUTE,
+    });
+    expect(d.sessions()[0]).toMatchObject({ checkInAnsweredAt: at(d.now), endedAt: null });
+  });
+
+  it("keeps a chosen end between a minute into the Focus and now", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(MARK + 5 * MINUTE);
+    d.answer({ kind: "stoppedAt", at: T0 - HOUR });
+    expect(d.state()).toMatchObject({ kind: "breakOffer", focusMs: MINUTE });
+
+    const later = device();
+    later.act("startFocus");
+    later.advance(MARK + 5 * MINUTE);
+    later.answer({ kind: "stoppedAt", at: later.now + HOUR });
+    expect(later.state()).toMatchObject({ kind: "breakOffer", focusMs: MARK + 5 * MINUTE });
+  });
+
+  it("isn't answered before its mark, nor once its window has run out", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(MARK - MINUTE);
+    expect(d.answer({ kind: "keepGoing" })).toBeNull();
+    expect(d.answer({ kind: "keep" })).toBeNull();
+    d.advance(MINUTE + CHECK_IN_WINDOW_MS);
+    expect(d.answer({ kind: "keepGoing" })).toBeNull();
+    expect(d.answer({ kind: "stoppedAt", at: T0 + MARK })).toBeNull();
+    expect(d.state()).toMatchObject({ kind: "focus", checkIn: "forgotten" });
+  });
+
+  it("never ends the Focus after now when the clock is set back to its first minute", () => {
+    for (const answer of [
+      { kind: "stoppedAt", at: T0 + 2 * HOUR },
+      { kind: "trim", at: T0 + 2 * HOUR },
+    ] as const) {
+      const d = device();
+      d.act("startFocus");
+      d.setClock(T0 + 30 * SECOND);
+      const floor = answer.kind === "trim" ? "forgotten" : "due";
+      const [session] = d.answer(answer, floor)!;
+      expect(session.focusEnd).toBe(at(T0 + 30 * SECOND));
+      if (session.endedAt) expect(Date.parse(session.endedAt)).toBeGreaterThanOrEqual(T0 + 30 * SECOND);
+    }
+  });
+
+  it("is held at what the caller has seen when the clock is set back", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(MARK + 40 * MINUTE); // forgotten, then the clock goes back an hour
+    d.setClock(d.now - HOUR);
+    expect(d.state()).toMatchObject({ checkIn: "ahead" });
+    expect(deriveState(d.sessions(), DEFAULT_SETTINGS, d.now, "due")).toMatchObject({ checkIn: "due" });
+    expect(deriveState(d.sessions(), DEFAULT_SETTINGS, d.now, "forgotten")).toMatchObject({ checkIn: "forgotten" });
+    expect(d.answer({ kind: "keepGoing" }, "forgotten")).toBeNull();
+    expect(d.answer({ kind: "discard" }, "forgotten")).not.toBeNull();
+  });
+
+  it("never holds a Forgotten Focus back: the wall clock moves it on past the window", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(MARK + CHECK_IN_WINDOW_MS);
+    expect(deriveState(d.sessions(), DEFAULT_SETTINGS, d.now, "due")).toMatchObject({ checkIn: "forgotten" });
+  });
+
+  it("doesn't touch a Focus that has ended or a Break", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(30 * MINUTE);
+    d.act("takeBreak");
+    d.act("startBreak");
+    d.advance(3 * HOUR);
+    expect(d.answer({ kind: "keepGoing" }, "due")).toBeNull();
+    expect(d.answer({ kind: "keep" }, "forgotten")).toBeNull();
+    expect(d.state()).toMatchObject({ kind: "breakEnded" });
+  });
+});
+
+describe("a Forgotten Focus", () => {
+  const MARK = 2 * HOUR;
+  const at = (time: number) => new Date(time).toISOString();
+
+  function forgotten(after = 5 * HOUR + 32 * MINUTE) {
+    const d = device();
+    d.act("startFocus", { intention: "Draft the spec" });
+    d.advance(after);
+    expect(d.state()).toMatchObject({ kind: "focus", checkIn: "forgotten" });
+    return d;
+  }
+
+  it("is kept all: the Focus ends now and the Session closes", () => {
+    const d = forgotten();
+    d.answer({ kind: "keep" });
+    expect(d.state()).toMatchObject({ kind: "start", todayMs: 5 * HOUR + 32 * MINUTE });
+    expect(d.sessions()[0]).toMatchObject({
+      focusEnd: at(d.now),
+      endedAt: at(d.now),
+      breakStart: null,
+      checkInAnsweredAt: null,
+      deletedAt: null,
+      intention: "Draft the spec",
+    });
+  });
+
+  it("is trimmed to a chosen end, and the Session closes now", () => {
+    const d = forgotten();
+    d.answer({ kind: "trim", at: T0 + MARK - 10 * MINUTE });
+    expect(d.state()).toMatchObject({ kind: "start", todayMs: 110 * MINUTE });
+    expect(d.sessions()[0]).toMatchObject({
+      focusEnd: at(T0 + 110 * MINUTE),
+      endedAt: at(d.now),
+      breakStart: null,
+      deletedAt: null,
+    });
+  });
+
+  it("is trimmed no shorter than a minute and no later than now", () => {
+    const short = forgotten();
+    short.answer({ kind: "trim", at: T0 });
+    expect(short.sessions()[0].focusEnd).toBe(at(T0 + MINUTE));
+    const long = forgotten();
+    long.answer({ kind: "trim", at: long.now + HOUR });
+    expect(long.sessions()[0].focusEnd).toBe(at(long.now));
+  });
+
+  it("is discarded: left out of today's Focus, and the Session closes", () => {
+    const d = forgotten();
+    d.answer({ kind: "discard" });
+    expect(d.state()).toMatchObject({ kind: "start", todayMs: null });
+    expect(d.sessions()[0]).toMatchObject({ deletedAt: at(d.now), endedAt: at(d.now) });
+  });
+
+  it("is settled only by a Correction", () => {
+    const d = forgotten();
+    expect(actionsFor(d.state())).toEqual({ primary: null, quiet: null, other: [] });
+    expect(applyAction("takeBreak", d.sessions(), DEFAULT_SETTINGS, d.now, () => "x")).toBeNull();
+    expect(d.answer({ kind: "keepGoing" })).toBeNull();
+    expect(d.answer({ kind: "stoppedAt", at: T0 + MARK })).toBeNull();
+  });
+
+  it("comes back the same after a reload: it is derived from the stored times", () => {
+    const d = forgotten(MARK + CHECK_IN_WINDOW_MS);
+    const reread = deriveState(d.sessions(), DEFAULT_SETTINGS, d.now);
+    expect(reread).toMatchObject({ kind: "focus", checkIn: "forgotten", elapsedMs: MARK + CHECK_IN_WINDOW_MS });
+  });
+});
+
+describe("an answered Check-in", () => {
+  it("is a phase: the write carries it, and a write that hadn't seen it doesn't remove it", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(2 * HOUR + MINUTE);
+    const [basis] = d.sessions();
+    const [answered] = d.answer({ kind: "keepGoing" })!;
+    // A stale window corrects the same Focus later: the rebase refuses it.
+    d.advance(40 * MINUTE);
+    const [discarded] = answerCheckIn([basis], DEFAULT_SETTINGS, d.now, { kind: "discard" })!;
+    expect(rebaseEdit(answered, discarded, basis)).toBeNull();
+    // An Intention edit from that window lands, keeping the answer.
+    const named = setIntention([basis], "Read", d.now)!;
+    expect(rebaseEdit(answered, named, basis)).toMatchObject({
+      intention: "Read",
+      checkInAnsweredAt: answered.checkInAnsweredAt,
+    });
   });
 });
