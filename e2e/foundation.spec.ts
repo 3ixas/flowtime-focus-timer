@@ -23,7 +23,7 @@ for (const scheme of ["light", "dark"] as const) {
 
     test.beforeEach(async ({ page }) => {
       await page.goto("/");
-      await expect(page.getByRole("heading", { level: 1, name: "Flowtime" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Start Focus" })).toBeVisible();
     });
 
     test("has no axe violations", async ({ page }) => {
@@ -48,9 +48,9 @@ for (const scheme of ["light", "dark"] as const) {
 
 test("sets interface text in Figtree with tabular lining figures", async ({ page }) => {
   await page.goto("/");
-  const heading = page.getByRole("heading", { level: 1 });
-  await expect(heading).toHaveCSS("font-family", /Figtree/);
-  await expect(heading).toHaveCSS("font-variant-numeric", /lining-nums tabular-nums/);
+  const start = page.getByRole("button", { name: "Start Focus" });
+  await expect(start).toHaveCSS("font-family", /Figtree/);
+  await expect(start).toHaveCSS("font-variant-numeric", /lining-nums tabular-nums/);
   const loaded = await page.evaluate(async () => {
     const family = getComputedStyle(document.documentElement)
       .getPropertyValue("--font-figtree")

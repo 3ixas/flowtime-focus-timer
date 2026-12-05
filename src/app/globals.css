@@ -133,3 +133,45 @@
     @apply bg-bg text-ink;
   }
 }
+
+/*
+ * Timer screen (DESIGN.md, Core loop on iPhone). States change in place: the
+ * stage fades out over 160 ms while rising 8 px, then fades in from 8 px below;
+ * the button's label cross-fades in 150 ms; the button itself never moves.
+ * Reduce Motion keeps the fades and drops the movement.
+ */
+@layer components {
+  .timer-top {
+    margin-top: env(safe-area-inset-top);
+  }
+  .timer-dock {
+    padding-bottom: calc(max(env(safe-area-inset-bottom), 12px) + 8px);
+  }
+  .timer-stage {
+    transition:
+      opacity 160ms ease,
+      transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .timer-stage[data-stage="out"] {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  .timer-stage[data-stage="enter"] {
+    opacity: 0;
+    transform: translateY(8px);
+    transition: none;
+  }
+  .timer-label,
+  .timer-quiet {
+    transition: opacity 150ms ease;
+  }
+  .timer-label[data-out],
+  .timer-quiet[data-out] {
+    opacity: 0;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .timer-stage[data-stage] {
+      transform: none;
+    }
+  }
+}

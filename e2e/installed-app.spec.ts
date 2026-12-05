@@ -3,7 +3,8 @@ import { expect, test, type Page } from "@playwright/test";
 const BG_LIGHT = "#ece9e4";
 
 async function expectAppShell(page: Page) {
-  await expect(page.getByRole("heading", { level: 1, name: "Flowtime" })).toBeVisible();
+  // The timer works offline: the local store is on the device.
+  await expect(page.getByRole("button", { name: "Start Focus" })).toBeVisible();
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(236, 233, 228)");
   // The self-hosted fonts come from the precache too.
   const loaded = await page.evaluate(async () => {

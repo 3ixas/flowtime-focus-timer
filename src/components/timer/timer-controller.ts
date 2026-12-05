@@ -1,0 +1,396 @@
+// Drives the timer screen: loads the stored Sessions, repaints from the Session
+// engine, applies taps, persists every change and plays the chime at Break end.
+// It holds no time of its own: every repaint asks the engine for the state at
+// `now`, so a throttled or suspended page shows the right time on its next tick.
+
+import {
+  ACTIONS,
+  applyAction,
+  currentSession,
+  deriveState,
+  DEFAULT_SETTINGS,
+  settleBreak,
+  type Session,
+  type Settings,
+  type TimerKind,
+  type TimerState,
+} from "@/lib/session/engine";
+import { clockTime, countdownText, durationText, timerText } from "@/lib/session/format";
+import type { LocalStore } from "@/lib/store/local-store";
+
+/** Taps on either slot are ignored this long after any state change. */
+export const TAP_GUARD_MS = 450;
+/** The stage content fades out (rising 8 px) over this long before the swap. */
+export const STAGE_OUT_MS = 160;
+/** The button's label cross-fades over this long. */
+export const LABEL_FADE_MS = 150;
+/** How often the screen repaints. Only a visible change re-renders. */
+export const TICK_MS = 250;
+/** A Break noticed ending later than this (a suspended page) gets no chime. */
+export const CHIME_LATE_MS = 10_000;
+/** A failed read of the local store is retried after this long. */
+export const RETRY_READ_MS = 1000;
+
+export type Slot = "primary" | "quiet";
+
+export interface TimerSnapshot {
+  ready: boolean;
+  /** The local store couldn't be read yet; reads keep being retried. */
+  failed: boolean;
+  /** The state now. */
+  state: TimerState;
+  /** The state the stage shows: the previous one while it fades out. */
+  shown: TimerState;
+  /** out: fading out; enter: placed below, about to fade in; in: settled. */
+  stage: "in" | "out" | "enter";
+  /** The state whose primary action labels the button. */
+  label: TimerKind;
+  labelOut: boolean;
+  /** Read out once by a polite live region when the state changes. */
+  announcement: string;
+}
+
+export interface Chime {
+  /** Safari plays audio only after a gesture: call from a tap. */
+  unlock(): void;
+  play(): void;
+}
+
+export interface TimerDeps {
+  store: LocalStore;
+  chime: Chime;
+  now?: () => number;
+  monotonic?: () => number;
+  newId?: () => string;
+  /** Runs after the browser has painted the current frame. */
+  afterPaint?: (callback: () => void) => void;
+  isVisible?: () => boolean;
+}
+
+const START: TimerState = { kind: "start" };
+
+function announce(state: TimerState): string {
+  switch (state.kind) {
+    case "start":
+      return "Session ended";
+    case "focus":
+      return `Focus since ${clockTime(state.focusStart)}`;
+    case "breakOffer":
+      return `${durationText(state.focusMs)} of Focus. Break until ${clockTime(state.breakUntil)}`;
+    case "break":
+      return `Break until ${clockTime(state.breakPlannedEnd)}`;
+    case "breakEnded":
+      return `Break ended at ${clockTime(state.breakEndedAt)}`;
+  }
+}
+
+/** Changes whenever something on screen would change: every value it shows. */
+function viewKey(state: TimerState): string {
+  switch (state.kind) {
+    case "focus":
+      return `focus ${timerText(state.elapsedMs)} ${clockTime(state.focusStart)}`;
+    case "breakOffer":
+      return `offer ${durationText(state.focusMs)} ${durationText(state.breakMs)} ${clockTime(state.breakUntil)}`;
+    case "break":
+      return `break ${countdownText(state.remainingMs)} ${clockTime(state.breakPlannedEnd)}`;
+    case "breakEnded":
+      return `ended ${clockTime(state.breakEndedAt)} ${durationText(state.focusMs)}`;
+    case "start":
+      return "start";
+  }
+}
+
+/** Changes when the stored Session behind the screen changes, not as time passes. */
+function recordKey(state: TimerState): string {
+  if (state.kind === "start") return "start";
+  const { id, focusStart, focusEnd, breakStart, breakPlannedEnd, breakEnd } = state.session;
+  return [id, focusStart, focusEnd, breakStart, breakPlannedEnd, breakEnd].join(" ");
+}
+
+export class TimerController {
+  private sessions: Session[] = [];
+  private settings: Settings = DEFAULT_SETTINGS;
+  private snapshot: TimerSnapshot = {
+    ready: false,
+    failed: false,
+    state: START,
+    shown: START,
+    stage: "in",
+    label: "start",
+    labelOut: false,
+    announcement: "",
+  };
+  private listeners = new Set<() => void>();
+  private guardUntil = -Infinity;
+  private saving: Promise<void> = Promise.resolve();
+  private writes = 0;
+  /**
+   * Nothing is shown, and no tap is taken, until the local store has been read
+   * once: a Start Focus over an unread store would open a second Session.
+   */
+  private loaded = false;
+  private reloading: Promise<void> | null = null;
+  private reloadAgain = false;
+  /** Bumped by start and stop, so work begun before a stop can't land after it. */
+  private generation = 0;
+  private timers: ReturnType<typeof setTimeout>[] = [];
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private ticker: ReturnType<typeof setInterval> | null = null;
+  private stopListening: (() => void) | null = null;
+
+  private readonly store: LocalStore;
+  private readonly chime: Chime;
+  private readonly now: () => number;
+  private readonly monotonic: () => number;
+  private readonly newId: () => string;
+  private readonly afterPaint: (callback: () => void) => void;
+  private readonly isVisible: () => boolean;
+
+  constructor(deps: TimerDeps) {
+    this.store = deps.store;
+    this.chime = deps.chime;
+    this.now = deps.now ?? (() => Date.now());
+    this.monotonic = deps.monotonic ?? (() => performance.now());
+    this.newId = deps.newId ?? (() => crypto.randomUUID());
+    this.afterPaint =
+      deps.afterPaint ??
+      ((callback) => requestAnimationFrame(() => requestAnimationFrame(callback)));
+    this.isVisible = deps.isVisible ?? (() => document.visibilityState === "visible");
+  }
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getSnapshot = () => this.snapshot;
+
+  /** Loads the stored Sessions and starts repainting. Returns a stop function. */
+  start(): () => void {
+    this.generation += 1;
+    void this.reload();
+    this.ticker = setInterval(() => this.refresh(), TICK_MS);
+    if (typeof document !== "undefined") {
+      // Opening or returning to the app lands on the current state, including
+      // changes made in another window.
+      const onShow = () => {
+        if (this.isVisible()) void this.reload();
+      };
+      document.addEventListener("visibilitychange", onShow);
+      window.addEventListener("pageshow", onShow);
+      window.addEventListener("focus", onShow);
+      this.stopListening = () => {
+        document.removeEventListener("visibilitychange", onShow);
+        window.removeEventListener("pageshow", onShow);
+        window.removeEventListener("focus", onShow);
+      };
+    }
+    return () => this.stop();
+  }
+
+  stop() {
+    this.generation += 1;
+    // A read still running belongs to the stopped run; the next start reads afresh.
+    this.reloading = null;
+    this.reloadAgain = false;
+    if (this.ticker) clearInterval(this.ticker);
+    this.ticker = null;
+    this.stopListening?.();
+    this.stopListening = null;
+    this.clearSwap();
+    this.clearRetry();
+    // A cross-fade cut short must not leave the stage faded out.
+    const { state, stage, labelOut } = this.snapshot;
+    if (stage !== "in" || labelOut) {
+      this.emit({ ...this.snapshot, shown: state, stage: "in", label: state.kind, labelOut: false });
+    }
+  }
+
+  /** Resolves once every write so far has reached the local store. */
+  flushed(): Promise<void> {
+    return this.saving;
+  }
+
+  unlockAudio() {
+    this.chime.unlock();
+  }
+
+  press(slot: Slot) {
+    if (!this.snapshot.ready || this.monotonic() < this.guardUntil) return;
+    const action = ACTIONS[this.snapshot.state.kind][slot];
+    if (!action) return;
+    if (action === "startBreak") this.chime.unlock();
+    const writes = applyAction(action, this.sessions, this.settings, this.now(), this.newId);
+    if (!writes) return;
+    this.write(writes);
+    this.refresh();
+  }
+
+  /** Reads the local store. A request made during a read reads again after it. */
+  private reload(): Promise<void> {
+    if (this.reloading) {
+      this.reloadAgain = true;
+      return this.reloading;
+    }
+    const generation = this.generation;
+    const run: Promise<void> = (async () => {
+      do {
+        this.reloadAgain = false;
+        await this.read(generation);
+      } while (this.reloadAgain && generation === this.generation);
+    })().finally(() => {
+      if (this.reloading === run) this.reloading = null;
+    });
+    this.reloading = run;
+    return run;
+  }
+
+  private async read(generation: number) {
+    let read: [Session[], Settings] | null = null;
+    try {
+      // Read once every write so far has landed, and again if a tap wrote
+      // meanwhile, so what is read is never older than what's in memory.
+      let writesBefore: number;
+      do {
+        writesBefore = this.writes;
+        await this.saving;
+        if (generation !== this.generation) return;
+        read = await Promise.all([this.store.loadSessions(), this.store.loadSettings()]);
+      } while (this.writes !== writesBefore);
+    } catch (error) {
+      // An earlier read in the loop is stale by now: keep what's in memory.
+      read = null;
+      console.error("Couldn't read the local store", error);
+    }
+    if (generation !== this.generation) return;
+    if (!read) {
+      if (!this.loaded && !this.snapshot.failed) this.emit({ ...this.snapshot, failed: true });
+      // Retry while running, so a change made elsewhere isn't missed until
+      // the next focus. Its own timer: a cross-fade mustn't cancel it.
+      this.clearRetry();
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        if (generation === this.generation) void this.reload();
+      }, RETRY_READ_MS);
+      return;
+    }
+    this.clearRetry();
+    [this.sessions, this.settings] = read;
+    this.loaded = true;
+    this.refresh();
+  }
+
+  private write(writes: Session[]) {
+    this.writes += 1;
+    const basis = currentSession(this.sessions);
+    this.sessions = mergeSessions(this.sessions, writes);
+    const generation = this.generation;
+    this.saving = this.saving
+      .then(async () => {
+        if (await this.store.commit(basis, writes)) return;
+        // Another window changed the Session first: show what it stored.
+        if (generation === this.generation) void this.reload();
+      })
+      .catch((error: unknown) => console.error("Couldn't save the Session", error));
+  }
+
+  /** Re-derives the state at `now` and repaints if anything visible changed. */
+  private refresh() {
+    if (!this.loaded) return;
+    const now = this.now();
+    const previous = this.snapshot;
+    let state = deriveState(this.sessions, this.settings, now);
+
+    // A Break that has run out is recorded with its planned end.
+    if (state.kind === "breakEnded" && state.session.breakEnd === null) {
+      const settled = settleBreak(this.sessions, now);
+      if (settled) {
+        this.write([settled]);
+        state = deriveState(this.sessions, this.settings, now);
+      }
+    }
+
+    if (!previous.ready) {
+      this.emit({ ...previous, ready: true, failed: false, state, shown: state, label: state.kind });
+      return;
+    }
+
+    if (state.kind !== previous.state.kind) {
+      if (
+        previous.state.kind === "break" &&
+        state.kind === "breakEnded" &&
+        now - state.breakEndedAt <= CHIME_LATE_MS &&
+        this.isVisible()
+      ) {
+        this.chime.play();
+      }
+      this.swap(state);
+      return;
+    }
+
+    if (viewKey(state) === viewKey(previous.state)) {
+      // A correction that looks the same: keep it, so a later tick doesn't
+      // mistake the passing time for another window's change.
+      if (recordKey(state) !== recordKey(previous.state)) this.emit({ ...previous, state });
+      return;
+    }
+    this.emit({
+      ...previous,
+      state,
+      shown: previous.stage === "out" ? previous.shown : state,
+      // Another window's change corrected the screen in place: say so again.
+      announcement:
+        recordKey(state) === recordKey(previous.state) ? previous.announcement : announce(state),
+    });
+  }
+
+  /** The in-place cross-fade: the stage fades out, swaps, then fades in. */
+  private swap(state: TimerState) {
+    this.clearSwap();
+    this.guardUntil = this.monotonic() + TAP_GUARD_MS;
+    const previous = this.snapshot;
+    this.emit({
+      ...previous,
+      state,
+      shown: previous.stage === "out" ? previous.shown : previous.state,
+      stage: "out",
+      labelOut: true,
+      announcement: announce(state),
+    });
+    this.timers.push(
+      setTimeout(() => {
+        this.emit({ ...this.snapshot, label: this.snapshot.state.kind, labelOut: false });
+      }, LABEL_FADE_MS),
+      setTimeout(() => {
+        this.emit({ ...this.snapshot, shown: this.snapshot.state, stage: "enter" });
+        const generation = this.generation;
+        this.afterPaint(() => {
+          if (generation === this.generation && this.snapshot.stage === "enter") {
+            this.emit({ ...this.snapshot, stage: "in" });
+          }
+        });
+      }, STAGE_OUT_MS),
+    );
+  }
+
+  private clearSwap() {
+    for (const timer of this.timers) clearTimeout(timer);
+    this.timers = [];
+  }
+
+  private clearRetry() {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
+  private emit(snapshot: TimerSnapshot) {
+    this.snapshot = snapshot;
+    for (const listener of this.listeners) listener();
+  }
+}
+
+function mergeSessions(base: readonly Session[], writes: readonly Session[]): Session[] {
+  const byId = new Map(base.map((session) => [session.id, session]));
+  for (const session of writes) byId.set(session.id, session);
+  return [...byId.values()];
+}
