@@ -23,6 +23,7 @@ import {
 import { Stepper } from "@/components/timer/check-in-sheets";
 import { useDismissableSheet } from "@/components/timer/dismissable-sheet";
 import { PRIMARY } from "@/components/timer/labels";
+import { Overview } from "./overview";
 import type { TimerController } from "@/components/timer/timer-controller";
 
 type View = { name: "list" } | { name: "settings" } | { name: "edit"; id: string } | { name: "add" };
@@ -146,7 +147,8 @@ function List({
   const days = historyByDay(sessions);
   return (
     <>
-      <button type="button" className="-ml-1 flex h-11 items-center gap-1.5 px-1 text-base font-medium" onClick={onAdd}>
+      <Overview sessions={sessions} now={now} />
+      <button type="button" className="-ml-1 mt-5 flex h-11 items-center gap-1.5 px-1 text-base font-medium" onClick={onAdd}>
         <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
           <path d="M12 5v14M5 12h14" />
         </svg>

@@ -277,6 +277,48 @@
     overscroll-behavior: contain;
     padding: 0 24px 24px;
   }
+  /*
+   * The year grid (DESIGN.md, Accessibility): a dot a day, a column a week.
+   * Pressing and dragging scrubs it, so one finger doesn't scroll from
+   * here; pinch zoom still works.
+   */
+  .year-grid {
+    position: relative;
+    touch-action: pinch-zoom;
+    border-radius: 4px;
+  }
+  .year-grid:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 4px;
+  }
+  .year-cells,
+  .year-active {
+    display: grid;
+    grid-auto-flow: column;
+    gap: 2.2px;
+  }
+  .year-cells {
+    grid-template-rows: repeat(7, auto);
+  }
+  .year-cells > i {
+    display: block;
+    aspect-ratio: 1;
+    border-radius: 50%;
+  }
+  .year-cells > .year-later {
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .year-active {
+    position: absolute;
+    inset: 0;
+    grid-template-rows: repeat(7, minmax(0, 1fr));
+    pointer-events: none;
+  }
+  .year-active > i {
+    border-radius: 50%;
+    outline: 1.5px solid var(--ink);
+    outline-offset: 1px;
+  }
   .history-bar {
     flex: none;
     display: flex;
