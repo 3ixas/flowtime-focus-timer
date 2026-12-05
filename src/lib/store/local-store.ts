@@ -6,7 +6,9 @@ import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import {
   currentSession,
   DEFAULT_SETTINGS,
+  keptStored,
   mergeSession,
+  rebaseEdit,
   type Session,
   type Settings,
 } from "@/lib/session/engine";
@@ -28,7 +30,11 @@ export interface LocalStore {
    * and written in one transaction, so a window acting on a stale screen can't
    * open a second Session over another window's. Each write is merged field
    * by field with the stored record, so it can't revert a field another
-   * window changed later. Returns whether it wrote.
+   * window changed later. Returns false when what is stored now differs from
+   * what the caller wrote, so it re-reads: another window changed the phase
+   * first (the write is refused, except an edit to the Intention or the Note,
+   * which lands on that Session with its phase kept), or the merge kept
+   * another window's newer edit.
    */
   commit(basis: Session | null, sessions: readonly Session[]): Promise<boolean>;
   loadSettings(): Promise<Settings>;
@@ -84,15 +90,31 @@ export function openLocalStore(): LocalStore {
       // abort is reported once rather than also as an unhandled rejection.
       const writing = (async () => {
         const stored = await tx.store.getAll();
-        if (!samePhase(currentSession(stored), basis)) return false;
         const byId = new Map(stored.map((session) => [session.id, session]));
+        if (!samePhase(currentSession(stored), basis)) {
+          // Another window changed the phase first. An edit to the Intention
+          // or the Note still lands on that Session; anything else is refused.
+          // Either way the caller re-reads to show what is stored.
+          const rebased = sessions.map((session) => {
+            const previous = byId.get(session.id);
+            return previous ? rebaseEdit(previous, session, basis) : null;
+          });
+          if (rebased.every((session) => session !== null)) {
+            await Promise.all(rebased.map((session) => tx.store.put(session)));
+          }
+          return false;
+        }
+        let asWritten = true;
         await Promise.all(
           sessions.map((session) => {
             const previous = byId.get(session.id);
-            return tx.store.put(previous ? mergeSession(previous, session, basis) : session);
+            if (!previous) return tx.store.put(session);
+            const merged = mergeSession(previous, session, basis);
+            if (keptStored(merged, session)) asWritten = false;
+            return tx.store.put(merged);
           }),
         );
-        return true;
+        return asWritten;
       })();
       const [wrote] = await Promise.all([writing, tx.done]);
       return wrote;

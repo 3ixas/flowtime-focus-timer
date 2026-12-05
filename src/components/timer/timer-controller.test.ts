@@ -766,6 +766,33 @@ describe("two windows on one Session", () => {
   });
 });
 
+describe("an Intention saved in a stale window after another took a break", () => {
+  it("is kept on the Break offer, which both windows then show", async () => {
+    const here = await ready();
+    here.controller.press("primary"); // Start Focus
+    await settle(here.controller);
+    const other = await ready();
+    await pause(here.controller);
+    await pause(other.controller);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    here.controller.press("primary"); // Take a break
+    await settle(here.controller);
+    other.controller.setIntention("Read the spec"); // still showing the Focus
+    await settle(other.controller);
+    const [session] = await openLocalStore().loadSessions();
+    expect(session.focusEnd).not.toBeNull();
+    expect(session.intention).toBe("Read the spec");
+    expect(other.state()).toMatchObject({
+      kind: "breakOffer",
+      session: { intention: "Read the spec" },
+    });
+    // The window that took the break hasn't re-read: Undo brings the Intention back.
+    expect(here.controller.undo()).toBe(true);
+    await settle(here.controller);
+    expect(here.state()).toMatchObject({ kind: "focus", session: { intention: "Read the spec" } });
+  });
+});
+
 describe("Undo and the wall clock", () => {
   it("doesn't come back when the clock is set back into its 5 seconds", async () => {
     const { controller, state } = await ready();

@@ -3,7 +3,9 @@ import {
   actionsFor,
   applyAction,
   focusTodayMs,
+  keptStored,
   mergeSession,
+  rebaseEdit,
   setIntention,
   UNDO_MS,
   breakLengthMs,
@@ -551,13 +553,44 @@ describe("merging a write with the stored Session", () => {
     expect(mergeSession(stored, edited).intention).toBe("Read it again");
   });
 
-  it("keeps a newer stored Intention that the write only carries along", () => {
+  it("keeps a newer stored Intention that the write only carries along, and says so", () => {
     const d = device();
     d.act("startFocus");
     d.advance(MINUTE);
     const [basis] = d.sessions();
     const named = setIntention([basis], "Read the spec", T0 - HOUR)!; // clock set back
     const ended = applyAction("takeBreak", [basis], DEFAULT_SETTINGS, T0 - HOUR, () => "x")![0];
-    expect(mergeSession(named, ended, basis).intention).toBe("Read the spec");
+    const merged = mergeSession(named, ended, basis);
+    expect(merged.intention).toBe("Read the spec");
+    expect(keptStored(merged, ended)).toBe(true);
+    const renamed = setIntention([named], "Read it again", T0)!;
+    expect(keptStored(mergeSession(named, renamed, named), renamed)).toBe(false);
+  });
+});
+
+describe("an Intention edit after another window changed the phase", () => {
+  it("lands on the stored Session and keeps its phase", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(10 * MINUTE);
+    const [basis] = d.sessions(); // the stale window's Focus
+    const ended = applyAction("takeBreak", [basis], DEFAULT_SETTINGS, d.now, () => "x")![0];
+    d.advance(SECOND);
+    const named = setIntention([basis], "Read the spec", d.now)!;
+    const rebased = rebaseEdit(ended, named, basis)!;
+    expect(rebased).toMatchObject({ intention: "Read the spec", focusEnd: ended.focusEnd });
+    expect(rebased.updatedAt.focusEnd).toBe(ended.updatedAt.focusEnd);
+    expect(rebased.lastSeenAt).toBe(ended.lastSeenAt);
+  });
+
+  it("isn't made for a write that changes the phase", () => {
+    const d = device();
+    d.act("startFocus");
+    d.advance(10 * MINUTE);
+    const [basis] = d.sessions();
+    const ended = applyAction("takeBreak", [basis], DEFAULT_SETTINGS, d.now, () => "x")![0];
+    const endedAgain = applyAction("takeBreak", [basis], DEFAULT_SETTINGS, d.now + SECOND, () => "x")![0];
+    expect(rebaseEdit(ended, endedAgain, basis)).toBeNull();
+    expect(rebaseEdit(ended, setIntention([basis], "x", d.now)!, null)).toBeNull();
   });
 });

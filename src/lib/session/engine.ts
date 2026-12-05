@@ -208,6 +208,39 @@ export function mergeSession(
   return merged;
 }
 
+/**
+ * An edit to the Intention or the Note, made on a copy whose phase another
+ * window has since moved on (Take a break there, the Intention here): the
+ * same edit, merged onto the stored record with its phase kept. Null when
+ * the write changes the phase, which only stands on the phase it was made
+ * from.
+ */
+export function rebaseEdit(stored: Session, write: Session, basis: Session | null): Session | null {
+  if (!basis || basis.id !== write.id || stored.id !== write.id) return null;
+  const rebased: Session = { ...write, updatedAt: { ...write.updatedAt } };
+  const fields = rebased as unknown as Record<SessionField, unknown>;
+  for (const field of PHASE_FIELDS) {
+    if (write[field] !== basis[field] || write.updatedAt[field] !== basis.updatedAt[field]) {
+      return null;
+    }
+    fields[field] = stored[field];
+    const storedAt = stored.updatedAt[field];
+    if (storedAt === undefined) delete rebased.updatedAt[field];
+    else rebased.updatedAt[field] = storedAt;
+  }
+  // The stale window never saw this Session running in its stored phase.
+  return { ...mergeSession(stored, rebased, basis), lastSeenAt: stored.lastSeenAt };
+}
+
+/**
+ * Whether a merge kept a stored value the write didn't carry: another
+ * window's newer edit, which the writing window hasn't seen yet.
+ */
+export function keptStored(merged: Session, write: Session): boolean {
+  const fields = Object.keys(merged.updatedAt) as SessionField[];
+  return fields.some((field) => merged[field] !== write[field]);
+}
+
 // Today's total is read on every repaint; it changes only with the Sessions or the day.
 const todayCache = new WeakMap<readonly Session[], { day: string; total: number | null }>();
 

@@ -153,7 +153,7 @@ export class TimerController {
   private writes = 0;
   /** Writes not yet in the local store, including any being retried. */
   private pendingWrites = 0;
-  /** A write was refused for another window's change; the re-read hasn't landed. */
+  /** The store holds another window's change over a write; the re-read hasn't landed. */
   private reconciling = false;
   /**
    * Nothing is shown, and no tap is taken, until the local store has been read
@@ -403,7 +403,7 @@ export class TimerController {
       }
       this.pendingWrites -= 1;
       if (!committed) {
-        // Another window changed the Session first: show what it stored.
+        // Another window changed the Session first: show what is stored.
         this.reconciling = true;
         if (generation === this.generation) void this.reload();
       }
