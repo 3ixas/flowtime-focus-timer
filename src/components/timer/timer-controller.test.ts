@@ -435,6 +435,44 @@ describe("reading the local store", () => {
     expect(stored[0].focusEnd).not.toBeNull();
   });
 
+  it("keeps saying it hasn't saved until every queued change has", async () => {
+    // Each write takes 500 ms; the first fails once.
+    const { controller } = open(scriptedStore({ write: 500, failWrites: 1 }));
+    await settle(controller);
+    controller.press("primary"); // Start Focus: fails at 500 ms, saves at 2 s
+    await vi.advanceTimersByTimeAsync(TAP_GUARD_MS + 100);
+    expect(controller.getSnapshot().unsaved).toBe(true);
+    controller.press("primary"); // Take a break: queued, saves at 2.5 s
+    await vi.advanceTimersByTimeAsync(1550); // 2.1 s: Start Focus saved, Take a break not yet
+    expect((await openLocalStore().loadSessions())[0]?.focusEnd).toBeNull();
+    expect(controller.getSnapshot().unsaved).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    await drain();
+    expect(controller.getSnapshot().unsaved).toBe(false);
+    expect((await openLocalStore().loadSessions())[0]?.focusEnd).not.toBeNull();
+  });
+
+  it("keeps saying it hasn't saved until a refused change is replaced by what's stored", async () => {
+    // The first write fails; the re-read after the refusal takes 300 ms.
+    const here = open(scriptedStore({ failWrites: 1, reads: [{}, { delay: 300 }] }));
+    await settle(here.controller);
+    const other = await ready();
+    here.controller.press("primary"); // Start Focus here: the write fails
+    await drain();
+    expect(here.controller.getSnapshot().unsaved).toBe(true);
+    await vi.advanceTimersByTimeAsync(10);
+    other.controller.press("primary"); // another window starts a Focus first
+    await settle(other.controller);
+    await vi.advanceTimersByTimeAsync(RETRY_MS); // the retry is refused; the re-read is slow
+    await drain();
+    expect(here.controller.getSnapshot().unsaved).toBe(true);
+    await vi.advanceTimersByTimeAsync(400);
+    await drain();
+    expect(here.controller.getSnapshot().unsaved).toBe(false);
+    expect(here.state()).toMatchObject({ kind: "focus", focusStart: T0 + 10 });
+    expect(await openLocalStore().loadSessions()).toHaveLength(1);
+  });
+
   it("stops retrying once a later read succeeds", async () => {
     const store = scriptedStore({ reads: [{}, { fail: true }] });
     const here = open(store);

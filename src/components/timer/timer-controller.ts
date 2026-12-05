@@ -127,6 +127,10 @@ export class TimerController {
   private guardUntil = -Infinity;
   private saving: Promise<void> = Promise.resolve();
   private writes = 0;
+  /** Writes not yet in the local store, including any being retried. */
+  private pendingWrites = 0;
+  /** A write was refused for another window's change; the re-read hasn't landed. */
+  private reconciling = false;
   /**
    * Nothing is shown, and no tap is taken, until the local store has been read
    * once: a Start Focus over an unread store would open a second Session.
@@ -280,11 +284,21 @@ export class TimerController {
     this.clearRetry();
     [this.sessions, this.settings] = read;
     this.loaded = true;
+    this.reconciling = false;
     this.refresh();
+    this.settleUnsaved();
+  }
+
+  /** The save warning stays until the screen matches what the store holds. */
+  private settleUnsaved() {
+    if (this.snapshot.unsaved && this.pendingWrites === 0 && !this.reconciling) {
+      this.emit({ ...this.snapshot, unsaved: false });
+    }
   }
 
   private write(writes: Session[]) {
     this.writes += 1;
+    this.pendingWrites += 1;
     const basis = currentSession(this.sessions);
     this.sessions = mergeSessions(this.sessions, writes);
     const generation = this.generation;
@@ -301,9 +315,13 @@ export class TimerController {
         await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
         return attempt();
       }
-      if (this.snapshot.unsaved) this.emit({ ...this.snapshot, unsaved: false });
-      // Another window changed the Session first: show what it stored.
-      if (!committed && generation === this.generation) void this.reload();
+      this.pendingWrites -= 1;
+      if (!committed) {
+        // Another window changed the Session first: show what it stored.
+        this.reconciling = true;
+        if (generation === this.generation) void this.reload();
+      }
+      this.settleUnsaved();
     };
     this.saving = this.saving.then(attempt);
   }
