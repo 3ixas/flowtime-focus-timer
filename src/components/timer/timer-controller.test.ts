@@ -6,7 +6,7 @@ import {
   LABEL_FADE_MS,
   STAGE_OUT_MS,
   TAP_GUARD_MS,
-  RETRY_READ_MS,
+  RETRY_MS,
   TICK_MS,
   TimerController,
 } from "./timer-controller";
@@ -218,11 +218,14 @@ describe("Break end with the app open", () => {
 function scriptedStore(script: {
   reads?: { delay?: number; fail?: boolean }[];
   write?: number;
+  /** How many writes fail before writes succeed. */
+  failWrites?: number;
 }): LocalStore & { readCount: () => number } {
   const store = openLocalStore();
   const wait = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
   const reads = [...(script.reads ?? [])];
   let readCount = 0;
+  let failWrites = script.failWrites ?? 0;
   return {
     readCount: () => readCount,
     // A slow read returns what was stored when it began.
@@ -235,7 +238,14 @@ function scriptedStore(script: {
       return sessions;
     },
     loadSettings: () => store.loadSettings(),
-    commit: async (basis, sessions) => (await wait(script.write), store.commit(basis, sessions)),
+    async commit(basis, sessions) {
+      await wait(script.write);
+      if (failWrites > 0) {
+        failWrites -= 1;
+        throw new Error("write failed");
+      }
+      return store.commit(basis, sessions);
+    },
   };
 }
 
@@ -284,10 +294,10 @@ describe("reading the local store", () => {
     await settle(controller);
     expect(controller.getSnapshot()).toMatchObject({ ready: false, failed: true });
     controller.press("primary"); // no Start Focus over an unread store
-    await vi.advanceTimersByTimeAsync(RETRY_READ_MS + 10);
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10);
     await settle(controller);
     expect(controller.getSnapshot().ready).toBe(false);
-    await vi.advanceTimersByTimeAsync(RETRY_READ_MS + 10);
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10);
     await settle(controller);
     expect(controller.getSnapshot()).toMatchObject({ ready: true, failed: false });
     expect(state()).toMatchObject({ kind: "focus", focusStart: T0 });
@@ -329,7 +339,7 @@ describe("reading the local store", () => {
     controller.start(); // returning to the app: this read fails
     await settle(controller);
     expect(state().kind).toBe("start");
-    await vi.advanceTimersByTimeAsync(RETRY_READ_MS + 10);
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10);
     await settle(controller);
     expect(state()).toMatchObject({ kind: "focus", focusStart: T0 });
   });
@@ -405,6 +415,26 @@ describe("reading the local store", () => {
     expect(here.controller.getSnapshot().announcement).toBe(announced);
   });
 
+  it("retries a failed write, keeps later taps behind it, and says it hasn't saved", async () => {
+    const { controller, state } = open(scriptedStore({ failWrites: 2 }));
+    await settle(controller);
+    controller.press("primary"); // Start Focus: its write fails twice
+    await drain();
+    expect(controller.getSnapshot()).toMatchObject({ unsaved: true });
+    expect(state().kind).toBe("focus");
+    await vi.advanceTimersByTimeAsync(TAP_GUARD_MS + 50);
+    controller.press("primary"); // Take a break, queued behind the failing write
+    await drain();
+    expect(await openLocalStore().loadSessions()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(3 * RETRY_MS);
+    await settle(controller);
+    expect(controller.getSnapshot().unsaved).toBe(false);
+    expect(state()).toMatchObject({ kind: "breakOffer", focusMs: TAP_GUARD_MS + 50 });
+    const stored = await openLocalStore().loadSessions();
+    expect(stored).toHaveLength(1);
+    expect(stored[0].focusEnd).not.toBeNull();
+  });
+
   it("stops retrying once a later read succeeds", async () => {
     const store = scriptedStore({ reads: [{}, { fail: true }] });
     const here = open(store);
@@ -419,7 +449,7 @@ describe("reading the local store", () => {
     await settle(here.controller);
     expect(here.state()).toMatchObject({ kind: "focus", focusStart: T0 });
     expect(store.readCount()).toBe(3);
-    await vi.advanceTimersByTimeAsync(2 * RETRY_READ_MS);
+    await vi.advanceTimersByTimeAsync(2 * RETRY_MS);
     await settle(here.controller);
     expect(store.readCount()).toBe(3);
   });

@@ -28,8 +28,8 @@ export const LABEL_FADE_MS = 150;
 export const TICK_MS = 250;
 /** A Break noticed ending later than this (a suspended page) gets no chime. */
 export const CHIME_LATE_MS = 10_000;
-/** A failed read of the local store is retried after this long. */
-export const RETRY_READ_MS = 1000;
+/** A failed read or write of the local store is retried after this long. */
+export const RETRY_MS = 1000;
 
 export type Slot = "primary" | "quiet";
 
@@ -37,6 +37,8 @@ export interface TimerSnapshot {
   ready: boolean;
   /** The local store couldn't be read yet; reads keep being retried. */
   failed: boolean;
+  /** A change hasn't reached the local store yet; it is being retried. */
+  unsaved: boolean;
   /** The state now. */
   state: TimerState;
   /** The state the stage shows: the previous one while it fades out. */
@@ -113,6 +115,7 @@ export class TimerController {
   private snapshot: TimerSnapshot = {
     ready: false,
     failed: false,
+    unsaved: false,
     state: START,
     shown: START,
     stage: "in",
@@ -271,7 +274,7 @@ export class TimerController {
       this.retryTimer = setTimeout(() => {
         this.retryTimer = null;
         if (generation === this.generation) void this.reload();
-      }, RETRY_READ_MS);
+      }, RETRY_MS);
       return;
     }
     this.clearRetry();
@@ -285,13 +288,24 @@ export class TimerController {
     const basis = currentSession(this.sessions);
     this.sessions = mergeSessions(this.sessions, writes);
     const generation = this.generation;
-    this.saving = this.saving
-      .then(async () => {
-        if (await this.store.commit(basis, writes)) return;
-        // Another window changed the Session first: show what it stored.
-        if (generation === this.generation) void this.reload();
-      })
-      .catch((error: unknown) => console.error("Couldn't save the Session", error));
+    // A failed write is retried until it lands. Later writes queue behind it,
+    // so a tap that depends on it (Take a break after Start Focus) never
+    // reaches the store before the change it builds on.
+    const attempt = async (): Promise<void> => {
+      let committed: boolean;
+      try {
+        committed = await this.store.commit(basis, writes);
+      } catch (error) {
+        console.error("Couldn't save the Session", error);
+        if (!this.snapshot.unsaved) this.emit({ ...this.snapshot, unsaved: true });
+        await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+        return attempt();
+      }
+      if (this.snapshot.unsaved) this.emit({ ...this.snapshot, unsaved: false });
+      // Another window changed the Session first: show what it stored.
+      if (!committed && generation === this.generation) void this.reload();
+    };
+    this.saving = this.saving.then(attempt);
   }
 
   /** Re-derives the state at `now` and repaints if anything visible changed. */

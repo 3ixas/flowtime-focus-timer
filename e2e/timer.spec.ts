@@ -362,3 +362,34 @@ for (const scheme of ["light", "dark"] as const) {
     expect(results.violations).toEqual([]);
   });
 }
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`says when a change hasn't saved, then saves it, ${scheme}`, async ({ page }) => {
+    // Writes fail (a full disk, say) until the test lets them through.
+    await page.addInitScript(() => {
+      Object.assign(window, { failWrites: true });
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+        if ((window as unknown as { failWrites: boolean }).failWrites) {
+          throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        }
+        return put.apply(this, args);
+      };
+    });
+    await page.emulateMedia({ colorScheme: scheme });
+    await openAt(page, T0);
+    await tap(page, "Start Focus");
+    const status = page.getByRole("status");
+    await expect(status).toHaveText("Couldn’t save. Trying again.");
+    await page.clock.resume();
+    await expect(page.locator(".timer-stage").last()).toHaveAttribute("data-stage", "in");
+    await page.waitForFunction(() => document.getAnimations().length === 0);
+    const results = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+    expect(results.violations).toEqual([]);
+
+    await page.evaluate(() => Object.assign(window, { failWrites: false }));
+    await expect(status).toHaveText("");
+    await page.reload();
+    await expect(primary(page)).toHaveText("Take a break");
+  });
+}

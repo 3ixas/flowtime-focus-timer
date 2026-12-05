@@ -31,7 +31,7 @@ export function Timer() {
     controller.getSnapshot,
     controller.getSnapshot,
   );
-  const { ready, failed, shown, stage, label, labelOut, announcement } = snapshot;
+  const { ready, failed, unsaved, shown, stage, label, labelOut, announcement } = snapshot;
   const quiet = QUIET[label];
 
   return (
@@ -42,6 +42,9 @@ export function Timer() {
         <div className="timer-stage" data-stage={stage}>
           {ready && <Phase state={shown} />}
         </div>
+        <p role="status" className="ml-auto text-[15px] text-muted">
+          {unsaved ? "Couldn’t save. Trying again." : ""}
+        </p>
       </div>
       <div className="timer-stage flex min-h-0 flex-1 flex-col px-6" data-stage={stage}>
         {ready && <Stage state={shown} />}
