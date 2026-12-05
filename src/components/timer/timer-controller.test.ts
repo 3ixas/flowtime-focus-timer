@@ -473,6 +473,30 @@ describe("reading the local store", () => {
     expect(await openLocalStore().loadSessions()).toHaveLength(1);
   });
 
+  it("keeps saying it hasn't saved while a refused phase is still fading out", async () => {
+    const here = open(scriptedStore({ failWrites: 1 }));
+    await settle(here.controller);
+    const other = await ready();
+    here.controller.press("primary"); // Start Focus here: the write fails
+    await drain();
+    await vi.advanceTimersByTimeAsync(TAP_GUARD_MS + 10);
+    here.controller.press("primary"); // Take a break, queued behind it
+    await vi.advanceTimersByTimeAsync(STAGE_OUT_MS + 50); // the Break offer is on the stage
+    other.controller.press("primary"); // another window starts a Focus first
+    await settle(other.controller);
+    // Both writes are refused; the re-read brings back the Focus, which swaps in.
+    await vi.advanceTimersByTimeAsync(RETRY_MS - STAGE_OUT_MS - 50);
+    await drain();
+    const fading = here.controller.getSnapshot();
+    expect(fading.stage).toBe("out");
+    expect(fading.shown.kind).toBe("breakOffer");
+    expect(fading.unsaved).toBe(true);
+    await vi.advanceTimersByTimeAsync(STAGE_OUT_MS);
+    await drain();
+    expect(here.controller.getSnapshot()).toMatchObject({ unsaved: false });
+    expect(here.controller.getSnapshot().shown.kind).toBe("focus");
+  });
+
   it("stops retrying once a later read succeeds", async () => {
     const store = scriptedStore({ reads: [{}, { fail: true }] });
     const here = open(store);

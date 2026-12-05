@@ -211,6 +211,7 @@ export class TimerController {
     if (stage !== "in" || labelOut) {
       this.emit({ ...this.snapshot, shown: state, stage: "in", label: state.kind, labelOut: false });
     }
+    this.settleUnsaved();
   }
 
   /** Resolves once every write so far has reached the local store. */
@@ -289,9 +290,14 @@ export class TimerController {
     this.settleUnsaved();
   }
 
-  /** The save warning stays until the screen matches what the store holds. */
+  /**
+   * The save warning stays until the screen matches what the store holds:
+   * nothing pending, no refusal awaiting its re-read, and a refused phase no
+   * longer on the stage (it stays there while it fades out).
+   */
   private settleUnsaved() {
-    if (this.snapshot.unsaved && this.pendingWrites === 0 && !this.reconciling) {
+    const { unsaved, shown, state } = this.snapshot;
+    if (unsaved && this.pendingWrites === 0 && !this.reconciling && shown === state) {
       this.emit({ ...this.snapshot, unsaved: false });
     }
   }
@@ -363,7 +369,9 @@ export class TimerController {
     if (viewKey(state) === viewKey(previous.state)) {
       // A correction that looks the same: keep it, so a later tick doesn't
       // mistake the passing time for another window's change.
-      if (recordKey(state) !== recordKey(previous.state)) this.emit({ ...previous, state });
+      if (recordKey(state) !== recordKey(previous.state)) {
+        this.emit({ ...previous, state, shown: previous.stage === "out" ? previous.shown : state });
+      }
       return;
     }
     this.emit({
@@ -395,6 +403,7 @@ export class TimerController {
       }, LABEL_FADE_MS),
       setTimeout(() => {
         this.emit({ ...this.snapshot, shown: this.snapshot.state, stage: "enter" });
+        this.settleUnsaved();
         const generation = this.generation;
         this.afterPaint(() => {
           if (generation === this.generation && this.snapshot.stage === "enter") {
