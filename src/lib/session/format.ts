@@ -23,9 +23,10 @@ export function countdownText(remainingMs: number): string {
   return timerText(Math.ceil(Math.max(0, remainingMs) / 1000) * 1000);
 }
 
-/** A length in words: "47 min", "1 h 05 min". */
+/** A length in words: "47 min", "1 h 05 min", "Under 1 min". */
 export function durationText(durationMs: number): string {
   const minutes = Math.max(0, Math.round(durationMs / 60_000));
+  if (minutes === 0 && durationMs > 0) return "Under 1 min";
   if (minutes < 60) return `${minutes} min`;
   return `${Math.floor(minutes / 60)} h ${pad(minutes % 60)} min`;
 }

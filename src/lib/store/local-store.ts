@@ -6,6 +6,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import {
   currentSession,
   DEFAULT_SETTINGS,
+  mergeSession,
   type Session,
   type Settings,
 } from "@/lib/session/engine";
@@ -25,10 +26,13 @@ export interface LocalStore {
    * Writes `sessions` only if the stored open Session still matches `basis`,
    * the open Session the change was made from (null: none was open). Checked
    * and written in one transaction, so a window acting on a stale screen can't
-   * open a second Session over another window's. Returns whether it wrote.
+   * open a second Session over another window's. Each write is merged field
+   * by field with the stored record, so it can't revert a field another
+   * window changed later. Returns whether it wrote.
    */
   commit(basis: Session | null, sessions: readonly Session[]): Promise<boolean>;
   loadSettings(): Promise<Settings>;
+  saveSettings(settings: Settings): Promise<void>;
 }
 
 /** Whether two open Sessions are in the same phase of the same Session. */
@@ -79,8 +83,15 @@ export function openLocalStore(): LocalStore {
       // transaction is still active. `tx.done` is awaited alongside, so an
       // abort is reported once rather than also as an unhandled rejection.
       const writing = (async () => {
-        if (!samePhase(currentSession(await tx.store.getAll()), basis)) return false;
-        await Promise.all(sessions.map((session) => tx.store.put(session)));
+        const stored = await tx.store.getAll();
+        if (!samePhase(currentSession(stored), basis)) return false;
+        const byId = new Map(stored.map((session) => [session.id, session]));
+        await Promise.all(
+          sessions.map((session) => {
+            const previous = byId.get(session.id);
+            return tx.store.put(previous ? mergeSession(previous, session) : session);
+          }),
+        );
         return true;
       })();
       const [wrote] = await Promise.all([writing, tx.done]);
@@ -89,6 +100,9 @@ export function openLocalStore(): LocalStore {
     async loadSettings() {
       const stored = await (await connect()).get("settings", SETTINGS_KEY);
       return { ...DEFAULT_SETTINGS, ...stored };
+    },
+    async saveSettings(settings) {
+      await (await connect()).put("settings", settings, SETTINGS_KEY);
     },
   };
 }

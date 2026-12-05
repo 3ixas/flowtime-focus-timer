@@ -46,21 +46,48 @@ export interface Session {
 
 export type SessionField = Exclude<keyof Session, "id" | "updatedAt">;
 
-export type Action = "startFocus" | "takeBreak" | "startBreak" | "backToFocus" | "endSession";
+export type Action =
+  | "startFocus"
+  | "takeBreak"
+  | "startBreak"
+  | "backToFocus"
+  | "endSession"
+  | "undo"
+  | "discard";
+
+export const BREAK_RATIOS: readonly BreakRatio[] = [3, 4, 5, 6];
 
 const MINUTE = 60_000;
+/** How long the Break offer offers Undo after the Focus ends. */
+export const UNDO_MS = 5000;
+/** A Focus shorter than this is offered for discard: most likely a mis-tap. */
+export const DISCARD_UNDER_MS = MINUTE;
+/** The longest Intention kept. */
+export const INTENTION_MAX = 200;
 
 /** What the timer shows. Times are epoch milliseconds. */
 export type TimerState =
-  | { kind: "start" }
+  | {
+      kind: "start";
+      /** Today's Focus, or null when there has been none today. */
+      todayMs: number | null;
+      breakRatio: BreakRatio;
+    }
   | { kind: "focus"; session: Session; focusStart: number; elapsedMs: number }
   | {
       kind: "breakOffer";
       session: Session;
+      focusEnd: number;
       focusMs: number;
       breakMs: number;
       /** When the Break would end if it started now. */
       breakUntil: number;
+      /** Undo is offered for a few seconds after the Focus ends. */
+      undoable: boolean;
+      /** When Undo stops being offered. */
+      undoUntil: number;
+      /** A Focus under a minute is offered for discard instead of End session. */
+      discardable: boolean;
     }
   | {
       kind: "break";
@@ -73,14 +100,34 @@ export type TimerState =
 
 export type TimerKind = TimerState["kind"];
 
-/** The one primary action and the optional quiet action of each state. */
-export const ACTIONS: Record<TimerKind, { primary: Action; quiet: Action | null }> = {
-  start: { primary: "startFocus", quiet: null },
-  focus: { primary: "takeBreak", quiet: null },
-  breakOffer: { primary: "startBreak", quiet: "endSession" },
-  break: { primary: "backToFocus", quiet: null },
-  breakEnded: { primary: "startFocus", quiet: "endSession" },
-};
+export interface StateActions {
+  /** The action slot. */
+  primary: Action;
+  /** The quiet slot, under the button. */
+  quiet: Action | null;
+  /** Actions offered elsewhere on the screen, such as Undo. */
+  other: Action[];
+}
+
+/** The one primary action, the optional quiet action and any others of a state. */
+export function actionsFor(state: TimerState): StateActions {
+  switch (state.kind) {
+    case "start":
+      return { primary: "startFocus", quiet: null, other: [] };
+    case "focus":
+      return { primary: "takeBreak", quiet: null, other: [] };
+    case "breakOffer":
+      return {
+        primary: "startBreak",
+        quiet: state.discardable ? "discard" : "endSession",
+        other: state.undoable ? ["undo"] : [],
+      };
+    case "break":
+      return { primary: "backToFocus", quiet: null, other: [] };
+    case "breakEnded":
+      return { primary: "startFocus", quiet: "endSession", other: [] };
+  }
+}
 
 const ms = (iso: string) => Date.parse(iso);
 const iso = (time: number) => new Date(time).toISOString();
@@ -111,13 +158,69 @@ export function currentSession(sessions: readonly Session[]): Session | null {
   return current;
 }
 
+/**
+ * Combines a write with the stored record of the same Session. The phase
+ * fields always come from the write: the store has already checked that the
+ * write starts from the stored phase, so its transition stands even if a
+ * clock set back makes it look older. Every other field (the Intention, the
+ * Note) keeps whichever side edited it last, so a window acting on an older
+ * copy (Take a break after another window set the Intention) can't undo
+ * changes it never saw.
+ */
+const PHASE_FIELDS: ReadonlySet<SessionField> = new Set<SessionField>([
+  "focusStart",
+  "focusEnd",
+  "breakRatio",
+  "breakStart",
+  "breakPlannedEnd",
+  "breakEnd",
+  "endedAt",
+  "deletedAt",
+]);
+
+export function mergeSession(stored: Session, incoming: Session): Session {
+  const merged: Session = { ...incoming, updatedAt: { ...incoming.updatedAt } };
+  for (const field of Object.keys(stored.updatedAt) as SessionField[]) {
+    if (PHASE_FIELDS.has(field)) continue;
+    const storedAt = stored.updatedAt[field];
+    const incomingAt = incoming.updatedAt[field];
+    if (storedAt === undefined || (incomingAt !== undefined && incomingAt >= storedAt)) continue;
+    (merged as unknown as Record<SessionField, unknown>)[field] = stored[field];
+    merged.updatedAt[field] = storedAt;
+  }
+  return merged;
+}
+
+// Today's total is read on every repaint; it changes only with the Sessions or the day.
+const todayCache = new WeakMap<readonly Session[], { day: string; total: number | null }>();
+
+/**
+ * Focus on the local day of `now`: every Focus that started that day and has
+ * ended, discarded ones left out. Null when there is none.
+ */
+export function focusTodayMs(sessions: readonly Session[], now: number): number | null {
+  const today = new Date(now).toLocaleDateString("en-CA");
+  const cached = todayCache.get(sessions);
+  if (cached?.day === today) return cached.total;
+  let total: number | null = null;
+  for (const session of sessions) {
+    if (session.deletedAt !== null || sessionDay(session) !== today) continue;
+    const length = focusLengthMs(session);
+    if (length !== null) total = (total ?? 0) + length;
+  }
+  todayCache.set(sessions, { day: today, total });
+  return total;
+}
+
 export function deriveState(
   sessions: readonly Session[],
   settings: Settings,
   now: number,
 ): TimerState {
   const session = currentSession(sessions);
-  if (!session) return { kind: "start" };
+  if (!session) {
+    return { kind: "start", todayMs: focusTodayMs(sessions, now), breakRatio: settings.breakRatio };
+  }
 
   const focusStart = ms(session.focusStart);
   const focusMs = focusLengthMs(session);
@@ -127,7 +230,23 @@ export function deriveState(
 
   if (session.breakStart === null || session.breakPlannedEnd === null) {
     const breakMs = breakLengthMs(focusMs, session.breakRatio);
-    return { kind: "breakOffer", session, focusMs, breakMs, breakUntil: now + breakMs };
+    const focusEnd = ms(session.focusEnd!);
+    // Undo runs from the moment Take a break was tapped: the edit time, which
+    // a clock set back before the start doesn't clamp the way the end is.
+    const ended = ms(session.updatedAt.focusEnd ?? session.focusEnd!);
+    const undoUntil = ended + UNDO_MS;
+    return {
+      kind: "breakOffer",
+      session,
+      focusEnd,
+      focusMs,
+      breakMs,
+      breakUntil: now + breakMs,
+      // A clock set back before the tap hides Undo rather than stretching it.
+      undoable: now >= ended && now < undoUntil,
+      undoUntil,
+      discardable: focusMs < DISCARD_UNDER_MS,
+    };
   }
 
   const breakPlannedEnd = ms(session.breakPlannedEnd);
@@ -145,7 +264,13 @@ function edit(session: Session, changes: Partial<Pick<Session, SessionField>>, n
   return { ...session, ...changes, updatedAt, lastSeenAt: at };
 }
 
-function newSession(id: string, settings: Settings, now: number): Session {
+/** An Intention as stored: trimmed and capped, or null when empty. */
+export function cleanIntention(text: string | null | undefined): string | null {
+  const trimmed = (text ?? "").trim().slice(0, INTENTION_MAX).trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+function newSession(id: string, settings: Settings, now: number, intention: string | null = null): Session {
   const at = iso(now);
   const fields: Pick<Session, SessionField> = {
     focusStart: at,
@@ -156,7 +281,7 @@ function newSession(id: string, settings: Settings, now: number): Session {
     breakEnd: null,
     endedAt: null,
     checkInAnsweredAt: null,
-    intention: null,
+    intention,
     note: null,
     tagIds: [],
     origin: "timer",
@@ -187,14 +312,18 @@ export function applyAction(
   settings: Settings,
   now: number,
   newId: () => string,
+  /** The Intention typed on the start screen, for Start Focus there. */
+  options: { intention?: string | null } = {},
 ): Session[] | null {
   const state = deriveState(sessions, settings, now);
-  const allowed = ACTIONS[state.kind];
-  if (action !== allowed.primary && action !== allowed.quiet) return null;
+  const allowed = actionsFor(state);
+  if (action !== allowed.primary && action !== allowed.quiet && !allowed.other.includes(action)) {
+    return null;
+  }
 
   switch (state.kind) {
     case "start":
-      return [newSession(newId(), settings, now)];
+      return [newSession(newId(), settings, now, cleanIntention(options.intention))];
     case "focus":
       // A clock set back before the start can't make a negative Focus.
       return [
@@ -206,6 +335,13 @@ export function applyAction(
       ];
     case "breakOffer":
       if (action === "endSession") return [close(state.session, now)];
+      // Back to the same Focus: its start is untouched, so it reads on as if
+      // it never stopped.
+      if (action === "undo") return [edit(state.session, { focusEnd: null }, now)];
+      if (action === "discard") {
+        const at = iso(now);
+        return [edit(state.session, { deletedAt: at, endedAt: at }, now)];
+      }
       return [
         edit(
           state.session,
@@ -236,4 +372,20 @@ export function settleBreak(sessions: readonly Session[], now: number): Session 
   if (!session?.breakPlannedEnd || session.breakEnd !== null) return null;
   if (now < ms(session.breakPlannedEnd)) return null;
   return edit(session, { breakEnd: session.breakPlannedEnd }, now);
+}
+
+/**
+ * Sets the Intention of the running Focus. Returns the Session to write, or
+ * null when no Focus is running or nothing changes.
+ */
+export function setIntention(
+  sessions: readonly Session[],
+  text: string,
+  now: number,
+): Session | null {
+  const session = currentSession(sessions);
+  if (!session || session.focusEnd !== null) return null;
+  const intention = cleanIntention(text);
+  if (intention === session.intention) return null;
+  return edit(session, { intention }, now);
 }
