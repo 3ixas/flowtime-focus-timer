@@ -327,13 +327,27 @@ export function createBreakAlerts(open: DeviceStore, now: () => number = Date.no
         if (retry) clearTimeout(retry);
         retry = setTimeout(() => {
           retry = null;
-          void run();
+          void retryFromStore();
         }, ALERT_RETRY_MS);
       } finally {
         running = null;
       }
     })();
     return running;
+  }
+
+  /**
+   * A retry goes by the stored Sessions: this window's copy may be stale, as
+   * another window may have ended the Break meanwhile. (A sync goes by the
+   * window's own Sessions, which can be a moment ahead of the store.)
+   */
+  async function retryFromStore() {
+    try {
+      latest = await (await open()).getAll("sessions");
+    } catch (error) {
+      console.error("Couldn't read the Sessions for the Alert retry", error);
+    }
+    return run();
   }
 
   return {
