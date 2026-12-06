@@ -71,7 +71,14 @@ describe("alertChange", () => {
   it("schedules a new Break's Alert over an earlier Session's", () => {
     const next = session({ id: "22222222-2222-4222-8222-222222222222", focusStart: iso(T0 + 20 * MIN), focusEnd: iso(T0 + 70 * MIN), breakStart: iso(T0 + 70 * MIN), breakPlannedEnd: iso(T0 + 80 * MIN) });
     const done = session({ breakEnd: iso(T0 + 10 * MIN), endedAt: iso(T0 + 20 * MIN) });
-    expect(alertChange([done, next], pending, T0 + 71 * MIN)).toEqual({ schedule: { sessionId: next.id, at: next.breakPlannedEnd } });
+    expect(alertChange([done, next], pending, T0 + 71 * MIN)).toEqual({ forget: pending });
+    expect(alertChange([done, next], null, T0 + 71 * MIN)).toEqual({ schedule: { sessionId: next.id, at: next.breakPlannedEnd } });
+  });
+
+  it("cancels an earlier Break that ended early before scheduling the next, even when that cancel never got through", () => {
+    const early = session({ breakEnd: iso(T0 + 3 * MIN), endedAt: iso(T0 + 3 * MIN) });
+    const next = session({ id: "22222222-2222-4222-8222-222222222222", focusStart: iso(T0 + 3 * MIN), focusEnd: iso(T0 + 8 * MIN), breakStart: iso(T0 + 8 * MIN), breakPlannedEnd: iso(T0 + 10 * MIN) });
+    expect(alertChange([early, next], pending, T0 + 8 * MIN)).toEqual({ cancel: pending });
   });
 
   it("cancels when the Break ends early (Back to Focus)", () => {

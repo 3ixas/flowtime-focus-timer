@@ -41,11 +41,16 @@ export function alertChange(
   now: number,
 ): AlertChange {
   const wanted = wantedAlert(sessions, now);
-  if (wanted) {
-    const same = pending?.sessionId === wanted.sessionId && ms(pending.at) === ms(wanted.at);
-    return same && !pending.unconfirmed ? null : { schedule: wanted };
-  }
-  if (!pending) return null;
+  if (!pending) return wanted ? { schedule: wanted } : null;
+  // Another Session's Alert is settled before the new one is asked for: the
+  // server cancels by Session, so a record replaced first could never be.
+  if (!wanted || pending.sessionId !== wanted.sessionId) return settle(sessions, pending);
+  const same = ms(pending.at) === ms(wanted.at);
+  return same && !pending.unconfirmed ? null : { schedule: wanted };
+}
+
+/** The pending Alert's Break isn't running: forget it if it ran out as planned, cancel it otherwise. */
+function settle(sessions: readonly Session[], pending: PendingAlert): AlertChange {
   const session = sessions.find(({ id }) => id === pending.sessionId);
   const stillPlanned =
     session &&

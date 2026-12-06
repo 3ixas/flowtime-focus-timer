@@ -306,9 +306,10 @@ describe("Break-end Alert pipeline", () => {
       APP,
     );
     // The cancel goes in as soon as the row exists, usually before its run is recorded.
-    for (;;) {
+    for (let tries = 0; ; tries++) {
       const { data } = await asAdmin().from("alerts").select("id").eq("user_id", person.id);
       if (data?.length) break;
+      if (tries > 2000) throw new Error(`No Alert was saved: ${JSON.stringify(await scheduling)}`);
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     expect(await cancelBreakEnd(person.token, sessionId)).toEqual({ ok: true });
@@ -318,7 +319,8 @@ describe("Break-end Alert pipeline", () => {
     expect(rows!.map(({ status }) => status)).toEqual(["cancelled"]);
     // Told it failed, the device asks again against its Sessions; told it
     // worked, it cancels like any Break that ended.
-    expect(["alertId" in result, "failure" in result && result.failure === "unavailable"]).toContain(true);
+    // Cancelled before its run was recorded, the request says so.
+    if (!rows![0].run_id || "failure" in result) expect(result).toEqual({ failure: "unavailable" });
     if (rows![0].run_id) expect(await getRun(rows![0].run_id).status).toBe("cancelled");
   });
 

@@ -27,13 +27,8 @@ const STARTING_POLL_MS = 250;
  */
 export const SCHEDULES_PER_HOUR = 40;
 
-/** A Supabase error that means the access token is missing, expired or not ours. */
-function isAuthError(error: { code?: string; message?: string } | null): boolean {
-  return !!error && (error.code === "PGRST301" || error.code === "PGRST302" || /JWT/i.test(error.message ?? ""));
-}
-
+/** The token was checked already: anything Supabase refuses after that is ours to fix. */
 function failed(error: { code?: string; message?: string }, what: string): { failure: Failure } {
-  if (isAuthError(error)) return { failure: "unauthorized" };
   console.error(what, error);
   return { failure: "unavailable" };
 }
@@ -126,25 +121,21 @@ export function parseBreakEnd(body: unknown, now: number): BreakEndRequest | nul
   return { sessionId, at: new Date(time).toISOString(), endsAt };
 }
 
-/** Cancels the person's scheduled Break-end Alerts that `only` picks: the row first, then its run. */
-async function cancelWhere(db: Db, personId: string, only: (alert: { id: string; session_id: string }) => boolean) {
-  const { data: scheduled, error } = await db
-    .from("alerts")
-    .select("id, session_id")
-    .eq("user_id", personId)
-    .eq("kind", "breakEnd")
-    .eq("status", "scheduled");
-  if (error) return error;
-  const ids = (scheduled ?? []).filter(only).map(({ id }) => id);
+/**
+ * Cancels these of the person's Alerts that are still scheduled: the rows
+ * first, then their runs. Only rows the caller read: one another request
+ * inserted meanwhile is that request's, and stays.
+ */
+async function cancelAlerts(db: Db, personId: string, ids: string[]) {
   if (!ids.length) return null;
-  const { data: cancelled, error: failed } = await db
+  const { data: cancelled, error } = await db
     .from("alerts")
     .update({ status: "cancelled" })
     .in("id", ids)
     .eq("user_id", personId)
     .eq("status", "scheduled")
     .select("run_id");
-  if (failed) return failed;
+  if (error) return error;
   // The row already stops the send; cancelling the run saves its events.
   await Promise.all((cancelled ?? []).map(({ run_id }) => (run_id ? cancelRun(run_id) : null)));
   return null;
@@ -202,7 +193,9 @@ async function scheduleOnce(
 
   // Whatever happens next, the earlier Alert goes: a refused schedule leaves
   // nothing pending, so the device has nothing left to cancel.
-  const replaced = await cancelWhere(db, personId, () => true);
+  // Only those read above: an Alert inserted since by another request makes
+  // this one's insert fail, and it looks again.
+  const replaced = await cancelAlerts(db, personId, pending.map(({ id }) => id));
   if (replaced) return failed(replaced, "Couldn't cancel the earlier Alert");
 
   // Each request can start a run, and runs count against the month's
@@ -288,6 +281,15 @@ export function parseCancel(body: unknown): { sessionId: string } | null {
 export async function cancelBreakEnd(token: string, sessionId: string): Promise<Result<{ ok: true }>> {
   const person = await personOf(token);
   if ("failure" in person) return person;
-  const error = await cancelWhere(asService(), person.id, (alert) => alert.session_id === sessionId);
+  const db = asService();
+  const { data: scheduled, error: unread } = await db
+    .from("alerts")
+    .select("id")
+    .eq("user_id", person.id)
+    .eq("kind", "breakEnd")
+    .eq("status", "scheduled")
+    .eq("session_id", sessionId);
+  if (unread) return failed(unread, "Couldn't read the scheduled Alerts");
+  const error = await cancelAlerts(db, person.id, scheduled.map(({ id }) => id));
   return error ? failed(error, "Couldn't cancel the Alert") : { ok: true };
 }

@@ -111,7 +111,11 @@ describe("POST /api/alerts/break-end and /api/alerts/cancel", () => {
     const responses = await Promise.all(
       [breakEndBody(), breakEndBody()].map((body) => call(breakEnd, "/api/alerts/break-end", body, person.token)),
     );
-    expect(responses.map(({ status }) => status)).toEqual([200, 200]);
+    // One replaces the other; one replaced while its run started answers 503,
+    // and its device asks again.
+    const statuses = responses.map(({ status }) => status);
+    expect(statuses).toContain(200);
+    for (const status of statuses) expect([200, 503]).toContain(status);
     const { data } = await asAdmin().from("alerts").select("id").eq("user_id", person.id).eq("status", "scheduled");
     expect(data).toHaveLength(1);
   });
