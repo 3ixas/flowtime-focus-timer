@@ -5,6 +5,7 @@ import {
   actionsFor,
   INTENTION_MAX,
   setNote,
+  type CheckInMinutes,
   type Session,
   type TimerState,
 } from "@/lib/session/engine";
@@ -107,7 +108,7 @@ export default function HistorySheet({
       <div className="history-scroll">
         <div className="sheet-body">
           {shown.name === "list" && (
-            <List sessions={sessions} tags={tags.tags} now={now} onAdd={() => setView({ name: "add" })} onEdit={(id) => setView({ name: "edit", id })} />
+            <List sessions={sessions} tags={tags.tags} checkInMinutes={controller.getSettings().checkInMinutes} now={now} onAdd={() => setView({ name: "add" })} onEdit={(id) => setView({ name: "edit", id })} />
           )}
           {shown.name === "settings" && (
             <Settings controller={controller} sessions={sessions} state={state} tags={tags.tags} onTags={() => setView({ name: "tags" })} />
@@ -155,12 +156,14 @@ const range = (start: number, end: number) => `${clockTime(start)} – ${clockTi
 function List({
   sessions,
   tags,
+  checkInMinutes,
   now,
   onAdd,
   onEdit,
 }: {
   sessions: readonly Session[];
   tags: readonly Tag[];
+  checkInMinutes: CheckInMinutes;
   now: number;
   onAdd: () => void;
   onEdit: (id: string) => void;
@@ -168,7 +171,7 @@ function List({
   const days = historyByDay(sessions);
   return (
     <div className="history-columns">
-      <Overview sessions={sessions} now={now} />
+      <Overview sessions={sessions} tags={tags} checkInMinutes={checkInMinutes} now={now} />
       <div>
         <button type="button" className="-ml-1 mt-5 flex h-11 items-center gap-1.5 px-1 text-base font-medium" onClick={onAdd}>
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
