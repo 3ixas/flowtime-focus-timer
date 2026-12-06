@@ -218,6 +218,31 @@ describe("Break end with the app open", () => {
     expect(chime.play).toHaveBeenCalledTimes(1);
   });
 
+  it("stays quiet with the chime turned off in Settings, and keeps that after a reopen", async () => {
+    const first = await ready();
+    first.controller.setSettings({ chime: false });
+    await settle(first.controller);
+    first.controller.stop();
+    const { controller, chime, state } = await ready();
+    expect(controller.getSettings().chime).toBe(false);
+    await focusThenBreak(controller, 5 * MINUTE); // a 1 min Break
+    await vi.advanceTimersByTimeAsync(MINUTE + TICK_MS);
+    expect(state().kind).toBe("breakEnded");
+    expect(chime.play).not.toHaveBeenCalled();
+  });
+
+  it("moves the running Focus's Check-in when the Check-in mark changes", async () => {
+    const { controller, state } = await ready();
+    controller.press("primary");
+    await pause(controller);
+    expect(state()).toMatchObject({ kind: "focus", checkIn: "ahead" });
+    const start = (state() as { focusStart: number }).focusStart;
+    controller.setSettings({ checkInMinutes: 60 });
+    expect(state()).toMatchObject({ checkInAt: start + 60 * MINUTE });
+    await settle(controller);
+    expect((await openLocalStore().loadSettings()).checkInMinutes).toBe(60);
+  });
+
   it("stays quiet for a Break that ends while the app is hidden", async () => {
     const { controller, chime, state } = await ready();
     await focusThenBreak(controller, 5 * MINUTE); // a 1 min Break
@@ -641,7 +666,7 @@ describe("start screen", () => {
 
   it("saves the Break ratio, uses it for the next Focus, and keeps it after a reopen", async () => {
     const first = await ready();
-    first.controller.setBreakRatio(3);
+    first.controller.setSettings({ breakRatio: 3 });
     expect(first.state()).toMatchObject({ kind: "start", breakRatio: 3 });
     await settle(first.controller);
     first.controller.stop();
@@ -658,7 +683,7 @@ describe("start screen", () => {
   it("retries a Break ratio that failed to save, and says so meanwhile", async () => {
     const { controller, state } = open(scriptedStore({ write: 100, failWrites: 1 }));
     await settle(controller);
-    controller.setBreakRatio(6);
+    controller.setSettings({ breakRatio: 6 });
     await vi.advanceTimersByTimeAsync(100);
     await drain();
     expect(controller.getSnapshot().unsaved).toBe(true);
@@ -672,7 +697,7 @@ describe("start screen", () => {
   it("shows a Break ratio chosen in another window once this one is back in view", async () => {
     const here = await ready();
     const other = await ready();
-    other.controller.setBreakRatio(4);
+    other.controller.setSettings({ breakRatio: 4 });
     await settle(other.controller);
     // Coming back to this window reads the store again.
     here.controller.stop();

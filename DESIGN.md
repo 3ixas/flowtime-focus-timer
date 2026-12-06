@@ -209,13 +209,32 @@ How the loop feels in the hand: start Focus, take a Break, return, end the Sessi
   - the current primary action.
 
   Tapping the phase or the time returns to the timer. The row matches the Mac glance.
-- **Settings** open from the gear in History's header, never from the timer. A back chevron returns to History.
+- **Settings** open from the gear in History's header, never from the timer. A back chevron returns to History. Their rows are in [Settings](#settings).
 - **Gestures only mirror a visible control.** Pull down mirrors the chevron, and nothing can be done by gesture alone.
 
 ### Explored, not chosen
 
 - **B · Two places:** a labelled Timer · History bar at the bottom. It takes the thumb's best row and lifts the primary button about 60 px, for a destination that is opened less often than the action.
 - **C · Low horizon:** the stretch. The number sits low and to the left, and Timer and History are pages you swipe between. It would change the approved centred number.
+
+## Settings
+
+Settings open from the gear in History's header, on the flat ground, with a back chevron to History and no Session bar. Decided in [#33](https://github.com/3ixas/flowtime-focus-timer/issues/33). Renders: [`settings-iphone.png`](docs/design/screens/settings-iphone.png) and [`settings-mac.png`](docs/design/screens/settings-mac.png), light then dark.
+
+- **Groups, no headings.** Rows sit on `surface` cards (16 px radius) divided by `line` hairlines, in this order:
+  1. **Account:** "Account" with "Sign in" as its value. Signed in, the value becomes the email, and the row leads to sign out and Delete account.
+  2. **Timer:**
+     - **Break ratio:** four presets (1/3, 1/4, 1/5, 1/6) in one row of 44 px choices, the chosen one filled with `ink`. The example for the chosen ratio sits to the right of the label ("9 min after 45 min"). It is the same setting as the Break length sheet.
+     - **Check-in:** 1 h, 1 h 30, 2 h, 3 h, the same choices; 2 h by default. A change moves the running Focus's Check-in too, so while its Check-in is unanswered, a mark it has already passed is disabled: choosing it would make a Focus still being worked a Forgotten Focus at once.
+     - **Chime:** on/off, "When a Break ends". On by default.
+     - **Single-key shortcuts** (Mac only): on/off, "Space, H and ?".
+  3. **Alerts:** "Alerts" on/off ("Break end and Check-in"), per device, then "Send test alert".
+  4. **Tags:** a row leading to the tags.
+  5. **Data:** "Export CSV", then "Privacy", leading to the privacy note.
+- **Choices and switches** are outlined in `control` (3:1) and filled with `ink` when chosen or on.
+- **Rows a later slice wires** (Account, Alerts, Send test alert, Tags, Privacy) show disabled at reduced opacity until then, so Settings reads whole from the start.
+- **Settings sync** with the account: Break ratio, Check-in and Chime. Alerts and Single-key shortcuts stay with the device.
+- **Export CSV** writes every ended Session, oldest first: Date, Focus start, Focus end, Focus minutes, Break start, Break end, Break minutes, Intention, Note, Tags. Times are local ("2026-12-06 14:05"); a Break still running has its start only. Fields with a comma, quote or line break are quoted, with quotes doubled; rows end in CRLF, after a byte-order mark. The file is `flowtime-YYYY-MM-DD.csv`: the share sheet saves it on an iPhone (an installed app can't keep a download), and a Mac downloads it.
 
 ## Mac
 
@@ -305,14 +324,13 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
 - **Core loop, not yet checked on a device as an installed app:**
   - Elias used the prototype on his iPhone inside T3 Code, not as a Home Screen app.
   - Standalone behaviour, the keyboard against the visual viewport, sheet dragging against overscroll, and safe areas still need the device checks above.
-- **Settings:** the prototype has no Account row, which #8 lists. It is to be added when Settings is designed. Nor has it the Mac's "Single-key shortcuts" row (#50), which Settings' design takes in.
 - **Not rendered (#10):**
   - the "Allow Flowtime in your Focus modes" onboarding step;
   - the Safari-tab "Add to Home Screen" steps;
-  - the "Send test alert" setting;
+  - the "Send test alert" setting's result;
   - the permission-denied link;
   - the failed-send message.
-- **Tags:** not rendered.
+- **Tags:** the tag list behind Settings' Tags row is not rendered.
 - **Evidence:** the renders are headless Chromium screenshots of HTML prototypes. They have not been checked in iOS Safari or as an installed web app.
 
 ## Exploration trail

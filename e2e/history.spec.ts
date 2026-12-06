@@ -119,7 +119,9 @@ test("opens from the timer as a full sheet on the flat ground, and closes by its
   await choose(page, "Settings");
   await expect(history(page).getByRole("heading", { name: "Settings" })).toBeVisible();
   // The single-key shortcuts' switch is a Mac's alone.
-  await expect(history(page).getByRole("switch")).toHaveCount(test.info().project.use.isMobile ? 0 : 1);
+  await expect(history(page).getByRole("switch", { name: /^Single-key shortcuts/ })).toHaveCount(
+    test.info().project.use.isMobile ? 0 : 1,
+  );
   await choose(page, "Back");
   await expect(history(page).getByRole("heading", { name: "History" })).toBeVisible();
 });

@@ -242,7 +242,7 @@ export function Timer() {
       {sheetOpen && ready && state.kind === "start" && sheets && (
         <sheets.BreakLengthSheet
           ratio={state.breakRatio}
-          onChoose={(ratio) => controller.setBreakRatio(ratio)}
+          onChoose={(ratio) => controller.setSettings({ breakRatio: ratio })}
           onClose={() => {
             controller.holdTaps();
             setSheetOpen(false);
