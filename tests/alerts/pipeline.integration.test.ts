@@ -7,11 +7,13 @@ import { waitForSleep } from "@workflow/vitest";
 import { getRun } from "workflow/api";
 import { getWorld } from "workflow/runtime";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { alertChange, wantedAlert } from "@/lib/alerts/plan";
+import type { Session } from "@/lib/session/engine";
 import { breakEndPush } from "@/lib/alerts/push";
 import { cancelBreakEnd, parseSubscription, registerSubscription, scheduleBreakEnd } from "@/server/alerts/schedule";
 import { startFakePush } from "./fake-push";
 import { MOST_SUBSCRIPTIONS } from "@/server/alerts/push-endpoint";
-import { anonymousPerson, asAdmin, asPersonClient, localSupabase } from "./local-supabase";
+import { anonymousPerson, asAdmin, localSupabase } from "./local-supabase";
 
 const APP = "https://flowtime.test/";
 const MIN = 60_000;
@@ -37,7 +39,7 @@ async function personWith(...kinds: ("ok" | "gone")[]) {
   return { ...person, subscriptions };
 }
 
-async function schedule(token: string, sessionId = randomUUID(), at = new Date(Date.now() + 10 * MIN).toISOString()) {
+async function schedule(token: string, sessionId: string = randomUUID(), at = new Date(Date.now() + 10 * MIN).toISOString()) {
   const result = await scheduleBreakEnd(token, { sessionId, at, endsAt: "14:32" }, APP);
   if (!("alertId" in result)) throw new Error(`Not scheduled: ${result.failure}`);
   return { sessionId, at, alertId: result.alertId };
@@ -122,7 +124,7 @@ describe("Break-end Alert pipeline", () => {
     const { alertId } = await schedule(person.token);
     await sleepingRun(alertId);
     // Another device ended the Break; its run cancel didn't get through.
-    const { error } = await asPersonClient(person.token).from("alerts").update({ status: "cancelled" }).eq("id", alertId);
+    const { error } = await asAdmin().from("alerts").update({ status: "cancelled" }).eq("id", alertId);
     expect(error).toBeNull();
 
     const { outcome } = await breakEnds(alertId);
@@ -238,7 +240,7 @@ describe("Break-end Alert pipeline", () => {
     // A request that died between saving its Alert and starting the run.
     const { data: orphan } = await asAdmin()
       .from("alerts")
-      .insert({ user_id: person.id, kind: "breakEnd", session_id: sessionId, target_at: at })
+      .insert({ user_id: person.id, kind: "breakEnd", session_id: sessionId, target_at: at, created_at: new Date(Date.now() - MIN).toISOString() })
       .select("id")
       .single();
 
@@ -248,6 +250,106 @@ describe("Break-end Alert pipeline", () => {
     expect((await alertRow(orphan!.id)).status).toBe("cancelled");
     expect((await alertRow(alertId)).run_id).toMatch(/^wrun_/);
   });
+
+  it("waits for the run another request is starting for the same Break: one Break, one run", async () => {
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const at = new Date(Date.now() + 10 * MIN).toISOString();
+    const { data: starting } = await asAdmin()
+      .from("alerts")
+      .insert({ user_id: person.id, kind: "breakEnd", session_id: sessionId, target_at: at })
+      .select("id")
+      .single();
+    // The other request records its run a moment later.
+    setTimeout(() => void asAdmin().from("alerts").update({ run_id: "wrun_other" }).eq("id", starting!.id).then(), 500);
+
+    const { alertId } = await schedule(person.token, sessionId, at);
+
+    expect(alertId).toBe(starting!.id);
+    const { data } = await asAdmin().from("alerts").select("id").eq("user_id", person.id);
+    expect(data).toHaveLength(1);
+  });
+
+  it("schedules its own when the other request's start fails", async () => {
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const at = new Date(Date.now() + 10 * MIN).toISOString();
+    const { data: starting } = await asAdmin()
+      .from("alerts")
+      .insert({ user_id: person.id, kind: "breakEnd", session_id: sessionId, target_at: at })
+      .select("id")
+      .single();
+    setTimeout(() => void asAdmin().from("alerts").update({ status: "cancelled" }).eq("id", starting!.id).then(), 500);
+
+    const { alertId } = await schedule(person.token, sessionId, at);
+
+    expect(alertId).not.toBe(starting!.id);
+    expect((await alertRow(alertId)).run_id).toMatch(/^wrun_/);
+  });
+
+  it("two requests for the same Break at once start one run", async () => {
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const at = new Date(Date.now() + 10 * MIN).toISOString();
+    const [first, second] = await Promise.all([schedule(person.token, sessionId, at), schedule(person.token, sessionId, at)]);
+    expect(second.alertId).toBe(first.alertId);
+    const { data } = await asAdmin().from("alerts").select("id, run_id").eq("user_id", person.id);
+    expect(data).toEqual([{ id: first.alertId, run_id: expect.stringMatching(/^wrun_/) }]);
+  });
+
+  it("two identities registering one subscription at once leave it with one of them", async () => {
+    for (let round = 0; round < 5; round++) {
+      const subscription = push.subscription("ok");
+      const [one, two] = await Promise.all([anonymousPerson(), anonymousPerson()]);
+      const results = await Promise.all([one, two].map((person) => registerSubscription(person.token, subscription)));
+      expect(results).toEqual([{ ok: true }, { ok: true }]);
+      const { data } = await asAdmin().from("push_subscriptions").select("user_id").eq("endpoint", subscription.endpoint);
+      expect(data).toHaveLength(1);
+    }
+  });
+
+  for (const [why, ended] of [
+    ["Back to Focus", { breakEnd: 3 * MIN, endedAt: 3 * MIN }],
+    ["a delete", { deletedAt: 1 * MIN, endedAt: 1 * MIN }],
+    ["a Correction to an earlier end", { breakEnd: 4 * MIN, endedAt: 4 * MIN }],
+  ] as const) {
+    it(`cancels through to no push after ${why}`, async () => {
+      const person = await personWith("ok");
+      const start = Date.now();
+      const iso = (offset: number) => new Date(start + offset).toISOString();
+      const running: Session = {
+        id: randomUUID(),
+        focusStart: iso(-50 * MIN),
+        focusEnd: iso(0),
+        breakRatio: 5,
+        breakStart: iso(0),
+        breakPlannedEnd: iso(10 * MIN),
+        breakEnd: null,
+        endedAt: null,
+        checkInAnsweredAt: null,
+        intention: null,
+        note: null,
+        tagIds: [],
+        origin: "timer",
+        updatedAt: {},
+        deletedAt: null,
+        lastSeenAt: iso(0),
+      };
+      const asked = wantedAlert([running], start)!;
+      const { alertId } = await schedule(person.token, asked.sessionId, asked.at);
+      const { run, sleepId } = await sleepingRun(alertId);
+
+      const changed: Session = { ...running, ...Object.fromEntries(Object.entries(ended).map(([key, offset]) => [key, iso(offset)])) };
+      const change = alertChange([changed], asked, start + 5 * MIN);
+      expect(change).toEqual({ cancel: asked });
+      expect(await cancelBreakEnd(person.token, asked.sessionId)).toEqual({ ok: true });
+
+      expect(await run.status).toBe("cancelled");
+      await run.wakeUp({ correlationIds: [sleepId] }).catch(() => undefined);
+      expect((await alertRow(alertId)).status).toBe("cancelled");
+      expect(sentTo(person.subscriptions[0].endpoint)).toHaveLength(0);
+    });
+  }
 
   it("refuses a request without a valid access token", async () => {
     const result = await scheduleBreakEnd(

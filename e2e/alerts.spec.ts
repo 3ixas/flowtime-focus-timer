@@ -100,7 +100,7 @@ interface Server {
 }
 
 /** Supabase Auth and the Alert routes, answering as they would. */
-async function server(page: Page, { signup = 200 } = {}): Promise<Server> {
+async function server(page: Page, { signup = 200, scheduleAnswer = true } = {}): Promise<Server> {
   const seen: Server = { requests: [], signups: 0 };
   await page.route(`${SUPABASE}/auth/v1/**`, async (route) => {
     seen.requests.push(route.request());
@@ -113,6 +113,8 @@ async function server(page: Page, { signup = 200 } = {}): Promise<Server> {
   await page.route("**/api/alerts/**", async (route) => {
     seen.requests.push(route.request());
     const path = new URL(route.request().url()).pathname;
+    // The request reached the server, but its answer was lost on the way back.
+    if (path.endsWith("break-end") && !scheduleAnswer) return route.abort("failed");
     await route.fulfill({ json: path.endsWith("break-end") ? { alertId: "alert-1" } : { ok: true } });
   });
   return seen;
@@ -261,6 +263,25 @@ test("starting a Break schedules its Alert, and Back to Focus cancels it", async
   expect(await scheduled.headerValue("authorization")).toBe("Bearer access-1");
 
   await page.clock.runFor(3 * MINUTE);
+  await tap(page, "Back to Focus");
+  await expect.poll(() => posted(seen, "/api/alerts/cancel").length).toBe(1);
+  expect(posted(seen, "/api/alerts/cancel")[0].postDataJSON()).toEqual({ sessionId });
+});
+
+test("Back to Focus cancels the Alert even when the answer to scheduling it was lost", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  const seen = await server(page, { scheduleAnswer: false });
+  await openAt(page);
+  await turnOn(page);
+
+  await tap(page, "Start Focus");
+  await page.clock.runFor(50 * MINUTE);
+  await tap(page, "Take a break");
+  await tap(page, "Start break");
+  await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
+  const { sessionId } = posted(seen, "/api/alerts/break-end")[0].postDataJSON();
+
   await tap(page, "Back to Focus");
   await expect.poll(() => posted(seen, "/api/alerts/cancel").length).toBe(1);
   expect(posted(seen, "/api/alerts/cancel")[0].postDataJSON()).toEqual({ sessionId });

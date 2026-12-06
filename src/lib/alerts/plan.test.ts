@@ -53,6 +53,16 @@ describe("alertChange", () => {
     expect(alertChange([running], pending, T0 + MIN)).toBeNull();
   });
 
+  it("asks again for an Alert whose answer never came, while its Break runs", () => {
+    expect(alertChange([running], { ...pending, unconfirmed: true }, T0 + MIN)).toEqual({ schedule: pending });
+  });
+
+  it("cancels an Alert whose answer never came once its Break ends early: the server may have it", () => {
+    const early = session({ breakEnd: iso(T0 + 3 * MIN), endedAt: iso(T0 + 3 * MIN) });
+    const asked = { ...pending, unconfirmed: true };
+    expect(alertChange([early], asked, T0 + 3 * MIN)).toEqual({ cancel: asked });
+  });
+
   it("schedules again when the planned end changes", () => {
     const later = session({ breakPlannedEnd: iso(T0 + 12 * MIN) });
     expect(alertChange([later], pending, T0)).toEqual({ schedule: { sessionId: running.id, at: later.breakPlannedEnd } });
@@ -74,6 +84,11 @@ describe("alertChange", () => {
     const deleted = session({ deletedAt: iso(T0 + MIN), endedAt: iso(T0 + MIN) });
     expect(alertChange([deleted], pending, T0 + MIN)).toEqual({ cancel: pending });
     expect(alertChange([], pending, T0 + MIN)).toEqual({ cancel: pending });
+  });
+
+  it("cancels when a Correction ends the Break before its planned end", () => {
+    const corrected = session({ breakEnd: iso(T0 + 4 * MIN), endedAt: iso(T0 + 4 * MIN) });
+    expect(alertChange([corrected], pending, T0 + 6 * MIN)).toEqual({ cancel: pending });
   });
 
   it("forgets the Alert once its Break has run out, without cancelling it", () => {

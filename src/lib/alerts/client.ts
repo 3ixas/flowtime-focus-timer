@@ -190,6 +190,20 @@ async function request(open: DeviceStore, path: string, body: object): Promise<R
   return post(path, await accessToken(open, true), body);
 }
 
+/**
+ * Runs `work` while no other window of the app does Alert work: two windows
+ * on one device would otherwise each start an identity, or each schedule the
+ * same Break. Browsers without Web Locks run it at once.
+ */
+async function exclusive<T>(work: () => Promise<T>): Promise<T> {
+  if (!navigator.locks) return work();
+  let result: T;
+  await navigator.locks.request("flowtime-alerts", async () => {
+    result = await work();
+  });
+  return result!;
+}
+
 // --- Turning on ---------------------------------------------------------------
 
 /** The VAPID public key as bytes: not every Safari takes it as a string. */
@@ -211,16 +225,18 @@ export async function turnOnAlerts(open: DeviceStore, challengeHost?: HTMLElemen
       await updateDevice(open, () => ({ offered: true, on: false }));
       return "denied";
     }
-    const registration = await navigator.serviceWorker.ready;
-    const subscription =
-      (await registration.pushManager.getSubscription()) ??
-      (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64Url(VAPID_PUBLIC_KEY!) }));
-    const { identity } = await readDevice(open);
-    const usable = identity ? await refreshed(identity) : null;
-    const next = usable ?? (await createIdentity(challengeHost));
-    await register(next, subscription);
-    await updateDevice(open, () => ({ offered: true, on: true, identity: next }));
-    return "on";
+    return await exclusive(async () => {
+      const registration = await navigator.serviceWorker.ready;
+      const subscription =
+        (await registration.pushManager.getSubscription()) ??
+        (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64Url(VAPID_PUBLIC_KEY!) }));
+      const { identity } = await readDevice(open);
+      const usable = identity ? await refreshed(identity) : null;
+      const next = usable ?? (await createIdentity(challengeHost));
+      await register(next, subscription);
+      await updateDevice(open, () => ({ offered: true, on: true, identity: next }));
+      return "on" as const;
+    });
   } catch (error) {
     console.error("Couldn't turn on Alerts", error);
     return "failed";
@@ -237,8 +253,8 @@ export async function skipAlerts(open: DeviceStore) {
 /**
  * Keeps the server's pending Break-end Alert in step with the running Break:
  * starting a Break schedules it; ending it early, deleting or changing the
- * Session cancels it. One change at a time; one that can't reach the server
- * is tried again later.
+ * Session cancels it. One change at a time, across the device's windows; one
+ * that can't reach the server is tried again later.
  */
 export function createBreakAlerts(open: DeviceStore, now: () => number = Date.now) {
   let latest: readonly Session[] = [];
@@ -261,24 +277,34 @@ export function createBreakAlerts(open: DeviceStore, now: () => number = Date.no
       await setPending(change.cancel, null);
       return true;
     }
+    // Recorded before it is sent: if the answer is lost, the Alert may be on
+    // the server, and ending the Break early must still cancel it.
     const { sessionId, at } = change.schedule;
+    const asked = { sessionId, at, unconfirmed: true };
+    if (!(await setPending(device.pending, asked))) return true;
     const response = await request(open, "/api/alerts/break-end", { sessionId, at, endsAt: clockTime(Date.parse(at)) });
+    // Refused, the server has none pending: it drops the earlier one first.
     // 409: no subscription left on the server. Alerts stopped working: that
     // line and its repair come with Alert health.
-    if (response.status === 409) return false;
     // 429: this person scheduled too many Alerts this hour. Trying again
     // every few seconds won't change that; the next Session change will.
-    if (response.status === 429) return false;
+    if (response.status === 409 || response.status === 429) {
+      await setPending(asked, null);
+      return false;
+    }
     if (!response.ok) throw new Error(`Couldn't schedule the Alert: ${response.status}`);
-    await setPending(device.pending, change.schedule);
+    await setPending(asked, { sessionId, at });
     return true;
   }
 
   /** Records what was asked for, unless another window recorded something else meanwhile. */
-  async function setPending(was: PendingAlert | null, next: PendingAlert | null) {
-    await updateDevice(open, (device) =>
-      device.pending?.sessionId === was?.sessionId && device.pending?.at === was?.at ? { pending: next } : {},
-    );
+  async function setPending(was: PendingAlert | null, next: PendingAlert | null): Promise<boolean> {
+    let set = false;
+    await updateDevice(open, (device) => {
+      set = device.pending?.sessionId === was?.sessionId && device.pending?.at === was?.at;
+      return set ? { pending: next } : {};
+    });
+    return set;
   }
 
   function run() {
@@ -292,7 +318,9 @@ export function createBreakAlerts(open: DeviceStore, now: () => number = Date.no
           again = false;
           // Each change is followed by a fresh look, since the next may depend
           // on it; a few at most, so two windows can't keep each other going.
-          for (let steps = 0; steps < 4 && (await step()); steps++);
+          await exclusive(async () => {
+            for (let steps = 0; steps < 4 && (await step()); steps++);
+          });
         } while (again);
       } catch (error) {
         console.error("Alert change failed; trying again", error);

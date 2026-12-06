@@ -12,8 +12,6 @@ function required(name: string, fallback?: string): string {
 }
 
 export const supabaseUrl = () => required("SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_URL");
-export const publishableKey = () =>
-  required("SUPABASE_PUBLISHABLE_KEY", "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY");
 export const secretKey = () => required("SUPABASE_SECRET_KEY");
 
 export const vapid = () => ({

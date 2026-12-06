@@ -9,10 +9,15 @@ export interface PendingAlert {
   sessionId: string;
   /** The planned Break end, ISO, as stored on the Session. */
   at: string;
+  /**
+   * Asked for, with no answer yet: the server may or may not have it. Asked
+   * again while its Break runs; cancelled like any other once it doesn't.
+   */
+  unconfirmed?: boolean;
 }
 
 export type AlertChange =
-  /** A Break is running: schedule its Alert (replacing any other). */
+  /** A Break is running: schedule its Alert (replacing any other), or confirm it. */
   | { schedule: PendingAlert }
   /** The pending Alert's Break no longer ends then: cancel it. */
   | { cancel: PendingAlert }
@@ -38,7 +43,7 @@ export function alertChange(
   const wanted = wantedAlert(sessions, now);
   if (wanted) {
     const same = pending?.sessionId === wanted.sessionId && ms(pending.at) === ms(wanted.at);
-    return same ? null : { schedule: wanted };
+    return same && !pending.unconfirmed ? null : { schedule: wanted };
   }
   if (!pending) return null;
   const session = sessions.find(({ id }) => id === pending.sessionId);

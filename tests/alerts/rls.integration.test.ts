@@ -1,7 +1,6 @@
 // Row-level security on the Alert tables, against the local Supabase: no one
-// reads or writes another identity's rows; a person can only schedule or
-// cancel their own Alerts, never record a send or a run; and subscriptions are
-// written only by the server's route.
+// reads another identity's rows, and a person can't write Alerts or
+// subscriptions at all: only the server's routes do, after their checks.
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import { anonymousPerson, asAdmin, asPersonClient, localSupabase } from "./local-supabase";
@@ -32,7 +31,7 @@ beforeAll(async () => {
   const added = await asAdmin().from("push_subscriptions").insert({ ...subscription(), user_id: a.id }).select("id").single();
   expect(added.error).toBeNull();
   aSubscription = added.data!.id;
-  const scheduled = await asPersonClient(a.token).from("alerts").insert(alert()).select("id").single();
+  const scheduled = await asAdmin().from("alerts").insert({ ...alert(), user_id: a.id }).select("id").single();
   expect(scheduled.error).toBeNull();
   aAlert = scheduled.data!.id;
 });
@@ -62,6 +61,9 @@ describe("push_subscriptions", () => {
     expect(forOther.error?.code).toBe("42501");
     const changed = await db.from("push_subscriptions").update({ endpoint: "https://evil.test/x" }).eq("id", aSubscription);
     expect(changed.error?.code).toBe("42501");
+    const { endpoint, p256dh, auth } = subscription();
+    const claimed = await db.rpc("register_subscription", { person: a.id, push_endpoint: endpoint, push_p256dh: p256dh, push_auth: auth });
+    expect(claimed.error?.code).toBe("42501");
   });
 
   it("a person can remove their own", async () => {
@@ -81,54 +83,35 @@ describe("push_subscriptions", () => {
 });
 
 describe("alerts", () => {
-  it("another identity can't read, cancel or remove them", async () => {
-    const db = asPersonClient(b.token);
-    expect((await db.from("alerts").select("id")).data).toEqual([]);
-    const cancelled = await db.from("alerts").update({ status: "cancelled" }).eq("id", aAlert).select();
-    expect(cancelled.data).toEqual([]);
-    const removed = await db.from("alerts").delete().eq("id", aAlert).select();
-    expect(removed.data ?? []).toEqual([]);
-    const { data } = await asAdmin().from("alerts").select("status").eq("id", aAlert).single();
-    expect(data!.status).toBe("scheduled");
+  it("another identity can't read them", async () => {
+    const { data, error } = await asPersonClient(b.token).from("alerts").select("id");
+    expect(error).toBeNull();
+    expect(data).toEqual([]);
   });
 
-  it("no one can schedule one for another identity", async () => {
-    const { error } = await asPersonClient(b.token).from("alerts").insert({ ...alert(), user_id: a.id });
-    expect(error?.code).toBe("42501");
+  it("a person can read their own", async () => {
+    const { data } = await asPersonClient(a.token).from("alerts").select("id");
+    expect(data).toEqual([{ id: aAlert }]);
   });
 
-  it("a person can't record a send, or schedule one already sent", async () => {
+  it("a person can't write one directly, not even their own: only the routes do, within the limit", async () => {
     const db = asPersonClient(a.token);
-    const sent = await db.from("alerts").update({ status: "sent" }).eq("id", aAlert);
-    expect(sent.error?.code).toBe("42501");
-    const results = await db.from("alerts").update({ results: [] }).eq("id", aAlert);
-    expect(results.error?.code).toBe("42501");
-    const sentAt = await db.from("alerts").update({ sent_at: new Date().toISOString() }).eq("id", aAlert);
-    expect(sentAt.error?.code).toBe("42501");
-    const inserted = await db.from("alerts").insert({ ...alert(), status: "sent" });
-    expect(inserted.error?.code).toBe("42501");
+    for (const write of [
+      db.from("alerts").insert(alert()),
+      asPersonClient(b.token).from("alerts").insert({ ...alert(), user_id: a.id }),
+      db.from("alerts").update({ status: "cancelled" }).eq("id", aAlert),
+      db.from("alerts").update({ status: "sent", sent_at: new Date().toISOString() }).eq("id", aAlert),
+      db.from("alerts").update({ run_id: "wrun_someone_else" }).eq("id", aAlert),
+      db.from("alerts").delete().eq("id", aAlert),
+    ]) {
+      expect((await write).error?.code).toBe("42501");
+    }
+    const { data } = await asAdmin().from("alerts").select("status, run_id").eq("id", aAlert).single();
+    expect(data).toEqual({ status: "scheduled", run_id: null });
   });
 
-  it("a person can't schedule a second Alert of a kind while one is scheduled", async () => {
-    const { error } = await asPersonClient(a.token).from("alerts").insert(alert());
+  it("the database holds one scheduled Alert of a kind per person", async () => {
+    const { error } = await asAdmin().from("alerts").insert({ ...alert(), user_id: a.id });
     expect(error?.code).toBe("23505");
-  });
-
-  it("a person can't set an Alert's run: the server cancels by it", async () => {
-    const db = asPersonClient(a.token);
-    const recorded = await db.from("alerts").update({ run_id: "wrun_someone_else" }).eq("id", aAlert);
-    expect(recorded.error?.code).toBe("42501");
-    const inserted = await db.from("alerts").insert({ ...alert(), run_id: "wrun_someone_else" });
-    expect(inserted.error?.code).toBe("42501");
-  });
-
-  it("a person can cancel their own, and then not reopen it", async () => {
-    const db = asPersonClient(a.token);
-    // Its own kind: the database holds one scheduled Alert of each kind per person.
-    const own = await db.from("alerts").insert({ ...alert(), kind: "test" }).select("id").single();
-    const cancelled = await db.from("alerts").update({ status: "cancelled" }).eq("id", own.data!.id).select("status");
-    expect(cancelled.data).toEqual([{ status: "cancelled" }]);
-    const reopened = await db.from("alerts").update({ status: "scheduled" }).eq("id", own.data!.id).select();
-    expect(reopened.data).toEqual([]);
   });
 });
