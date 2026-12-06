@@ -23,8 +23,8 @@ import {
 import { Stepper } from "@/components/timer/check-in-sheets";
 import { useDismissableSheet } from "@/components/timer/dismissable-sheet";
 import { PRIMARY } from "@/components/timer/labels";
-import { isMac, setShortcutsOn, shortcutsOn } from "@/components/timer/shortcut-setting";
 import { Overview } from "./overview";
+import { Settings } from "./settings";
 import type { TimerController } from "@/components/timer/timer-controller";
 
 type View = { name: "list" } | { name: "settings" } | { name: "edit"; id: string } | { name: "add" };
@@ -104,10 +104,7 @@ export default function HistorySheet({
             <List sessions={sessions} now={now} onAdd={() => setView({ name: "add" })} onEdit={(id) => setView({ name: "edit", id })} />
           )}
           {shown.name === "settings" && (
-            <>
-              {isMac() && <ShortcutsRow />}
-              <p className="mt-2 text-base text-muted">Settings will be here soon.</p>
-            </>
+            <Settings controller={controller} sessions={sessions} state={state} />
           )}
           {shown.name === "edit" && editing && (
             <Edit key={editing.id} controller={controller} sessions={sessions} session={editing} state={state} now={now} done={back} />
@@ -117,28 +114,6 @@ export default function HistorySheet({
       </div>
       {shown.name !== "settings" && <RunningBar controller={controller} state={state} onTimer={close} />}
     </dialog>
-  );
-}
-
-/** Single-key shortcuts on or off, on this Mac (WCAG 2.2, 2.1.4). */
-function ShortcutsRow() {
-  const [on, setOn] = useState(shortcutsOn);
-  return (
-    <label className="flex min-h-14 items-center justify-between gap-4">
-      <span className="flex flex-col">
-        <span className="text-base">Single-key shortcuts</span>
-        <span className="text-sm text-muted">Space, H and ?</span>
-      </span>
-      <input
-        type="checkbox"
-        role="switch"
-        className="settings-switch"
-        checked={on}
-        onChange={(event) => {
-          if (setShortcutsOn(event.target.checked)) setOn(event.target.checked);
-        }}
-      />
-    </label>
   );
 }
 

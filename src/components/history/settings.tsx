@@ -1,0 +1,218 @@
+// Settings, behind the gear in History's header (DESIGN.md, Settings). Every
+// option is here, so none crowds the timer. Rows a later slice wires (the
+// Account, Alerts, tags and the privacy note) show disabled until then.
+import { useReducer, useState, type ReactNode } from "react";
+import {
+  BREAK_RATIOS,
+  breakLengthMs,
+  type CheckInMinutes,
+  type Session,
+  type Settings as Options,
+  type TimerState,
+} from "@/lib/session/engine";
+import { csvFileName, sessionsCsv } from "@/lib/session/csv";
+import { durationText } from "@/lib/session/format";
+import { isMac, setShortcutsOn, shortcutsOn } from "@/components/timer/shortcut-setting";
+import type { TimerController } from "@/components/timer/timer-controller";
+
+const CHECK_INS: readonly [CheckInMinutes, string][] = [
+  [60, "1 h"],
+  [90, "1 h 30"],
+  [120, "2 h"],
+  [180, "3 h"],
+];
+
+const group = "settings-group mt-4 rounded-2xl bg-surface px-4 first:mt-1";
+const row = "flex min-h-14 w-full items-center justify-between gap-4 py-2.5 text-left";
+
+export function Settings({
+  controller,
+  sessions,
+  state,
+}: {
+  controller: TimerController;
+  sessions: readonly Session[];
+  state: TimerState;
+}) {
+  // Read live, so a re-read after another window's change shows here too.
+  const options = controller.getSettings();
+  const [, changed] = useReducer((n: number) => n + 1, 0);
+  const change = (next: Partial<Options>) => {
+    const current = controller.getSettings();
+    if (Object.entries(next).every(([key, value]) => current[key as keyof Options] === value)) return;
+    controller.setSettings(next);
+    changed();
+  };
+  // A mark the running Focus has passed would make it a Forgotten Focus at
+  // once, though it is still being worked: it waits for the next Focus.
+  const passed = (minutes: CheckInMinutes) =>
+    state.kind === "focus" && state.checkIn !== "answered" && state.focusStart + minutes * 60_000 <= controller.time();
+  const example = durationText(breakLengthMs(45 * 60_000, options.breakRatio));
+
+  return (
+    <>
+      <div className={group}>
+        <button type="button" className={`settings-row ${row}`} disabled>
+          <span className="text-base">Account</span>
+          <span className="text-base text-muted">Sign in</span>
+        </button>
+      </div>
+
+      <div className={group}>
+        <Choices legend="Break ratio" value={`${example} after 45 min`}>
+          {BREAK_RATIOS.map((ratio) => (
+            <Choice key={ratio} name="settings-ratio" checked={ratio === options.breakRatio} onChoose={() => change({ breakRatio: ratio })}>
+              1/{ratio}
+            </Choice>
+          ))}
+        </Choices>
+        <Choices legend="Check-in">
+          {CHECK_INS.map(([minutes, label]) => (
+            <Choice
+              key={minutes}
+              name="settings-check-in"
+              checked={minutes === options.checkInMinutes}
+              disabled={passed(minutes)}
+              onChoose={() => {
+                if (!passed(minutes)) change({ checkInMinutes: minutes });
+              }}
+            >
+              {label}
+            </Choice>
+          ))}
+        </Choices>
+        <Switch label="Chime" detail="When a Break ends" checked={options.chime} onChange={(chime) => change({ chime })} />
+        {isMac() && <ShortcutsRow />}
+      </div>
+
+      <div className={group}>
+        <Switch label="Alerts" detail="Break end and Check-in" checked={false} disabled />
+        <button type="button" className={`settings-row ${row}`} disabled>
+          <span className="text-base">Send test alert</span>
+        </button>
+      </div>
+
+      <div className={group}>
+        <button type="button" className={`settings-row ${row}`} disabled>
+          <span className="text-base">Tags</span>
+          <RowChevron />
+        </button>
+      </div>
+
+      <div className={group}>
+        <button type="button" className={row} onClick={() => exportCsv(sessions, controller.time())}>
+          <span className="text-base">Export CSV</span>
+        </button>
+        <button type="button" className={`settings-row ${row}`} disabled>
+          <span className="text-base">Privacy</span>
+          <RowChevron />
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Every Session as a CSV file: shared on an iPhone (Save to Files), downloaded on a Mac. */
+async function exportCsv(sessions: readonly Session[], now: number) {
+  const file = new File([sessionsCsv(sessions, now)], csvFileName(now), { type: "text/csv" });
+  // An installed iPhone app can't save a download; the share sheet can.
+  if (!isMac() && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function Choices({ legend, value, children }: { legend: string; value?: string; children: ReactNode }) {
+  return (
+    <fieldset className="py-3">
+      <legend className="float-left text-base">{legend}</legend>
+      {value && <span className="float-right pt-px text-[14.5px] text-muted">{value}</span>}
+      <div className="clear-both flex gap-2 pt-2.5">{children}</div>
+    </fieldset>
+  );
+}
+
+function Choice({
+  name,
+  checked,
+  disabled = false,
+  onChoose,
+  children,
+}: {
+  name: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChoose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <label className="settings-choice relative flex h-11 flex-1 cursor-pointer items-center justify-center rounded-xl text-[15px] font-medium has-[:disabled]:cursor-default has-[:disabled]:opacity-55">
+      <input type="radio" name={name} className="sr-only" checked={checked} disabled={disabled} onChange={onChoose} />
+      {children}
+    </label>
+  );
+}
+
+function Switch({
+  label,
+  detail,
+  checked,
+  disabled = false,
+  onChange,
+}: {
+  label: string;
+  detail: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange?: (on: boolean) => void;
+}) {
+  return (
+    <label className={`${row} ${disabled ? "opacity-55" : ""}`}>
+      <span className="flex flex-col">
+        <span className="text-base">{label}</span>
+        <span className="text-sm text-muted">{detail}</span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        className="settings-switch"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange?.(event.target.checked)}
+      />
+    </label>
+  );
+}
+
+/** Single-key shortcuts on or off, on this Mac (WCAG 2.2, 2.1.4). */
+function ShortcutsRow() {
+  const [on, setOn] = useState(shortcutsOn);
+  return (
+    <Switch
+      label="Single-key shortcuts"
+      detail="Space, H and ?"
+      checked={on}
+      onChange={(next) => {
+        if (setShortcutsOn(next)) setOn(next);
+      }}
+    />
+  );
+}
+
+function RowChevron() {
+  return (
+    <svg aria-hidden="true" className="text-muted" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m9 18 6-6-6-6" />
+    </svg>
+  );
+}

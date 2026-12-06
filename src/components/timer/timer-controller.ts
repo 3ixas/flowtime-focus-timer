@@ -15,7 +15,6 @@ import {
   settleBreak,
   type Action,
   type Answer,
-  type BreakRatio,
   type CheckInFloor,
   type Session,
   type Settings,
@@ -415,10 +414,16 @@ export class TimerController {
     return result;
   }
 
-  /** Sets the Break ratio for every Focus that ends from now on. */
-  setBreakRatio(breakRatio: BreakRatio) {
-    if (!this.snapshot.ready || breakRatio === this.settings.breakRatio) return;
-    const settings = { ...this.settings, breakRatio };
+  /** The settings this device holds now. */
+  getSettings = () => this.settings;
+
+  /**
+   * Changes settings. A Break ratio applies to every Focus that ends from now
+   * on; a Check-in mark to the running Focus too.
+   */
+  setSettings(change: Partial<Settings>) {
+    if (!this.snapshot.ready) return;
+    const settings = { ...this.settings, ...change };
     this.settings = settings;
     this.enqueue(async () => {
       await this.store.saveSettings(settings);
@@ -581,6 +586,7 @@ export class TimerController {
         previous.state.kind === "break" &&
         state.kind === "breakEnded" &&
         now - state.breakEndedAt <= CHIME_LATE_MS &&
+        this.settings.chime &&
         this.isVisible()
       ) {
         this.chime.play();

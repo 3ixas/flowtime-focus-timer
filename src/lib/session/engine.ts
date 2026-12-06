@@ -13,10 +13,14 @@ export interface Settings {
   /** Break = Focus ÷ ratio. Fixed into the Session when its Focus ends. */
   breakRatio: BreakRatio;
   /** The Check-in mark: how long into a Focus the Check-in asks. */
-  checkInMinutes: 60 | 90 | 120 | 180;
+  checkInMinutes: CheckInMinutes;
+  /** The chime when a Break ends with the timer on screen. */
+  chime: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { breakRatio: 5, checkInMinutes: 120 };
+export type CheckInMinutes = 60 | 90 | 120 | 180;
+
+export const DEFAULT_SETTINGS: Settings = { breakRatio: 5, checkInMinutes: 120, chime: true };
 
 /** A stored Session: timestamps only (the spec's Session shape). */
 export interface Session {
