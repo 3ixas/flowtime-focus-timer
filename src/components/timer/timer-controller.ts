@@ -204,6 +204,7 @@ export class TimerController {
   private readonly pageVisible: () => boolean;
   /** The Float window, while the timer shows there. */
   private float: Window | null = null;
+  private stopFloatListening: (() => void) | null = null;
 
   constructor(deps: TimerDeps) {
     this.store = deps.store;
@@ -229,7 +230,21 @@ export class TimerController {
 
   /** The Float window the timer now shows in, or null when it's back in the page. */
   setFloat(float: Window | null) {
+    this.stopFloatListening?.();
+    this.stopFloatListening = null;
     this.float = float;
+    if (float) {
+      // Returning to the Float window lands on the current state too.
+      const onShow = () => {
+        if (this.isVisible()) void this.reload();
+      };
+      float.addEventListener("focus", onShow);
+      float.document.addEventListener("visibilitychange", onShow);
+      this.stopFloatListening = () => {
+        float.removeEventListener("focus", onShow);
+        float.document.removeEventListener("visibilitychange", onShow);
+      };
+    }
     // A cross-fade waiting on the other window's frames would never end: the
     // timer is drawn afresh in its new window, so it ends here.
     if (this.snapshot.stage === "enter") this.emit({ ...this.snapshot, stage: "in" });

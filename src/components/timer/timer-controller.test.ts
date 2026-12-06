@@ -37,6 +37,15 @@ function open(store: LocalStore = openLocalStore(), { browserFrames = false } = 
   return { controller, chime, state: () => controller.getSnapshot().state };
 }
 
+/** A stand-in for the Float window: visible, with its own events and, optionally, frames. */
+function floatWindow(frames?: (callback: FrameRequestCallback) => unknown): Window {
+  return Object.assign(new EventTarget(), {
+    closed: false,
+    document: Object.assign(new EventTarget(), { visibilityState: "visible" }),
+    requestAnimationFrame: frames,
+  }) as unknown as Window;
+}
+
 /** Lets the local store's promises settle without moving the fake clock. */
 async function settle(controller: TimerController) {
   for (let i = 0; i < 20; i++) {
@@ -221,8 +230,7 @@ describe("Break end with the app open", () => {
   it("chimes for a Break that ends in the Float window while the page is hidden", async () => {
     const { controller, chime, state } = await ready();
     await focusThenBreak(controller, 5 * MINUTE); // a 1 min Break
-    const float = { document: { visibilityState: "visible" } } as Window;
-    controller.setFloat(float);
+    controller.setFloat(floatWindow());
     visible = false;
     await vi.advanceTimersByTimeAsync(MINUTE + TICK_MS);
     expect(state().kind).toBe("breakEnded");
@@ -236,12 +244,7 @@ describe("Break end with the app open", () => {
     try {
       const { controller, chime, state } = open(openLocalStore(), { browserFrames: true });
       await settle(controller);
-      const float = {
-        closed: false,
-        document: { visibilityState: "visible" },
-        requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(callback, 16),
-      } as unknown as Window;
-      controller.setFloat(float);
+      controller.setFloat(floatWindow((callback) => setTimeout(callback, 16)));
       await focusThenBreak(controller, 5 * MINUTE); // a 1 min Break
       visible = false;
       pageFrames.mockClear();
@@ -265,7 +268,7 @@ describe("Break end with the app open", () => {
       await vi.advanceTimersByTimeAsync(STAGE_OUT_MS);
       // The hidden page's frames never come: the switch waits faded in.
       expect(controller.getSnapshot().stage).toBe("enter");
-      controller.setFloat({ closed: false, document: { visibilityState: "visible" } } as unknown as Window);
+      controller.setFloat(floatWindow());
       expect(controller.getSnapshot().stage).toBe("in");
     } finally {
       vi.unstubAllGlobals();
@@ -275,7 +278,7 @@ describe("Break end with the app open", () => {
   it("stays quiet once the Float window is closed and the page is hidden", async () => {
     const { controller, chime, state } = await ready();
     await focusThenBreak(controller, 5 * MINUTE);
-    controller.setFloat({ document: { visibilityState: "visible" } } as Window);
+    controller.setFloat(floatWindow());
     controller.setFloat(null);
     visible = false;
     await vi.advanceTimersByTimeAsync(MINUTE + TICK_MS);
@@ -676,6 +679,28 @@ describe("start screen", () => {
     here.controller.start();
     await settle(here.controller);
     expect(here.state()).toMatchObject({ kind: "start", breakRatio: 4 });
+  });
+
+  it("shows a change made in another window once the Float window is back in view", async () => {
+    const here = await ready();
+    const float = floatWindow();
+    here.controller.setFloat(float);
+    const other = await ready();
+    other.controller.press("primary"); // another window starts a Focus
+    await settle(other.controller);
+    expect(here.state().kind).toBe("start");
+    float.dispatchEvent(new Event("focus"));
+    await settle(here.controller);
+    expect(here.state().kind).toBe("focus");
+
+    // Once the timer is back in the page, the Float window no longer reads for it.
+    here.controller.setFloat(null);
+    await vi.advanceTimersByTimeAsync(TAP_GUARD_MS);
+    other.controller.press("primary"); // Take a break
+    await settle(other.controller);
+    float.document.dispatchEvent(new Event("visibilitychange"));
+    await settle(here.controller);
+    expect(here.state().kind).toBe("focus");
   });
 
   it("holds taps on both slots after a sheet appears or goes", async () => {
