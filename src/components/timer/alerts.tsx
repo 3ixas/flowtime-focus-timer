@@ -11,8 +11,8 @@ import type { LocalStore } from "@/lib/store/local-store";
 interface AlertsProps {
   store: LocalStore;
   sessions: readonly Session[];
-  /** The Sessions on screen aren't all in the store yet: a write is still being tried. */
-  unsaved: boolean;
+  /** Resolves once this window's changes so far have reached the local store. */
+  flushed: () => Promise<void>;
   /** The start screen shows: the first-run offer waits for it. */
   onStart: boolean;
   checkInMinutes: CheckInMinutes;
@@ -26,7 +26,7 @@ interface AlertsProps {
   onClose: () => void;
 }
 
-export function Alerts({ store, sessions, unsaved, onStart, checkInMinutes, onOffer, onClose }: AlertsProps) {
+export function Alerts({ store, sessions, flushed, onStart, checkInMinutes, onOffer, onClose }: AlertsProps) {
   // Each read and write opens the store afresh: iOS closes a suspended app's database.
   const open = useMemo<DeviceStore | null>(() => (store.database ? () => store.database!() : null), [store]);
   // null until this device's answer has been read.
@@ -41,7 +41,7 @@ export function Alerts({ store, sessions, unsaved, onStart, checkInMinutes, onOf
         if (!open) return setOffer(false);
         const device = await readDevice(open);
         if (!live) return;
-        made = createBreakAlerts(open);
+        made = createBreakAlerts(open, flushed);
         setBreakAlerts(made);
         setOffer(offerAlerts(device));
       } catch (error) {
@@ -53,12 +53,12 @@ export function Alerts({ store, sessions, unsaved, onStart, checkInMinutes, onOf
       live = false;
       made?.stop();
     };
-  }, [open]);
+  }, [open, flushed]);
 
-  // Again once a write that was being tried lands, though the Sessions are unchanged.
+  // The Sessions are only the cue: the Alerts go by what is stored.
   useEffect(() => {
-    void breakAlerts?.sync(sessions, unsaved);
-  }, [breakAlerts, sessions, unsaved]);
+    void breakAlerts?.sync();
+  }, [breakAlerts, sessions]);
 
   // Reported whatever the screen: while the offer waits for the start screen,
   // the login-item step waits behind it.
@@ -74,7 +74,7 @@ export function Alerts({ store, sessions, unsaved, onStart, checkInMinutes, onOf
       onDone={() => {
         setOffer(false);
         onClose();
-        void breakAlerts?.sync(sessions, unsaved);
+        void breakAlerts?.sync();
       }}
     />
   );

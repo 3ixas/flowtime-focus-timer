@@ -4,7 +4,6 @@
 // timer's sheets, never on the timer route's first load. Supabase is reached
 // with plain requests: its client library stays on the server.
 import { clockTime } from "@/lib/session/format";
-import type { Session } from "@/lib/session/engine";
 import { type AlertsDevice, type DeviceStore, type Identity, readDevice, updateDevice } from "./device";
 import { alertChange, type PendingAlert } from "./plan";
 
@@ -253,26 +252,22 @@ export async function skipAlerts(open: DeviceStore) {
 /**
  * Keeps the server's pending Break-end Alert in step with the running Break:
  * starting a Break schedules it; ending it early, deleting or changing the
- * Session cancels it. One change at a time, across the device's windows; one
- * that can't reach the server is tried again later.
+ * Session cancels it. Every window goes by the stored Sessions, read under a
+ * lock once its own changes have reached the store, so no window acts on a
+ * stale copy. One change at a time; one that can't reach the server is tried
+ * again later.
  */
-export function createBreakAlerts(open: DeviceStore, now: () => number = Date.now) {
-  let latest: readonly Session[] = [];
+export function createBreakAlerts(open: DeviceStore, flushed: () => Promise<void>, now: () => number = Date.now) {
   let running: Promise<void> | null = null;
   let again = false;
   let retry: ReturnType<typeof setTimeout> | null = null;
-  /** The next run reads the stored Sessions first: a retry's view may be stale. */
-  let fromStore = false;
-  /** Counts syncs, so a store read that a sync overtook is dropped. */
-  let synced = 0;
-  /** This window's Sessions are ahead of the store: a write is still being tried. */
-  let ahead = false;
   let stopped = false;
 
   async function step(): Promise<boolean> {
-    const device = await readDevice(open);
+    const database = await open();
+    const [device, sessions] = await Promise.all([readDevice(open), database.getAll("sessions")]);
     if (!device.on) return false;
-    const change = alertChange(latest, device.pending, now(), device.cancelled);
+    const change = alertChange(sessions, device.pending, now());
     if (!change) return false;
     if ("forget" in change) {
       await setPending(change.forget, null);
@@ -281,11 +276,7 @@ export function createBreakAlerts(open: DeviceStore, now: () => number = Date.no
     if ("cancel" in change) {
       const response = await request(open, "/api/alerts/cancel", { sessionId: change.cancel.sessionId });
       if (!response.ok) throw new Error(`Couldn't cancel the Alert: ${response.status}`);
-      const { sessionId, at } = change.cancel;
-      await updateDevice(open, (device) => ({
-        cancelled: { sessionId, at },
-        ...(device.pending?.sessionId === sessionId && device.pending.at === at ? { pending: null } : {}),
-      }));
+      await setPending(change.cancel, null);
       return true;
     }
     // Recorded before it is sent: if the answer is lost, the Alert may be on
@@ -318,7 +309,11 @@ export function createBreakAlerts(open: DeviceStore, now: () => number = Date.no
     return set;
   }
 
-  function run() {
+  function run(): Promise<void> {
+    if (stopped) return Promise.resolve();
+    // This run covers whatever the retry would have.
+    if (retry) clearTimeout(retry);
+    retry = null;
     if (running) {
       again = true;
       return running;
@@ -327,23 +322,20 @@ export function createBreakAlerts(open: DeviceStore, now: () => number = Date.no
       try {
         do {
           again = false;
+          // This window's changes reach the store first: the store is what
+          // every window goes by. While a write is still being tried, this waits.
+          await flushed();
           // Each change is followed by a fresh look, since the next may depend
           // on it; a few at most, so two windows can't keep each other going.
           await exclusive(async () => {
-            if (stopped) return;
-            // A retry reads the stored Sessions, unless this window has a write
-            // still being tried: then its own copy is the newer.
-            if (fromStore && !ahead) await readStoredSessions();
-            fromStore = false;
-            for (let steps = 0; steps < 4 && (await step()); steps++);
+            for (let steps = 0; steps < 4 && !stopped && (await step()); steps++);
           });
-        } while (again);
+        } while (again && !stopped);
       } catch (error) {
+        if (stopped) return;
         console.error("Alert change failed; trying again", error);
-        if (retry) clearTimeout(retry);
         retry = setTimeout(() => {
           retry = null;
-          fromStore = true;
           void run();
         }, ALERT_RETRY_MS);
       } finally {
@@ -353,28 +345,9 @@ export function createBreakAlerts(open: DeviceStore, now: () => number = Date.no
     return running;
   }
 
-  /**
-   * A retry goes by the stored Sessions, read under the lock: this window's
-   * copy may be stale, as another window may have ended the Break meanwhile.
-   * A sync goes by the window's own Sessions, which can be a moment ahead of
-   * the store, and wins over a read it overtook. A failed read fails the run,
-   * which tries again later.
-   */
-  async function readStoredSessions() {
-    const seen = synced;
-    const stored = await (await open()).getAll("sessions");
-    if (synced === seen) latest = stored;
-  }
-
   return {
-    /** The Sessions changed: bring the pending Alert in step. */
-    sync(sessions: readonly Session[], unsaved = false) {
-      latest = sessions;
-      ahead = unsaved;
-      synced += 1;
-      fromStore = false;
-      return run();
-    },
+    /** The Sessions changed, here or in another window: bring the pending Alert in step. */
+    sync: run,
     stop() {
       stopped = true;
       if (retry) clearTimeout(retry);

@@ -299,9 +299,7 @@ export class TimerController {
   }
 
   /** Resolves once every write so far has reached the local store. */
-  flushed(): Promise<void> {
-    return this.saving;
-  }
+  flushed = (): Promise<void> => this.saving;
 
   unlockAudio() {
     this.chime.unlock();

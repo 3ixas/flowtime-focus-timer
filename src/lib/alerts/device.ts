@@ -20,14 +20,9 @@ export interface AlertsDevice {
   identity: Identity | null;
   /** The Break-end Alert this device last asked the server for. */
   pending: PendingAlert | null;
-  /**
-   * The last Break-end Alert this device cancelled. Its Break ended, so it is
-   * never asked for again, however stale a window's view of the Sessions.
-   */
-  cancelled: PendingAlert | null;
 }
 
-export const NO_ALERTS: AlertsDevice = { offered: false, on: false, identity: null, pending: null, cancelled: null };
+export const NO_ALERTS: AlertsDevice = { offered: false, on: false, identity: null, pending: null };
 
 export type Database = IDBPDatabase<FlowtimeDB>;
 /**

@@ -257,7 +257,7 @@ export function Timer() {
         <sheets.Alerts
           store={controller.store}
           sessions={sessions}
-          unsaved={unsaved}
+          flushed={controller.flushed}
           onStart={state.kind === "start"}
           checkInMinutes={controller.getSettings().checkInMinutes}
           onOffer={setOffering}
