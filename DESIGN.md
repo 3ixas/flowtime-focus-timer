@@ -14,7 +14,7 @@ Visual direction for the clean-slate rebuild, decided in [#13](https://github.co
 
 The interface is warm in colour and wording, not in paper-and-ink styling. It is a clean sans-serif interface over warm stone neutrals, ink for the primary action, ember for Focus and sage for Break.
 
-**Signature:** on timer screens the background shifts slowly with local time: morning, afternoon, evening. It comes from the product itself, which is built around clock times and your own daily rhythm. It is not decoration. The timer number uses an upright serif, the only serif in the product.
+**Signature:** on timer screens the background shifts slowly with local time: morning, afternoon, evening, night. It comes from the product itself, which is built around clock times and your own daily rhythm. It is not decoration. The timer number uses an upright serif, the only serif in the product.
 
 **History stays flat:** History and other data screens use the plain stone ground, so the timeline, the year grid and the rows read cleanly at every hour.
 
@@ -84,15 +84,18 @@ The values below are estimates taken from the prototypes. Implementation should 
 
 The primary button is `ink` with `surface`-coloured text in light mode (`#F6F4F0`) and `bg`-coloured text in dark mode (`#161514`). It is 56 px tall with an 18 px radius. Sheets use a 30 px top radius.
 
-**Day light (timer screens only):** each time stop is a three-stop vertical gradient (top, middle, bottom). Interpolate between stops by local time.
+**Day light (timer screens only):** each time stop is a three-stop vertical gradient (top, middle, bottom). Interpolate between stops by local time: night until 05:00, morning in full at 08:00, afternoon at 14:00, evening at 19:00 and night again from 21:00, moving evenly between them. The ground changes at most once a minute, with no animation.
 
 | Stop | Light: top · middle · bottom | Dark: top · middle · bottom |
 |---|---|---|
 | Morning | `#F4E6D6` 0% · `#EFE9E0` 45% · `#ECE9E4` 100% | `#2A211B` 0% · `#1A1816` 50% · `#161514` 100% |
 | Afternoon | `#EAE5DC` 0% · `#ECE8E2` 50% · `#F0E2D3` 100% | `#1B1A18` 0% · `#171615` 55% · `#241B15` 100% |
 | Evening | `#E4E2E8` 0% · `#EAE5E2` 55% · `#F2E3D6` 100% | `#14141A` 0% · `#161515` 55% · `#2B1D16` 100% |
+| Night | `#E3E3EA` 0% · `#E8E7E9` 50% · `#ECE9E6` 100% | `#111218` 0% · `#141414` 50% · `#191614` 100% |
 
-On the Mac the gradient is two-stop: from `bg` at the top edge to the tint at the bottom. The tints are morning `#F4E6D6` / `#2A211B`, afternoon `#F0E2D3` / `#241B15` and evening `#F2E3D6` / `#2B1D16` (light / dark).
+On the Mac the gradient is two-stop: from `bg` at the top edge to the tint at the bottom. The tints are morning `#F4E6D6` / `#2A211B`, afternoon `#F0E2D3` / `#241B15`, evening `#F2E3D6` / `#2B1D16` and night `#E3E3EA` / `#111218` (light / dark).
+
+The night stop is the evening with its warm glow gone: a cool top and a ground that settles back toward `bg`. In light it stays as light as the evening's top, the darkest ground muted text allows; in dark it sits just below `bg`.
 
 ## Type
 
@@ -298,7 +301,6 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
 
 ## Open decisions and gaps
 
-- **Night stop (about 21:00–05:00):** not designed yet. Evening is the darkest stop rendered.
 - **Mac:** the glance and desktop layouts are rendered. Not yet checked: the phone layout in a narrow, tall window, and a real Safari Dock app's title bar in dark mode.
 - **Core loop, not yet checked on a device as an installed app:**
   - Elias used the prototype on his iPhone inside T3 Code, not as a Home Screen app.

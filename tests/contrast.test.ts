@@ -69,34 +69,33 @@ function along(stops: RGB[]): RGB[] {
   return out;
 }
 
-const TIMES = ["morning", "afternoon", "evening"] as const;
+const TIMES = ["morning", "afternoon", "evening", "night"] as const;
+const POSITIONS = ["top", "middle", "bottom"] as const;
+// The order local time moves through the stops, round to the next morning.
+const CYCLE = [...TIMES, TIMES[0]];
 
 /** Every colour a timer screen's ground can take in one scheme. */
 function dayLight(tokens: Tokens): { label: string; colour: RGB }[] {
-  const stops = TIMES.map((time) => {
-    const hexes = tokens[`daylight-${time}`].match(/#[0-9a-f]{6}/gi);
-    if (hexes?.length !== 3) throw new Error(`daylight-${time} needs three stops`);
-    return hexes.map(rgb);
-  });
+  const at = (name: string) => rgb(tokens[name]);
   const grounds: { label: string; colour: RGB }[] = [];
   // Within each stop's gradient, top to middle to bottom.
-  stops.forEach((gradient, i) =>
-    along(gradient).forEach((colour, j) =>
-      grounds.push({ label: `${TIMES[i]} gradient #${j}`, colour }),
-    ),
-  );
-  // Between stops as local time moves, at each of the three positions.
-  ["top", "middle", "bottom"].forEach((position, p) =>
-    along(stops.map((gradient) => gradient[p])).forEach((colour, j) =>
-      grounds.push({ label: `${position}, morning to evening #${j}`, colour }),
-    ),
-  );
-  // Mac: from bg at the top edge to the time stop's tint.
   for (const time of TIMES) {
-    along([rgb(tokens.bg), rgb(tokens[`daylight-mac-${time}`])]).forEach((colour, j) =>
-      grounds.push({ label: `Mac ${time} #${j}`, colour }),
+    along(POSITIONS.map((p) => at(`daylight-${time}-${p}`))).forEach((colour, j) =>
+      grounds.push({ label: `${time} gradient #${j}`, colour }),
     );
   }
+  // Between stops as local time moves, at each of the three positions.
+  for (const p of POSITIONS) {
+    along(CYCLE.map((time) => at(`daylight-${time}-${p}`))).forEach((colour, j) =>
+      grounds.push({ label: `${p}, through the day #${j}`, colour }),
+    );
+  }
+  // Mac: from bg at the top edge to the tint, at every tint the day passes through.
+  along(CYCLE.map((time) => at(`daylight-mac-${time}`))).forEach((tint, i) =>
+    along([at("bg"), tint]).forEach((colour, j) =>
+      grounds.push({ label: `Mac tint #${i}, #${j}`, colour }),
+    ),
+  );
   return grounds;
 }
 
@@ -111,7 +110,10 @@ describe.each(["light", "dark"] as const)("%s scheme", (scheme) => {
     const names = [
       "bg", "surface", "ink", "on-ink", "muted", "line", "control", "focus",
       "focus-ink", "focus-tint", "break", "break-tint", "h0", "h1", "h2", "h3", "h4",
-      "daylight-mac-morning", "daylight-mac-afternoon", "daylight-mac-evening",
+      ...TIMES.flatMap((time) => [
+        ...POSITIONS.map((p) => `daylight-${time}-${p}`),
+        `daylight-mac-${time}`,
+      ]),
     ];
     for (const name of names) expect(() => c(name), name).not.toThrow();
   });
