@@ -15,8 +15,9 @@ interface AlertsProps {
   onStart: boolean;
   checkInMinutes: CheckInMinutes;
   /**
-   * Whether the first-run offer is on screen, so nothing else opens over it:
-   * null until this device's answer has been read.
+   * Whether the first-run offer is due (on screen, or waiting for the start
+   * screen), so nothing else opens before it: null until this device's
+   * answer has been read.
    */
   onOffer: (open: boolean | null) => void;
   /** The offer closed: the button under it ignores taps for a moment. */
@@ -56,11 +57,13 @@ export function Alerts({ store, sessions, onStart, checkInMinutes, onOffer, onCl
     void breakAlerts?.sync(sessions);
   }, [breakAlerts, sessions]);
 
-  const showing = offer === null ? null : offer && onStart && open !== null;
+  // Reported whatever the screen: while the offer waits for the start screen,
+  // the login-item step waits behind it.
+  const pendingOffer = offer === null ? null : offer && open !== null;
   const reportOffer = useEffectEvent(onOffer);
-  useEffect(() => reportOffer(showing), [showing]);
+  useEffect(() => reportOffer(pendingOffer), [pendingOffer]);
 
-  if (!showing || !open) return null;
+  if (!pendingOffer || !onStart || !open) return null;
   return (
     <FirstRunAlerts
       open={open}

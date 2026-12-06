@@ -30,7 +30,7 @@ export function Timer() {
   const [sheetsFailed, setSheetsFailed] = useState(false);
   // The login-item step, offered on the start screen of the Mac's first open.
   const [loginItem, setLoginItem] = useState(false);
-  // The first-run Alerts offer is on screen, or not yet known (null): the
+  // The first-run Alerts offer is due, or not yet known (null): the
   // login-item step waits for it.
   const [offering, setOffering] = useState<boolean | null>(null);
   useEffect(() => {
