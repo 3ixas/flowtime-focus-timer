@@ -396,7 +396,7 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
   - the during-Focus no-alert line, "No alert on this device · Check-in at 10:53".
 
 - 2026-12-06, #33 (PR #70): Elias approved the Settings design: the row groups, the inline Break ratio and Check-in choices, disabled rows for later slices, and the passed-mark rule for a running Focus.
-- 2026-12-06, #36: the Tags design, awaiting Elias's approval on its PR.
+- 2026-12-06, #36 (PR #71): Elias approved the Tags design: managing tags in Settings → Tags, tag pills in Edit and Add a Session with New tag in place, small labels on History rows, and tagging after the Focus rather than on the timer.
 
 Routing: lead=opus-5.5×1 (interface-design, this thread).
 Routing (#16): lead=opus-5.5 (interface-design, pickup thread); principal=fable-5.2@medium×1 (reference decision).
