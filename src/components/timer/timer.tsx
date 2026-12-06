@@ -53,6 +53,8 @@ export function Timer() {
   // a Focus) closes the sheet rather than leaving it to reappear later.
   if (sheetOpen && ready && state.kind !== "start") setSheetOpen(false);
 
+  const glance = ready ? glanceOf(shown) : {};
+
   const pressPrimary = () => {
     const started = controller.press("primary", label === "start" ? { intention } : {});
     if (started && label === "start") setIntention("");
@@ -67,16 +69,30 @@ export function Timer() {
     >
       <h1 className="sr-only">Flowtime</h1>
       <div className="timer-top flex h-11 items-center pr-3.5 pl-6">
-        <div className="timer-stage" data-stage={stage}>
+        <div className="timer-stage timer-phase" data-stage={stage}>
           {ready && <Phase state={shown} />}
+          {shown.kind === "breakOffer" && shown.undoable && (
+            <button type="button" className="glance-only -my-2 py-2 text-sm font-semibold" onClick={() => controller.undo()}>
+              Undo
+            </button>
+          )}
         </div>
-        <p role="status" className="ml-auto text-[15px] text-muted">
+        <p role="status" className="timer-status ml-auto text-[15px] text-muted">
           {unsaved ? "Couldn’t save. Trying again." : ""}
         </p>
+        <p className="glance-only glance-fade text-sm text-muted" data-stage={stage}>
+          {glance.aside}
+        </p>
+        {ready && (
+          // On the desktop, Timer and History are tabs; History opens over the timer.
+          <span className="timer-tab" aria-current="page">
+            Timer
+          </span>
+        )}
         {ready && (
           <button
             type="button"
-            className="ml-1 flex h-11 items-center gap-1.5 rounded-[14px] px-2.5 text-[15px] font-medium"
+            className="timer-history ml-1 flex h-11 items-center gap-1.5 rounded-[14px] px-2.5 text-[15px] font-medium"
             aria-haspopup="dialog"
             onClick={() => {
               controller.holdTaps();
@@ -92,7 +108,10 @@ export function Timer() {
           </button>
         )}
       </div>
-      <div className="timer-stage flex min-h-0 flex-1 flex-col px-6" data-stage={stage}>
+      <p className="glance-only glance-fade glance-line" data-stage={stage}>
+        {glance.line}
+      </p>
+      <div className="timer-stage timer-main flex min-h-0 flex-1 flex-col px-6" data-stage={stage}>
         {ready && (
           <Stage
             state={shown}
@@ -115,6 +134,11 @@ export function Timer() {
         )}
       </div>
       <div className="timer-dock px-6">
+        {glance.number && (
+          <p role="timer" className={`glance-only glance-fade glance-number font-timer ${GLANCE_SIZES[glance.number.length] ?? "glance-longest"}`} data-stage={stage}>
+            {glance.number}
+          </p>
+        )}
         {ready ? (
           <button
             type="button"
@@ -209,11 +233,39 @@ function useFollowVisualViewport() {
   return screen;
 }
 
+/**
+ * The glance (DESIGN.md, Mac), shown when the window is at most 320 px tall:
+ * an absolute time beside the phase, a line, and the live number beside the
+ * primary action.
+ */
+function glanceOf(state: TimerState): { aside?: string; line?: string; number?: string } {
+  switch (state.kind) {
+    case "start":
+      return { aside: todayText(state.todayMs) };
+    case "focus":
+      return { aside: `Since ${clockTime(state.focusStart)}`, number: timerText(state.elapsedMs) };
+    case "break":
+      return { aside: `Until ${clockTime(state.breakPlannedEnd)}`, number: countdownText(state.remainingMs) };
+    case "breakOffer":
+      return { aside: `${durationText(state.focusMs)} of Focus`, line: `Break until ${clockTime(state.breakUntil)}` };
+    case "breakEnded":
+      return { aside: `${durationText(state.focusMs)} of Focus`, line: `Break ended at ${clockTime(state.breakEndedAt)}` };
+  }
+}
+
+/** The glance number's size by its length: m:ss and mm:ss, then h:mm:ss, hh:mm:ss, and longer. */
+const GLANCE_SIZES: Record<number, string> = { 4: "", 5: "", 7: "glance-long", 8: "glance-longer" };
+
+const todayText = (todayMs: number | null) =>
+  todayMs === null ? "No Focus yet today" : `${durationText(todayMs)} of Focus today`;
+
 function Phase({ state }: { state: TimerState }) {
-  if (state.kind !== "focus" && state.kind !== "break") return null;
+  // Break ended keeps the Break's phase, in the glance only (DESIGN.md, Mac).
+  const ended = state.kind === "breakEnded";
+  if (state.kind !== "focus" && state.kind !== "break" && !ended) return null;
   const isFocus = state.kind === "focus";
   return (
-    <p className="flex items-center gap-2 text-[15px] font-medium">
+    <p className={`flex items-center gap-2 text-[15px] font-medium ${ended ? "glance-only" : ""}`}>
       <span
         aria-hidden="true"
         className={`size-2 rounded-full ${isFocus ? "bg-focus" : "bg-break"}`}
@@ -252,11 +304,7 @@ function Stage({ state, intention, onIntention, onStart, onBreakLength, onEditIn
       return (
         <>
           <div className="flex flex-1 items-center justify-center text-center">
-            <p className="text-[17px] text-muted">
-              {state.todayMs === null
-                ? "No Focus yet today"
-                : `${durationText(state.todayMs)} of Focus today`}
-            </p>
+            <p className="text-[17px] text-muted">{todayText(state.todayMs)}</p>
           </div>
           <form
             onSubmit={(event) => {

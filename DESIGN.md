@@ -227,11 +227,14 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
   - Bottom row: the serif timer (58 px, or 44 px for `h:mm:ss`) and one primary button, 40 px tall.
   - Break ended shows "Break ended at 15:01" with Start Focus, and End session as quiet text.
   - Check-in shows "Still focusing?" with both answers side by side.
+  - The start screen shows today's total with Start Focus. The Break offer shows "Break until 15:01" and the Focus it follows, with Start break, End session (or Discard) as quiet text, and Undo in the phase's place while it lasts. The Intention, the Note and Break length wait for a larger window.
+  - A sheet over the glance fills the window. The taller ones ("When did you stop?" and the Correction) scroll.
   - The same layout becomes the Float window wherever Document Picture-in-Picture exists. It needs no separate design.
 - **Desktop:**
   - Timer and History are tabs at the top of the window.
   - The timer is centred at 150 px with the button directly below it.
   - History runs in two columns: the day and the year on the left, Sessions on the right. It stays on the flat ground.
+  - A window too short for the whole timer scrolls rather than overlapping.
 - **Title bar:** the Dock app captures the title bar colour once, when the app is added, so `<body>` gets `bg` from the start. On the Mac the day-light gradient starts from `bg` at the top edge and tints toward the bottom, so it never meets the title bar at a visible seam.
 
 ## Copy rules

@@ -63,12 +63,21 @@ export default function HistorySheet({
 
   const icon = "flex size-11 items-center justify-center rounded-[14px]";
   return (
-    <dialog {...dialogProps} className="sheet history-sheet" aria-labelledby="history-title">
+    <dialog {...dialogProps} className="sheet history-sheet" data-view={shown.name} aria-labelledby="history-title">
       <div className="sheet-pull flex-none px-3.5 pt-2" {...pullProps}>
-        <div aria-hidden="true" className="mx-auto h-[5px] w-[38px] rounded-full bg-line" />
+        <div aria-hidden="true" className="sheet-grab mx-auto h-[5px] w-[38px] rounded-full bg-line" />
+        {/* On the desktop, Timer and History are tabs at the top of the window. */}
+        <div className="history-tabs">
+          <button type="button" onClick={close}>
+            Timer
+          </button>
+          <button type="button" aria-current="page" onClick={back}>
+            History
+          </button>
+        </div>
         <div className="flex h-[52px] items-center justify-between">
           {shown.name === "list" ? (
-            <button type="button" className={icon} aria-label="Close History" onClick={close}>
+            <button type="button" className={`${icon} history-close`} aria-label="Close History" onClick={close}>
               <Chevron d="m6 9 6 6 6-6" />
             </button>
           ) : (
@@ -76,7 +85,7 @@ export default function HistorySheet({
               <Chevron d="m15 18-6-6 6-6" />
             </button>
           )}
-          <h2 id="history-title" className="text-[17px] font-semibold">
+          <h2 id="history-title" className="history-title text-[17px] font-semibold">
             {TITLES[shown.name]}
           </h2>
           {shown.name === "list" ? (
@@ -146,28 +155,30 @@ function List({
 }) {
   const days = historyByDay(sessions);
   return (
-    <>
+    <div className="history-columns">
       <Overview sessions={sessions} now={now} />
-      <button type="button" className="-ml-1 mt-5 flex h-11 items-center gap-1.5 px-1 text-base font-medium" onClick={onAdd}>
-        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-          <path d="M12 5v14M5 12h14" />
-        </svg>
-        Add a Session
-      </button>
-      {days.length === 0 && <p className="mt-3 text-base text-muted">Sessions appear here when a Focus ends.</p>}
-      {days.map(({ day, sessions: ofDay }) => (
-        <section key={day} aria-labelledby={`day-${day}`} className="mt-4">
-          <h3 id={`day-${day}`} className="mb-2 text-[15px] font-semibold">
-            {dayLabel(day, now)}
-          </h3>
-          <ul className="flex flex-col gap-1.5">
-            {ofDay.map((session) => (
-              <Row key={session.id} session={session} onEdit={() => onEdit(session.id)} />
-            ))}
-          </ul>
-        </section>
-      ))}
-    </>
+      <div>
+        <button type="button" className="-ml-1 mt-5 flex h-11 items-center gap-1.5 px-1 text-base font-medium" onClick={onAdd}>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          Add a Session
+        </button>
+        {days.length === 0 && <p className="mt-3 text-base text-muted">Sessions appear here when a Focus ends.</p>}
+        {days.map(({ day, sessions: ofDay }) => (
+          <section key={day} aria-labelledby={`day-${day}`} className="mt-4">
+            <h3 id={`day-${day}`} className="mb-2 text-[15px] font-semibold">
+              {dayLabel(day, now)}
+            </h3>
+            <ul className="flex flex-col gap-1.5">
+              {ofDay.map((session) => (
+                <Row key={session.id} session={session} onEdit={() => onEdit(session.id)} />
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </div>
   );
 }
 

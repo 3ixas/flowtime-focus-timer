@@ -129,7 +129,7 @@ test("“I stopped at…” steps in 5 minutes from the Check-in time, then offe
 test("shows the running timer with the Check-in on a return within its window", async ({ page }) => {
   await returnAfter(page, 2 * HOUR + 29 * MINUTE);
   await expect(checkIn(page)).toBeVisible();
-  await expect(page.locator('[role="timer"]')).toHaveText(/^2:29:0\d$/);
+  await expect(page.getByRole("timer")).toHaveText(/^2:29:0\d$/);
 });
 
 test("turns the Check-in into the Correction when its window runs out on screen", async ({ page }) => {

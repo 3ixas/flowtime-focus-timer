@@ -160,7 +160,9 @@ test("sets the live number in Newsreader and everything else in Figtree", async 
   await openAt(page, T0);
   await tap(page, "Start Focus");
   await expect(liveNumber(page)).toHaveCSS("font-family", /Newsreader/);
-  await expect(liveNumber(page)).toHaveCSS("font-size", "108px");
+  // 150 px in the desktop layout (DESIGN.md, Mac), from 640 px wide.
+  const size = page.viewportSize()!.width >= 640 ? "150px" : "108px";
+  await expect(liveNumber(page)).toHaveCSS("font-size", size);
   await page.clock.runFor(5 * MINUTE - GUARD); // a 1 min Break
   await tap(page, "Take a break");
   await expect(onScreen(page).getByText("1 min", { exact: true })).toHaveCSS("font-family", /Figtree/);
@@ -311,7 +313,7 @@ test("reopens with the clock advanced hours and shows the right time, as a Forgo
     await page.goto("/");
     // Past its Check-in window: a Forgotten Focus, with the time it ran.
     await expect(page.getByRole("dialog", { name: "Focus ran 3 h 25 min" })).toBeVisible();
-    await expect(page.locator('[role="timer"]')).toHaveText(/^3:25:0\d$/);
+    await expect(page.getByRole("timer")).toHaveText(/^3:25:0\d$/);
   } finally {
     await second.close();
   }
