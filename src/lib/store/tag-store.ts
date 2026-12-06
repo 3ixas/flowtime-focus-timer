@@ -59,3 +59,23 @@ export async function removeTag(store: LocalStore, id: string, now: number): Pro
   })();
   await Promise.all([writing, tx.done]);
 }
+
+/** How long a failed tag write waits before it is tried again. */
+export const RETRY_MS = 1000;
+
+/**
+ * Runs a write until it lands, as the timer does with Session writes: a
+ * storage failure (iOS can close the database under a suspended app) only
+ * delays the change, it never drops it.
+ */
+export async function untilWritten(run: () => Promise<unknown>, wait = RETRY_MS): Promise<void> {
+  for (;;) {
+    try {
+      await run();
+      return;
+    } catch (error) {
+      console.error("Couldn't save the tag; trying again", error);
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}

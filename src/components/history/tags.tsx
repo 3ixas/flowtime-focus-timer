@@ -10,7 +10,7 @@ import {
   type Tag,
   type TagProblem,
 } from "@/lib/session/tags";
-import { loadTags, removeTag, saveTag } from "@/lib/store/tag-store";
+import { loadTags, removeTag, saveTag, untilWritten } from "@/lib/store/tag-store";
 import type { TimerController } from "@/components/timer/timer-controller";
 
 const PROBLEMS: Record<TagProblem, string> = {
@@ -32,8 +32,8 @@ export interface TagsApi {
 /**
  * The tags in the local store, read when History opens and again when the
  * app comes back into view, as another window may have changed them. A
- * change shows at once; changes are written one at a time, in order, and read
- * back once the last is written. A read that lands while a change is still to
+ * change shows at once; changes are written one at a time, in order, each
+ * retried until it lands, and read back once the last is written. A read that lands while a change is still to
  * be written, or after a change it began before, is dropped: it can't take
  * that change back off screen.
  */
@@ -70,9 +70,10 @@ export function useTags(controller: TimerController): TagsApi {
     writes.current += 1;
     pending.current += 1;
     setTags((all) => [...all.filter((other) => other.id !== tag.id), tag]);
+    // A write that fails is tried again until it lands; until then the
+    // change stays on screen, as no read is shown while one is pending.
     queue.current = queue.current
-      .then(run)
-      .catch((error) => console.error("Couldn't save the tag", error))
+      .then(() => untilWritten(run))
       .then(() => {
         pending.current -= 1;
         return load();

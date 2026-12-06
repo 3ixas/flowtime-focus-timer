@@ -1,11 +1,11 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { openDB } from "idb";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "@/lib/session/engine";
 import { createTag, renameTag, type Tag } from "@/lib/session/tags";
 import { openLocalStore } from "./local-store";
-import { loadTags, removeTag, saveTag } from "./tag-store";
+import { loadTags, removeTag, saveTag, untilWritten } from "./tag-store";
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const iso = (time: number) => new Date(time).toISOString();
@@ -122,5 +122,17 @@ describe("the tags object store", () => {
     expect(await store.edit(basis, noted)).toBe("merged");
     const [stored] = await store.loadSessions();
     expect([stored.note, stored.tagIds]).toEqual(["Done", []]);
+  });
+});
+
+describe("untilWritten", () => {
+  it("tries a failed write again until it lands, never dropping it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let calls = 0;
+    await untilWritten(async () => {
+      calls += 1;
+      if (calls < 3) throw new Error("database closed");
+    }, 1);
+    expect(calls).toBe(3);
   });
 });
