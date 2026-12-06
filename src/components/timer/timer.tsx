@@ -1,23 +1,27 @@
 "use client";
 
-import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { type CSSProperties, lazy, Suspense, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { dayLight, subscribeMinutes } from "@/lib/day-light";
 import type { TimerState } from "@/lib/session/engine";
 import { INTENTION_MAX, setNote } from "@/lib/session/engine";
 import { clockTime, countdownText, durationText, timerText } from "@/lib/session/format";
 import { openLocalStore } from "@/lib/store/local-store";
-import { createChime } from "./chime";
 import type { Shortcut } from "./mac-sheets";
+import { isMac } from "./shortcut-setting";
 import { PRIMARY, QUIET } from "./labels";
-import { TimerController } from "./timer-controller";
+import { type Chime, TimerController } from "./timer-controller";
 
 // Loaded on first open: the timer route's first load stays within its budget.
 const HistorySheet = lazy(() => import("@/components/history/history-sheet"));
 
 /** The timer screen: one stage, one action slot, one quiet slot. */
 export function Timer() {
-  const [controller] = useState(
-    () => new TimerController({ store: openLocalStore(), chime: createChime() }),
-  );
+  // The chime comes with the sheets, which load before the timer takes a tap.
+  const [{ controller, audio }] = useState(() => {
+    const audio: { chime?: Chime } = {};
+    const chime = { unlock: () => audio.chime?.unlock(), play: () => audio.chime?.play() };
+    return { audio, controller: new TimerController({ store: openLocalStore(), chime }) };
+  });
   useEffect(() => controller.start(), [controller]);
   // The sheets load beside the saved Sessions, and the timer is ready only
   // once both have: a due Check-in always has its sheet, and nothing behind
@@ -30,6 +34,7 @@ export function Timer() {
     let retry: ReturnType<typeof setTimeout> | undefined;
     const load = () =>
       import("./sheets").then((loaded) => {
+        audio.chime ??= loaded.createChime();
         setSheets(loaded);
         setLoginItem(loaded.offerLoginItem());
       }, () => {
@@ -38,7 +43,7 @@ export function Timer() {
       });
     load();
     return () => clearTimeout(retry);
-  }, []);
+  }, [audio]);
   const snapshot = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
@@ -58,6 +63,9 @@ export function Timer() {
     return () => controller.setFloat(null);
   }, [controller, float]);
   const screen = useFollowVisualViewport(!float);
+  // Day light: none before hydration, so the first paint is the flat ground.
+  const [from, to, mix] =
+    useSyncExternalStore(subscribeMinutes, () => dayLight(new Date()), () => null)?.split(" ") ?? [];
   // The Check-in, or the Correction of a Forgotten Focus: over the running timer until answered.
   const checkIn = state.kind === "focus" ? state.checkIn : null;
   const LockedSheet =
@@ -105,6 +113,10 @@ export function Timer() {
     <main
       ref={screen}
       className="timer-screen flex flex-col"
+      data-from={from}
+      data-to={to}
+      data-mac={from && isMac() ? "" : undefined}
+      style={mix ? ({ "--t": +mix / 100, "--mix": `${mix}%` } as CSSProperties) : undefined}
       onPointerDown={() => controller.unlockAudio()}
     >
       <h1 className="sr-only">Flowtime</h1>

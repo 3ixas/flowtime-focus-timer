@@ -28,15 +28,29 @@
   --h3: #d4874f;
   --h4: #a85f2d;
 
-  /* Day light, timer screens only: top · middle · bottom of each time stop. */
-  --daylight-morning: linear-gradient(#f4e6d6 0%, #efe9e0 45%, #ece9e4 100%);
-  --daylight-afternoon: linear-gradient(#eae5dc 0%, #ece8e2 50%, #f0e2d3 100%);
-  --daylight-evening: linear-gradient(#e4e2e8 0%, #eae5e2 55%, #f2e3d6 100%);
+  /* Day light, timer screens only: top · middle · bottom of each time stop, and where its middle sits. */
+  --daylight-morning-top: #f4e6d6;
+  --daylight-morning-middle: #efe9e0;
+  --daylight-morning-bottom: #ece9e4;
+  --daylight-morning-at: 45%;
+  --daylight-afternoon-top: #eae5dc;
+  --daylight-afternoon-middle: #ece8e2;
+  --daylight-afternoon-bottom: #f0e2d3;
+  --daylight-afternoon-at: 50%;
+  --daylight-evening-top: #e4e2e8;
+  --daylight-evening-middle: #eae5e2;
+  --daylight-evening-bottom: #f2e3d6;
+  --daylight-evening-at: 55%;
+  --daylight-night-top: #e3e3ea;
+  --daylight-night-middle: #e8e7e9;
+  --daylight-night-bottom: #ece9e6;
+  --daylight-night-at: 50%;
 
   /* Mac: two-stop day light from bg at the top edge to the time stop's tint. */
   --daylight-mac-morning: #f4e6d6;
   --daylight-mac-afternoon: #f0e2d3;
   --daylight-mac-evening: #f2e3d6;
+  --daylight-mac-night: #e3e3ea;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -59,13 +73,25 @@
     --h3: #a9652f;
     --h4: #e39a62;
 
-    --daylight-morning: linear-gradient(#2a211b 0%, #1a1816 50%, #161514 100%);
-    --daylight-afternoon: linear-gradient(#1b1a18 0%, #171615 55%, #241b15 100%);
-    --daylight-evening: linear-gradient(#14141a 0%, #161515 55%, #2b1d16 100%);
+    --daylight-morning-top: #2a211b;
+    --daylight-morning-middle: #1a1816;
+    --daylight-morning-bottom: #161514;
+    --daylight-morning-at: 50%;
+    --daylight-afternoon-top: #1b1a18;
+    --daylight-afternoon-middle: #171615;
+    --daylight-afternoon-bottom: #241b15;
+    --daylight-afternoon-at: 55%;
+    --daylight-evening-top: #14141a;
+    --daylight-evening-middle: #161515;
+    --daylight-evening-bottom: #2b1d16;
+    --daylight-night-top: #111218;
+    --daylight-night-middle: #141414;
+    --daylight-night-bottom: #191614;
 
     --daylight-mac-morning: #2a211b;
     --daylight-mac-afternoon: #241b15;
     --daylight-mac-evening: #2b1d16;
+    --daylight-mac-night: #111218;
   }
 }
 
@@ -188,6 +214,79 @@
     inset-inline: 0;
     top: var(--vv-top, 0px);
     height: var(--vv-height, 100dvh);
+  }
+  /*
+   * Day light (DESIGN.md, Tokens): the ground between two time stops, mixed by
+   * how far local time has moved from one to the next. The script sets the
+   * stops and --t once a minute; no transition, so it never animates.
+   */
+  .timer-screen[data-from="morning"] {
+    --a-top: var(--daylight-morning-top);
+    --a-middle: var(--daylight-morning-middle);
+    --a-bottom: var(--daylight-morning-bottom);
+    --a-at: var(--daylight-morning-at);
+    --a-mac: var(--daylight-mac-morning);
+  }
+  .timer-screen[data-from="afternoon"] {
+    --a-top: var(--daylight-afternoon-top);
+    --a-middle: var(--daylight-afternoon-middle);
+    --a-bottom: var(--daylight-afternoon-bottom);
+    --a-at: var(--daylight-afternoon-at);
+    --a-mac: var(--daylight-mac-afternoon);
+  }
+  .timer-screen[data-from="evening"] {
+    --a-top: var(--daylight-evening-top);
+    --a-middle: var(--daylight-evening-middle);
+    --a-bottom: var(--daylight-evening-bottom);
+    --a-at: var(--daylight-evening-at);
+    --a-mac: var(--daylight-mac-evening);
+  }
+  .timer-screen[data-from="night"] {
+    --a-top: var(--daylight-night-top);
+    --a-middle: var(--daylight-night-middle);
+    --a-bottom: var(--daylight-night-bottom);
+    --a-at: var(--daylight-night-at);
+    --a-mac: var(--daylight-mac-night);
+  }
+  .timer-screen[data-to="morning"] {
+    --b-top: var(--daylight-morning-top);
+    --b-middle: var(--daylight-morning-middle);
+    --b-bottom: var(--daylight-morning-bottom);
+    --b-at: var(--daylight-morning-at);
+    --b-mac: var(--daylight-mac-morning);
+  }
+  .timer-screen[data-to="afternoon"] {
+    --b-top: var(--daylight-afternoon-top);
+    --b-middle: var(--daylight-afternoon-middle);
+    --b-bottom: var(--daylight-afternoon-bottom);
+    --b-at: var(--daylight-afternoon-at);
+    --b-mac: var(--daylight-mac-afternoon);
+  }
+  .timer-screen[data-to="evening"] {
+    --b-top: var(--daylight-evening-top);
+    --b-middle: var(--daylight-evening-middle);
+    --b-bottom: var(--daylight-evening-bottom);
+    --b-at: var(--daylight-evening-at);
+    --b-mac: var(--daylight-mac-evening);
+  }
+  .timer-screen[data-to="night"] {
+    --b-top: var(--daylight-night-top);
+    --b-middle: var(--daylight-night-middle);
+    --b-bottom: var(--daylight-night-bottom);
+    --b-at: var(--daylight-night-at);
+    --b-mac: var(--daylight-mac-night);
+  }
+  .timer-screen[data-from] {
+    background: linear-gradient(
+      color-mix(in srgb, var(--a-top), var(--b-top) var(--mix)) 0%,
+      color-mix(in srgb, var(--a-middle), var(--b-middle) var(--mix))
+        calc(var(--a-at) + (var(--b-at) - var(--a-at)) * var(--t)),
+      color-mix(in srgb, var(--a-bottom), var(--b-bottom) var(--mix)) 100%
+    );
+  }
+  /* The Mac: from bg at the top edge, so it never meets the title bar at a seam. */
+  .timer-screen[data-from][data-mac] {
+    background: linear-gradient(var(--bg), color-mix(in srgb, var(--a-mac), var(--b-mac) var(--mix)));
   }
   .timer-field {
     box-shadow: inset 0 0 0 1px var(--control);
