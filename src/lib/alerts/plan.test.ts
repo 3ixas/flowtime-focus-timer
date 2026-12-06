@@ -111,6 +111,13 @@ describe("alertChange", () => {
     expect(alertChange([closed], pending, T0 + 11 * MIN)).toEqual({ forget: pending });
   });
 
+  it("never asks again for an Alert this device cancelled, even from a stale copy that shows its Break running", () => {
+    expect(alertChange([running], null, T0 + MIN, pending)).toBeNull();
+    // The same Session's Break planned to end at another time is a new Alert.
+    const later = session({ breakPlannedEnd: iso(T0 + 12 * MIN) });
+    expect(alertChange([later], null, T0 + MIN, pending)).toEqual({ schedule: { sessionId: running.id, at: later.breakPlannedEnd } });
+  });
+
   it("compares instants, not their spelling", () => {
     const spelled = { sessionId: running.id, at: "2026-12-06T14:10:00Z" };
     expect(alertChange([running], spelled, T0)).toBeNull();

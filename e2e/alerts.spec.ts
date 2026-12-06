@@ -100,7 +100,11 @@ interface Server {
 }
 
 /** Supabase Auth and the Alert routes, answering as they would. */
-async function server(page: Page, { signup = 200, scheduleAnswer = true, scheduleStatus = 200 } = {}): Promise<Server> {
+async function server(
+  page: Page,
+  { signup = 200, scheduleAnswer = true, scheduleStatus = 200, failedSchedules = Infinity } = {},
+): Promise<Server> {
+  let schedules = 0;
   const seen: Server = { requests: [], signups: 0 };
   await page.route(`${SUPABASE}/auth/v1/**`, async (route) => {
     seen.requests.push(route.request());
@@ -115,7 +119,10 @@ async function server(page: Page, { signup = 200, scheduleAnswer = true, schedul
     const path = new URL(route.request().url()).pathname;
     // The request reached the server, but its answer was lost on the way back.
     if (path.endsWith("break-end") && !scheduleAnswer) return route.abort("failed");
-    if (path.endsWith("break-end") && scheduleStatus !== 200) return route.fulfill({ status: scheduleStatus, json: {} });
+    // The first `failedSchedules` answer `scheduleStatus`; the rest work.
+    if (path.endsWith("break-end") && scheduleStatus !== 200 && schedules++ < failedSchedules) {
+      return route.fulfill({ status: scheduleStatus, json: {} });
+    }
     await route.fulfill({ json: path.endsWith("break-end") ? { alertId: "alert-1" } : { ok: true } });
   });
   return seen;
@@ -286,6 +293,24 @@ test("Back to Focus cancels the Alert even when the answer to scheduling it was 
   await tap(page, "Back to Focus");
   await expect.poll(() => posted(seen, "/api/alerts/cancel").length).toBe(1);
   expect(posted(seen, "/api/alerts/cancel")[0].postDataJSON()).toEqual({ sessionId });
+});
+
+test("a schedule that fails is tried again while the Break runs", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  const seen = await server(page, { scheduleStatus: 503, failedSchedules: 1 });
+  await openAt(page);
+  await turnOn(page);
+  await tap(page, "Start Focus");
+  await page.clock.runFor(50 * MINUTE);
+  await tap(page, "Take a break");
+  await tap(page, "Start break");
+  await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
+
+  await page.clock.runFor(16 * SECOND);
+  await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(2);
+  const [first, second] = posted(seen, "/api/alerts/break-end").map((request) => request.postDataJSON());
+  expect(second).toEqual(first);
 });
 
 test("a retry goes by the stored Sessions: a Break another window ended isn't scheduled again", async ({ page }) => {

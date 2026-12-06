@@ -35,12 +35,22 @@ export function wantedAlert(sessions: readonly Session[], now: number): PendingA
   return { sessionId: session.id, at: session.breakPlannedEnd };
 }
 
+const sameAlert = (one: PendingAlert | null, other: PendingAlert | null) =>
+  !!one && !!other && one.sessionId === other.sessionId && ms(one.at) === ms(other.at);
+
+/**
+ * The change that brings the pending Alert in step with the Sessions. An
+ * Alert this device cancelled (`cancelled`) is never wanted again: its Break
+ * ended, even if these Sessions are a stale copy that still shows it running.
+ */
 export function alertChange(
   sessions: readonly Session[],
   pending: PendingAlert | null,
   now: number,
+  cancelled: PendingAlert | null = null,
 ): AlertChange {
-  const wanted = wantedAlert(sessions, now);
+  const running = wantedAlert(sessions, now);
+  const wanted = sameAlert(running, cancelled) ? null : running;
   if (!pending) return wanted ? { schedule: wanted } : null;
   // Another Session's Alert is settled before the new one is asked for: the
   // server cancels by Session, so a record replaced first could never be.
