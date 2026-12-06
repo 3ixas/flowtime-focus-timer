@@ -404,6 +404,124 @@ test("adds a Session across midnight to its start day", async ({ page }) => {
   await expect(rows(page).first()).toHaveText("Focus23:45 – 00:1530 min");
 });
 
+/** Sessions written straight to this device's store: [focus start, focus end, break end?] in local ISO times. */
+async function seed(page: Page, spans: [string, string, string?][]) {
+  await page.evaluate(async (spans) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("flowtime");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const tx = db.transaction("sessions", "readwrite");
+    spans.forEach(([start, end, rest], i) => {
+      const [s, e, r] = [start, end, rest].map((t) => (t ? new Date(t).toISOString() : null));
+      tx.objectStore("sessions").put({
+        id: `day${i}`, focusStart: s, focusEnd: e, breakRatio: 5, breakStart: r && e, breakPlannedEnd: r,
+        breakEnd: r, endedAt: r ?? e, checkInAnsweredAt: null, intention: null, note: null, tagIds: [],
+        origin: "added", updatedAt: {}, deletedAt: null, lastSeenAt: r ?? e,
+      });
+    });
+    await new Promise((resolve) => (tx.oncomplete = resolve));
+  }, spans);
+  await page.reload();
+  await expect(primary(page)).toBeVisible();
+}
+
+const SPANS: [string, string, string?][] = [
+  ["2026-12-05T09:00", "2026-12-05T09:47", "2026-12-05T09:56"],
+  ["2026-12-05T10:20", "2026-12-05T11:25"],
+  ["2026-12-03T08:30", "2026-12-03T09:10"],
+  ["2026-03-10T10:00", "2026-03-10T14:00"],
+];
+const grid = (page: Page) => history(page).getByRole("slider", { name: "Focus by day" });
+const readout = (page: Page) => grid(page).locator("xpath=preceding-sibling::p[1]");
+/** The centre of the dot for day `index` of 2026 (from 0, 1 January); its weeks start on Monday. */
+async function dotCentre(page: Page, index: number) {
+  const box = await grid(page).locator(".year-cells > i").nth(3 + index).boundingBox();
+  return { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 };
+}
+
+test("shows today's total, a timeline repeating the rows, and Longest and Usual start", async ({ page }) => {
+  await openAt(page, T0);
+  await seed(page, SPANS);
+  await openHistory(page);
+  await expect(history(page).getByText("of Focus today across 2 Sessions")).toBeVisible();
+  await expect(history(page).getByText("1 h 52 min", { exact: true })).toBeAttached();
+  const stats = history(page).locator("dl");
+  await expect(stats).toContainText("Longest1h 05m");
+  await expect(stats).toContainText("Usual start09:00");
+  // The timeline repeats today's rows: two Focus and one Break.
+  const segments = history(page).locator(".bg-focus.absolute, .bg-break.absolute");
+  await expect(segments).toHaveCount(3);
+  const today = history(page).locator("section", { has: page.getByRole("heading", { name: "Today" }) });
+  await expect(today.locator(".history-row")).toHaveCount(2);
+  await expect(today.getByText(/^Break · /)).toHaveCount(1);
+});
+
+test("shows the year as a dot grid with a visible total, inspectable by keyboard, hover and touch", async ({ page }) => {
+  await openAt(page, T0);
+  await seed(page, SPANS);
+  await openHistory(page);
+  await expect(history(page).getByRole("heading", { name: "This year · 3 days of Focus" })).toBeVisible();
+  await expect(grid(page)).toHaveAccessibleDescription(
+    "3 days of Focus in 2026, 6 h 32 min in all. Most in March: 4 h 00 min. Longest day: Tue 10 Mar, 4 h 00 min.",
+  );
+  await expect(grid(page).locator(".year-cells > i")).toHaveCount(3 + 365);
+  // It fits the sheet: no sideways scroll.
+  const scroller = history(page).locator(".history-scroll");
+  expect(await scroller.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+
+  // Keyboard: today first, then by day and by week, never past today.
+  await grid(page).focus();
+  await expect(readout(page)).toHaveText("Sat 5 Dec · 1 h 52 min of Focus");
+  await expect(grid(page)).toHaveAttribute("aria-valuetext", "Sat 5 Dec · 1 h 52 min of Focus");
+  await page.keyboard.press("ArrowUp");
+  await expect(readout(page)).toHaveText("Fri 4 Dec · No Focus");
+  await page.keyboard.press("ArrowUp");
+  await expect(readout(page)).toHaveText("Thu 3 Dec · 40 min of Focus");
+  await page.keyboard.press("ArrowRight");
+  await expect(readout(page)).toHaveText("Sat 5 Dec · 1 h 52 min of Focus");
+  await page.keyboard.press("ArrowLeft");
+  await expect(readout(page)).toHaveText("Sat 28 Nov · No Focus");
+  await page.keyboard.press("Home");
+  await expect(readout(page)).toHaveText("Thu 1 Jan · No Focus");
+  // The day inspected has an ink outline.
+  const outline = grid(page).locator(".year-active > i");
+  const ink = await page.evaluate(() => getComputedStyle(document.body).color);
+  await expect(outline).toHaveCSS("outline-color", ink);
+  await expect(outline).toHaveCSS("outline-style", "solid");
+  await grid(page).blur();
+  await expect(readout(page)).toHaveText("");
+  await expect(outline).toHaveCount(0);
+
+  // Hover, as on the Mac.
+  const march10 = await dotCentre(page, 68);
+  await page.mouse.move(march10.x, march10.y);
+  await expect(readout(page)).toHaveText("Tue 10 Mar · 4 h 00 min of Focus");
+  await page.mouse.move(5, 5);
+  await expect(readout(page)).toHaveText("");
+
+  // Press and drag, as on iPhone: the readout follows the finger and stays after it lifts.
+  const december3 = await dotCentre(page, 336);
+  await grid(page).evaluate(
+    (element, points) => {
+      const at = (type: string, { x, y }: { x: number; y: number }) =>
+        element.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 9, pointerType: "touch", clientX: x, clientY: y }));
+      at("pointerdown", points[0]);
+      at("pointermove", points[1]);
+      at("pointerup", points[1]);
+    },
+    [march10, december3],
+  );
+  await expect(readout(page)).toHaveText("Thu 3 Dec · 40 min of Focus");
+  await expect(outline).toHaveCount(1);
+  // A touch that isn't pressed doesn't scrub.
+  await grid(page).evaluate((element, { x, y }) => {
+    element.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 9, pointerType: "touch", clientX: x, clientY: y }));
+  }, march10);
+  await expect(readout(page)).toHaveText("Thu 3 Dec · 40 min of Focus");
+});
+
 for (const scheme of ["light", "dark"] as const) {
   test(`has no axe violations in History, its views and the Break offer's Note, ${scheme}`, async ({ page }) => {
     test.setTimeout(120_000);
@@ -418,6 +536,10 @@ for (const scheme of ["light", "dark"] as const) {
       expect(results.violations, state).toEqual([]);
       await page.clock.pauseAt((await page.evaluate(() => Date.now())) + SECOND);
     };
+    await openHistory(page);
+    await check("History with no Sessions yet");
+    await choose(page, "Close History");
+    await page.clock.runFor(SHEET_CLOSE);
     await page.getByRole("textbox", { name: "Intention (optional)" }).fill("Draft the review");
     await focusThenBreak(page, 45 * MINUTE);
     await page.clock.runFor(9 * MINUTE);
@@ -430,6 +552,8 @@ for (const scheme of ["light", "dark"] as const) {
 
     await openHistory(page);
     await check("History with rows and the running bar");
+    await history(page).getByRole("slider", { name: "Focus by day" }).focus();
+    await check("inspecting a day of the year");
     await rows(page).last().click();
     await check("editing a Session");
     await choose(page, "Delete Session");
