@@ -1,7 +1,7 @@
 // Rendered inside the timer, a client component.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { END_STEP_MS, endRange, type Answer } from "@/lib/session/engine";
-import { clockTime, durationText } from "@/lib/session/format";
+import { clockTime, durationText, timerText } from "@/lib/session/format";
 
 interface SheetProps {
   focusStart: number;
@@ -23,7 +23,18 @@ const primary = `${button} bg-ink text-on-ink`;
  * no pull down, scrim tap or Escape closes it. A dismissal would be a silent
  * answer.
  */
-function LockedSheet({ title, step, children }: { title: string; step?: string; children: ReactNode }) {
+function LockedSheet({
+  title,
+  step,
+  top,
+  children,
+}: {
+  title: string;
+  step?: string;
+  /** Above the title. */
+  top?: ReactNode;
+  children: ReactNode;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
@@ -44,6 +55,7 @@ function LockedSheet({ title, step, children }: { title: string; step?: string; 
       }}
     >
       <div className="sheet-body pt-[23px]">
+        {top}
         <h2 id="locked-sheet-title" className="text-[22px] font-semibold tracking-[-0.01em]">
           {title}
         </h2>
@@ -87,10 +99,20 @@ export function CheckInSheet({ focusStart, checkInAt, now, onAnswer, tapsOpen, h
   const [end, step] = useEnd(focusStart, checkInAt, now);
   const started = <p className="mt-1 text-base text-muted">This Focus started at {clockTime(focusStart)}.</p>;
   if (asking) {
+    // In the glance, the phase and the time stay on top (DESIGN.md, Mac).
+    const phase = (
+      <p className="glance-only mb-2 flex items-center gap-2 text-sm">
+        <span aria-hidden="true" className="size-2 rounded-full bg-focus" />
+        <span className="font-medium">Focus</span>
+        <span className="ml-auto text-muted">
+          {timerText(now - focusStart)} · since {clockTime(focusStart)}
+        </span>
+      </p>
+    );
     return (
-      <LockedSheet title="Still focusing?" step="ask">
-        {started}
-        <div className="mt-[22px] flex flex-col gap-2.5">
+      <LockedSheet title="Still focusing?" step="ask" top={phase}>
+        <div className="glance-hidden">{started}</div>
+        <div className="sheet-answers mt-[22px] flex flex-col gap-2.5">
           <button type="button" className={primary} onClick={() => onAnswer({ kind: "keepGoing" })}>
             Yes, keep going
           </button>

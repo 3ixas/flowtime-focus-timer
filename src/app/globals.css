@@ -147,16 +147,19 @@
   .timer-dock {
     padding-bottom: calc(max(env(safe-area-inset-bottom), 12px) + 8px);
   }
-  .timer-stage {
+  .timer-stage,
+  .glance-fade {
     transition:
       opacity 160ms ease,
       transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
-  .timer-stage[data-stage="out"] {
+  .timer-stage[data-stage="out"],
+  .glance-fade[data-stage="out"] {
     opacity: 0;
     transform: translateY(-8px);
   }
-  .timer-stage[data-stage="enter"] {
+  .timer-stage[data-stage="enter"],
+  .glance-fade[data-stage="enter"] {
     opacity: 0;
     transform: translateY(8px);
     transition: none;
@@ -170,7 +173,8 @@
     opacity: 0;
   }
   @media (prefers-reduced-motion: reduce) {
-    .timer-stage[data-stage] {
+    .timer-stage[data-stage],
+    .glance-fade[data-stage] {
       transform: none;
     }
   }
@@ -362,5 +366,270 @@
 @keyframes fade-in {
   from {
     opacity: 0;
+  }
+}
+
+/*
+ * Mac layouts by window size (DESIGN.md, Mac). Unlayered, so they override
+ * the utilities on the same elements:
+ * - glance when the content is at most 320 px tall;
+ * - phone layout (the rules above) when narrower than 640 px;
+ * - desktop otherwise: Timer and History tabs, the timer centred at 150 px.
+ */
+.timer-tab,
+.history-tabs {
+  display: none;
+}
+@media (height > 320px) {
+  .glance-only {
+    display: none;
+  }
+}
+
+@media (height <= 320px) {
+  .glance-hidden {
+    display: none;
+  }
+  .timer-screen {
+    padding: 14px 16px 16px;
+  }
+  .timer-top {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 20px;
+    padding: 0;
+    column-gap: 12px;
+  }
+  .timer-phase p,
+  .timer-status {
+    font-size: 14px;
+  }
+  /* A save problem gets a line of its own under the phase and the time. */
+  .timer-status {
+    order: 1;
+    flex-basis: 100%;
+    margin: 0;
+  }
+  .timer-top > .glance-fade {
+    margin-left: auto;
+  }
+  /* Out of the layout while empty, still exposed, so its first message is announced. */
+  .timer-status:empty {
+    position: absolute;
+  }
+  .timer-history,
+  .timer-main {
+    display: none;
+  }
+  /* Until the timer is ready, its stage holds the reason it isn't. */
+  .timer-main:has([role="alert"]) {
+    display: flex;
+  }
+  .glance-line {
+    margin-top: auto;
+    font-size: 26px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+  /* One height and one button width, so the button never moves. */
+  .timer-dock {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    height: 58px;
+    margin-top: auto;
+    padding: 0;
+  }
+  .glance-number {
+    flex: 1;
+    font-size: 58px;
+    line-height: 1;
+    letter-spacing: -0.02em;
+  }
+  .glance-number.glance-long {
+    font-size: 44px;
+  }
+  /* Ten hours and more, then a hundred: a Focus kept going after its Check-in has no end. */
+  .glance-number.glance-longer {
+    font-size: 36px;
+  }
+  .glance-number.glance-longest {
+    font-size: 28px;
+  }
+  .timer-primary {
+    flex: none;
+    width: 148px;
+    height: 40px;
+    padding: 0;
+    border-radius: 12px;
+    font-size: 15px;
+    white-space: nowrap;
+  }
+  /* The quiet action sits left of the primary one, as on the Mac. */
+  .timer-primary {
+    order: 1;
+  }
+  .timer-quiet {
+    width: auto;
+    height: 40px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  /* A sheet over the glance fills the window. */
+  .sheet:not(.history-sheet) {
+    height: 100%;
+    border-radius: 0;
+    padding: 14px 16px 16px;
+  }
+  .sheet:not(.history-sheet) .sheet-body {
+    padding-top: 0;
+  }
+  .sheet:not(.history-sheet) h2 {
+    font-size: 20px;
+  }
+  .sheet-answers {
+    flex-direction: row;
+    margin-top: 14px;
+  }
+  .sheet-answers > button {
+    flex: 1;
+    height: 40px;
+    border-radius: 12px;
+    font-size: 15px;
+  }
+}
+
+@media (width >= 640px) and (height > 320px) {
+  /* Short windows scroll rather than overlap. */
+  .timer-screen {
+    overflow-y: auto;
+  }
+  .timer-top {
+    display: grid;
+    grid-template-columns: 1fr auto auto 1fr;
+    gap: 4px;
+    /* Even sides, so the tabs sit where History's own tabs do. */
+    padding-inline: 14px;
+  }
+  .timer-top > * {
+    grid-row: 1;
+  }
+  .timer-phase {
+    grid-column: 1;
+  }
+  .timer-history {
+    grid-column: 3;
+  }
+  .timer-status {
+    grid-column: 4;
+    justify-self: end;
+    margin: 0;
+  }
+  .timer-tab,
+  .timer-history,
+  .history-tabs > * {
+    display: flex;
+    align-items: center;
+    height: 32px;
+    margin: 0;
+    padding: 0 14px;
+    border-radius: 999px;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .timer-tab {
+    grid-column: 2;
+  }
+  .timer-history svg {
+    display: none;
+  }
+  .timer-tab,
+  .history-tabs > [aria-current] {
+    background: color-mix(in oklab, var(--ink) 8%, transparent);
+    color: var(--ink);
+  }
+  /* The stage keeps one height, so the button below it never moves. */
+  .timer-main {
+    flex: none;
+    height: 272px;
+    width: min(100%, 560px);
+    margin: auto auto 0;
+  }
+  .timer-main [role="timer"] {
+    font-size: 150px;
+  }
+  .timer-main form {
+    width: 100%;
+    max-width: 300px;
+    margin-inline: auto;
+  }
+  .timer-dock {
+    width: 348px;
+    max-width: 100%;
+    margin: 28px auto auto;
+  }
+
+  /* History: a tab on the flat ground, the day and year beside the Sessions. */
+  .history-sheet {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    border-radius: 0;
+    animation: fade-in 160ms ease;
+  }
+  .history-sheet::backdrop {
+    animation: none;
+  }
+  .history-sheet[data-closing] {
+    transform: none;
+    opacity: 0;
+    transition: opacity 160ms ease;
+  }
+  .history-sheet .sheet-pull {
+    padding-top: 0;
+  }
+  .sheet-grab {
+    display: none;
+  }
+  .history-tabs {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 4px;
+    height: 44px;
+  }
+  .history-sheet[data-view="list"] .history-close {
+    visibility: hidden;
+  }
+  .history-sheet[data-view="list"] .history-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .history-sheet[data-view="list"] .sheet-body {
+    max-width: 1060px;
+    padding-inline: 48px;
+  }
+  .history-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 56px;
+    align-items: start;
+  }
+  .history-bar {
+    width: min(560px, 100% - 24px);
+    margin-inline: auto;
+  }
+  /* Other sheets sit centred rather than spanning the window. */
+  .sheet:not(.history-sheet) {
+    width: min(100%, 560px);
+    margin-inline: auto;
   }
 }

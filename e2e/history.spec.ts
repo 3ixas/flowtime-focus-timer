@@ -42,6 +42,12 @@ async function choose(page: Page, name: string | RegExp) {
   await page.clock.runFor(GUARD);
 }
 
+/** Its chevron in the phone layout; the Timer tab in the desktop layout (DESIGN.md, Mac). */
+async function closeHistory(page: Page) {
+  const chevron = history(page).getByRole("button", { name: "Close History", exact: true });
+  await choose(page, (await chevron.isVisible()) ? "Close History" : "Timer");
+}
+
 async function openHistory(page: Page) {
   await page.getByRole("button", { name: "History", exact: true }).click();
   // The sheet loads on first open; React's Suspense retries run on timers.
@@ -100,7 +106,7 @@ test("opens from the timer as a full sheet on the flat ground, and closes by its
   // No bar with no Session running.
   await expect(bar(page)).toHaveCount(0);
 
-  await choose(page, "Close History");
+  await closeHistory(page);
   await page.clock.runFor(SHEET_CLOSE);
   await expect(history(page)).toBeHidden();
 
@@ -211,7 +217,7 @@ test("changes a past Focus's end, recalculating its Break only while the Break h
   await expect(history(page).getByText("Break 8 min")).toBeVisible();
   await choose(page, "Save");
   await expect(rows(page).first()).toContainText("13:00 – 13:4040 min");
-  await choose(page, "Close History");
+  await closeHistory(page);
   await page.clock.runFor(SHEET_CLOSE);
   await expect(onScreen(page).getByText("40 min", { exact: true })).toBeVisible();
   await expect(onScreen(page).getByText("8 min", { exact: true })).toBeVisible();
@@ -230,7 +236,7 @@ test("changes a past Focus's end, recalculating its Break only while the Break h
   await choose(page, "Save");
   await expect(rows(page).first()).toContainText("13:00 – 13:3535 min");
   await expect(breakRow).toHaveText(breakBefore!);
-  await choose(page, "Close History");
+  await closeHistory(page);
   await page.clock.runFor(SHEET_CLOSE);
   await expect(onScreen(page).getByText(until!)).toBeVisible();
 });
@@ -256,7 +262,7 @@ test("deletes a Session, and deleting the running one returns to the start scree
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first()).toContainText("Keep");
   await expect(bar(page)).toHaveCount(0);
-  await choose(page, "Close History");
+  await closeHistory(page);
   await page.clock.runFor(SHEET_CLOSE);
   await expect(primary(page)).toHaveText("Start Focus");
 
@@ -290,7 +296,7 @@ test("adds a Session never started, refusing one over another Session", async ({
   await expect(form.getByRole("alert")).toHaveText("The end can’t be later than now.");
   await choose(page, "Back");
 
-  await choose(page, "Close History");
+  await closeHistory(page);
   await page.clock.runFor(SHEET_CLOSE);
   await expect(onScreen(page).getByText("45 min of Focus today")).toBeVisible();
 });
@@ -375,7 +381,7 @@ test("saves only what was changed: a Note leaves a short Focus's end alone", asy
   await history(page).getByRole("textbox", { name: "Note" }).fill("Mis-tap");
   await choose(page, "Save");
   await expect(rows(page).first()).toContainText("Under 1 min");
-  await choose(page, "Close History");
+  await closeHistory(page);
   await page.clock.runFor(SHEET_CLOSE);
   await expect(quiet(page)).toHaveText("Discard");
 });
@@ -538,7 +544,7 @@ for (const scheme of ["light", "dark"] as const) {
     };
     await openHistory(page);
     await check("History with no Sessions yet");
-    await choose(page, "Close History");
+    await closeHistory(page);
     await page.clock.runFor(SHEET_CLOSE);
     await page.getByRole("textbox", { name: "Intention (optional)" }).fill("Draft the review");
     await focusThenBreak(page, 45 * MINUTE);
