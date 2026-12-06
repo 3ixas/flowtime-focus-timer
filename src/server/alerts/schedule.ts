@@ -254,8 +254,13 @@ async function scheduleOnce(
     .single();
   // Unrecorded, the run still sends only while its row is scheduled: the check stops it.
   if (unrecorded) console.error("Couldn't record the Alert run", alert.id, unrecorded);
-  // Cancelled while the run was starting: that cancel couldn't see the run, so stop it here.
-  else if (recorded.status !== "scheduled") await cancelRun(runId);
+  // Cancelled or replaced while the run was starting: that cancel couldn't see
+  // the run, so stop it here. This request scheduled nothing, so it fails: the
+  // device asks again against its current Sessions.
+  else if (recorded.status !== "scheduled") {
+    await cancelRun(runId);
+    return { failure: "unavailable" };
+  }
   return { alertId: alert.id };
 }
 

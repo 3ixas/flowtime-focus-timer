@@ -297,6 +297,31 @@ describe("Break-end Alert pipeline", () => {
     expect(data).toEqual([{ id: first.alertId, run_id: expect.stringMatching(/^wrun_/) }]);
   });
 
+  it("a cancel that lands while the run is starting leaves no Alert and no run, whatever the order", async () => {
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const scheduling = scheduleBreakEnd(
+      person.token,
+      { sessionId, at: new Date(Date.now() + 10 * MIN).toISOString(), endsAt: "14:32" },
+      APP,
+    );
+    // The cancel goes in as soon as the row exists, usually before its run is recorded.
+    for (;;) {
+      const { data } = await asAdmin().from("alerts").select("id").eq("user_id", person.id);
+      if (data?.length) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(await cancelBreakEnd(person.token, sessionId)).toEqual({ ok: true });
+    const result = await scheduling;
+
+    const { data: rows } = await asAdmin().from("alerts").select("status, run_id").eq("user_id", person.id);
+    expect(rows!.map(({ status }) => status)).toEqual(["cancelled"]);
+    // Told it failed, the device asks again against its Sessions; told it
+    // worked, it cancels like any Break that ended.
+    expect(["alertId" in result, "failure" in result && result.failure === "unavailable"]).toContain(true);
+    if (rows![0].run_id) expect(await getRun(rows![0].run_id).status).toBe("cancelled");
+  });
+
   it("two identities registering one subscription at once leave it with one of them", async () => {
     for (let round = 0; round < 5; round++) {
       const subscription = push.subscription("ok");
