@@ -14,6 +14,12 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: "/",
     scope: "/",
     display: "standalone",
+    // The Dock app's File and Dock menus (DESIGN.md, Mac). The timer acts on
+    // `action` once, where the state has that action.
+    shortcuts: [
+      { name: "Start Focus", url: "/?action=start-focus" },
+      { name: "End Focus", url: "/?action=end-focus" },
+    ],
     background_color: BG,
     theme_color: BG,
     icons: [

@@ -285,6 +285,21 @@ export class TimerController {
     return this.perform(action, options);
   }
 
+  /**
+   * A menu command from the manifest's shortcuts, where the state has it:
+   * Start Focus starts one from the start screen, after a Break or during one
+   * (Back to Focus); End Focus takes the running Focus to its Break offer.
+   * Anything else is left alone. No tap guard: a command is never a second tap,
+   * and a repeat finds the state already moved on.
+   */
+  command(name: "startFocus" | "endFocus"): boolean {
+    if (!this.snapshot.ready) return false;
+    const action = actionsFor(this.derive(this.now())).primary;
+    const wanted = name === "startFocus" ? ["startFocus", "backToFocus"] : ["takeBreak"];
+    if (!action || !wanted.includes(action)) return false;
+    return this.perform(action);
+  }
+
   /** Undo on the Break offer: back to the same Focus. */
   undo(): boolean {
     if (!this.snapshot.ready) return false;

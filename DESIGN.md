@@ -229,7 +229,13 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
   - Check-in shows "Still focusing?" with both answers side by side.
   - The start screen shows today's total with Start Focus. The Break offer shows "Break until 15:01" and the Focus it follows, with Start break, End session (or Discard) as quiet text, and Undo in the phase's place while it lasts. The Intention, the Note and Break length wait for a larger window.
   - A sheet over the glance fills the window. The taller ones ("When did you stop?" and the Correction) scroll.
-  - The same layout becomes the Float window wherever Document Picture-in-Picture exists. It needs no separate design.
+  - The same layout becomes the Float window wherever Document Picture-in-Picture exists. It needs no separate design. "Float" sits in the top bar outside the glance, and while the timer floats the window behind says "Flowtime is floating" with Bring back.
+  - **Checked 2026-12-06 (#50):** Safari and iOS Safari have no Document Picture-in-Picture (MDN's compatibility data: Chrome 116 and Firefox 151 only, Safari no), and WebKit under Playwright has no `documentPictureInPicture`. Float is therefore absent in the Dock app until WebKit ships it.
+- **Keyboard and menus:**
+  - Single keys, no ⌘: Space presses the primary button, H opens History, Escape closes a dismissable sheet, and ? opens the shortcut list (a sheet). They are ignored while typing in a field, while a sheet is open, and with ⌘, Control or Option; Space on a focused button presses that button.
+  - Settings has a "Single-key shortcuts" row on a Mac, on by default, that turns Space, H and ? off on that device (WCAG 2.2, 2.1.4 Character Key Shortcuts: speech input can type a lone letter). Escape still closes a sheet.
+  - The manifest's shortcuts put Start Focus and End Focus in the File and Dock menus. Start Focus also works during a Break (Back to Focus); End Focus is Take a break. Anything else does nothing.
+- **Login item:** the Dock app's first open, on the start screen, suggests opening Flowtime at login in a sheet with the steps: Control-click Flowtime in the Dock, then choose Options, then Open at Login. It is shown once.
 - **Desktop:**
   - Timer and History are tabs at the top of the window.
   - The timer is centred at 150 px with the button directly below it.
@@ -297,7 +303,7 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
 - **Core loop, not yet checked on a device as an installed app:**
   - Elias used the prototype on his iPhone inside T3 Code, not as a Home Screen app.
   - Standalone behaviour, the keyboard against the visual viewport, sheet dragging against overscroll, and safe areas still need the device checks above.
-- **Settings:** the prototype has no Account row, which #8 lists. It is to be added when Settings is designed.
+- **Settings:** the prototype has no Account row, which #8 lists. It is to be added when Settings is designed. Nor has it the Mac's "Single-key shortcuts" row (#50), which Settings' design takes in.
 - **Not rendered (#10):**
   - the "Allow Flowtime in your Focus modes" onboarding step;
   - the Safari-tab "Add to Home Screen" steps;

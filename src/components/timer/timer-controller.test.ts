@@ -1125,3 +1125,52 @@ describe("the Check-in", () => {
     expect(session).toMatchObject({ deletedAt: null, endedAt: null, focusEnd: null });
   });
 });
+
+describe("menu commands", () => {
+  it("Start Focus starts one from the start screen, inside the tap guard, and does nothing twice", async () => {
+    const { controller, state } = await ready();
+    controller.holdTaps();
+    expect(controller.command("endFocus")).toBe(false);
+    expect(controller.command("startFocus")).toBe(true);
+    expect(state().kind).toBe("focus");
+    expect(controller.command("startFocus")).toBe(false);
+    expect(state().kind).toBe("focus");
+  });
+
+  it("End Focus takes the running Focus to its Break offer, with Undo", async () => {
+    const { controller, state } = await ready();
+    controller.command("startFocus");
+    await vi.advanceTimersByTimeAsync(20 * MINUTE);
+    expect(controller.command("endFocus")).toBe(true);
+    expect(state()).toMatchObject({ kind: "breakOffer", focusMs: 20 * MINUTE, undoable: true });
+    expect(controller.command("endFocus")).toBe(false);
+    expect(controller.command("startFocus")).toBe(false); // the Break offer waits for a choice
+    expect(state().kind).toBe("breakOffer");
+  });
+
+  it("Start Focus during a Break goes back to Focus", async () => {
+    const { controller, state } = await ready();
+    await focusThenBreak(controller, 10 * MINUTE); // a 2 min Break at 1/5
+    expect(state().kind).toBe("break");
+    expect(controller.command("startFocus")).toBe(true);
+    expect(state().kind).toBe("focus");
+  });
+
+  it("Start Focus after a Break has ended starts the next Focus", async () => {
+    const { controller, state } = await ready();
+    await focusThenBreak(controller, 5 * MINUTE); // a 1 min Break
+    await vi.advanceTimersByTimeAsync(MINUTE + TICK_MS);
+    expect(state().kind).toBe("breakEnded");
+    expect(controller.command("startFocus")).toBe(true);
+    expect(state().kind).toBe("focus");
+  });
+
+  it("End Focus leaves a due Check-in to its answer", async () => {
+    const { controller, state } = await ready();
+    controller.command("startFocus");
+    await vi.advanceTimersByTimeAsync(2 * HOUR);
+    expect(state()).toMatchObject({ kind: "focus", checkIn: "due" });
+    expect(controller.command("endFocus")).toBe(false);
+    expect(state()).toMatchObject({ kind: "focus", checkIn: "due" });
+  });
+});
