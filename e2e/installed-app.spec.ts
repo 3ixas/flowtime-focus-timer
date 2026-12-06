@@ -95,6 +95,10 @@ test.describe("installed app", () => {
       const response = await relaunched.goto("/");
       expect(response?.fromServiceWorker()).toBe(true);
       await expectAppShell(relaunched);
+      // A menu command opens the same precached timer, and acts.
+      const command = await relaunched.goto("/?action=start-focus");
+      expect(command?.fromServiceWorker()).toBe(true);
+      await expect(relaunched.locator(".timer-primary")).toHaveText("Take a break");
     } finally {
       await offline.close();
     }
@@ -136,6 +140,12 @@ test.describe("installed app", () => {
       background_color: BG_LIGHT,
       theme_color: BG_LIGHT,
     });
+
+    // The Dock app's File and Dock menus.
+    expect(manifest.shortcuts).toEqual([
+      { name: "Start Focus", url: "/?action=start-focus" },
+      { name: "End Focus", url: "/?action=end-focus" },
+    ]);
 
     expect(manifest.icons).toHaveLength(3);
     for (const icon of manifest.icons as { src: string; sizes: string; type: string }[]) {

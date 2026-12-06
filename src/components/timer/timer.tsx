@@ -1,11 +1,12 @@
 "use client";
 
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type { TimerState } from "@/lib/session/engine";
 import { INTENTION_MAX, setNote } from "@/lib/session/engine";
 import { clockTime, countdownText, durationText, timerText } from "@/lib/session/format";
 import { openLocalStore } from "@/lib/store/local-store";
 import { createChime } from "./chime";
+import type { Shortcut } from "./mac-sheets";
 import { PRIMARY, QUIET } from "./labels";
 import { TimerController } from "./timer-controller";
 
@@ -23,10 +24,15 @@ export function Timer() {
   // it can be tapped first. A failed load tries again, as a failed read does.
   const [sheets, setSheets] = useState<typeof import("./sheets") | null>(null);
   const [sheetsFailed, setSheetsFailed] = useState(false);
+  // The login-item step, offered on the start screen of the Mac's first open.
+  const [loginItem, setLoginItem] = useState(false);
   useEffect(() => {
     let retry: ReturnType<typeof setTimeout> | undefined;
     const load = () =>
-      import("./sheets").then(setSheets, () => {
+      import("./sheets").then((loaded) => {
+        setSheets(loaded);
+        setLoginItem(loaded.offerLoginItem());
+      }, () => {
         setSheetsFailed(true);
         retry = setTimeout(load, 2000);
       });
@@ -44,7 +50,14 @@ export function Timer() {
   const quietText = quiet ? QUIET[quiet] : undefined;
   const [intention, setIntention] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
-  const screen = useFollowVisualViewport();
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // The Float window, while open: the timer renders into it, in the glance layout.
+  const [float, setFloat] = useState<Window | null>(null);
+  useEffect(() => {
+    controller.setFloat(float);
+    return () => controller.setFloat(null);
+  }, [controller, float]);
+  const screen = useFollowVisualViewport(!float);
   // The Check-in, or the Correction of a Forgotten Focus: over the running timer until answered.
   const checkIn = state.kind === "focus" ? state.checkIn : null;
   const LockedSheet =
@@ -59,8 +72,35 @@ export function Timer() {
     const started = controller.press("primary", label === "start" ? { intention } : {});
     if (started && label === "start") setIntention("");
   };
+  const openHistory = () => {
+    controller.holdTaps();
+    setHistoryOpen(true);
+  };
+  const openShortcuts = (open: boolean) => {
+    controller.holdTaps();
+    setShortcutsOpen(open);
+  };
 
-  return (
+  // Single-key shortcuts (DESIGN.md, Mac), in the window showing the timer:
+  // the Float window while it is open, so a sheet there holds its keys.
+  const onKey = useEffectEvent((key: Shortcut) => {
+    if (!ready) return;
+    if (key === "primary") pressPrimary();
+    else if (key === "history") openHistory();
+    else openShortcuts(true);
+  });
+  useEffect(
+    () => sheets?.listenForShortcuts(float ?? window, (key) => onKey(key)),
+    [sheets, float],
+  );
+
+  // A menu command (the manifest's shortcuts) runs once the timer is ready.
+  useEffect(() => {
+    const command = ready && sheets?.takeCommand();
+    if (command) controller.command(command);
+  }, [ready, sheets, controller]);
+
+  const timer = (
     // Any first tap unlocks audio, so the chime can play even after a reload mid-Break.
     <main
       ref={screen}
@@ -89,15 +129,13 @@ export function Timer() {
             Timer
           </span>
         )}
+        {ready && !float && sheets && <sheets.FloatButton onOpen={setFloat} />}
         {ready && (
           <button
             type="button"
             className="timer-history ml-1 flex h-11 items-center gap-1.5 rounded-[14px] px-2.5 text-[15px] font-medium"
             aria-haspopup="dialog"
-            onClick={() => {
-              controller.holdTaps();
-              setHistoryOpen(true);
-            }}
+            onClick={openHistory}
           >
             <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
@@ -199,7 +237,24 @@ export function Timer() {
           }}
         />
       )}
+      {shortcutsOpen && sheets && <sheets.ShortcutsSheet onClose={() => openShortcuts(false)} />}
+      {loginItem && ready && state.kind === "start" && !sheetOpen && !historyOpen && !shortcutsOpen && sheets && (
+        <sheets.LoginItemSheet
+          onClose={() => {
+            controller.holdTaps();
+            setLoginItem(false);
+          }}
+        />
+      )}
     </main>
+  );
+
+  return float && sheets ? (
+    <sheets.Floating float={float} onClosed={setFloat}>
+      {timer}
+    </sheets.Floating>
+  ) : (
+    timer
   );
 }
 
@@ -207,12 +262,13 @@ export function Timer() {
  * Sizes the screen to the visual viewport, so with the keyboard open Start
  * Focus sits just above it. Left alone while zoomed, so zoom still enlarges.
  */
-function useFollowVisualViewport() {
+function useFollowVisualViewport(active: boolean) {
   const screen = useRef<HTMLElement>(null);
   useEffect(() => {
     const viewport = window.visualViewport;
     const element = screen.current;
-    if (!viewport || !element) return;
+    // In the Float window the screen fills its own window.
+    if (!active || !viewport || !element) return;
     const update = () => {
       if (Math.abs(viewport.scale - 1) > 0.01) {
         element.style.removeProperty("--vv-height");
@@ -229,7 +285,7 @@ function useFollowVisualViewport() {
       viewport.removeEventListener("resize", update);
       viewport.removeEventListener("scroll", update);
     };
-  }, []);
+  }, [active]);
   return screen;
 }
 

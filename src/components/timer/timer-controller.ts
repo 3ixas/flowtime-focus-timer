@@ -201,7 +201,10 @@ export class TimerController {
   private readonly monotonic: () => number;
   private readonly newId: () => string;
   private readonly afterPaint: (callback: () => void) => void;
-  private readonly isVisible: () => boolean;
+  private readonly pageVisible: () => boolean;
+  /** The Float window, while the timer shows there. */
+  private float: Window | null = null;
+  private stopFloatListening: (() => void) | null = null;
 
   constructor(deps: TimerDeps) {
     this.store = deps.store;
@@ -209,10 +212,42 @@ export class TimerController {
     this.now = deps.now ?? (() => Date.now());
     this.monotonic = deps.monotonic ?? (() => performance.now());
     this.newId = deps.newId ?? (() => crypto.randomUUID());
+    // Frames of the window showing the timer: a hidden page paints nothing,
+    // so while the timer floats, the Float window's frames move it on.
     this.afterPaint =
       deps.afterPaint ??
-      ((callback) => requestAnimationFrame(() => requestAnimationFrame(callback)));
-    this.isVisible = deps.isVisible ?? (() => document.visibilityState === "visible");
+      ((callback) => {
+        const view = this.float && !this.float.closed ? this.float : window;
+        view.requestAnimationFrame(() => view.requestAnimationFrame(callback));
+      });
+    this.pageVisible = deps.isVisible ?? (() => document.visibilityState === "visible");
+  }
+
+  /** The timer is on screen in this page or in the Float window (the chime plays then). */
+  private isVisible() {
+    return this.pageVisible() || this.float?.document.visibilityState === "visible";
+  }
+
+  /** The Float window the timer now shows in, or null when it's back in the page. */
+  setFloat(float: Window | null) {
+    this.stopFloatListening?.();
+    this.stopFloatListening = null;
+    this.float = float;
+    if (float) {
+      // Returning to the Float window lands on the current state too.
+      const onShow = () => {
+        if (this.isVisible()) void this.reload();
+      };
+      float.addEventListener("focus", onShow);
+      float.document.addEventListener("visibilitychange", onShow);
+      this.stopFloatListening = () => {
+        float.removeEventListener("focus", onShow);
+        float.document.removeEventListener("visibilitychange", onShow);
+      };
+    }
+    // A cross-fade waiting on the other window's frames would never end: the
+    // timer is drawn afresh in its new window, so it ends here.
+    if (this.snapshot.stage === "enter") this.emit({ ...this.snapshot, stage: "in" });
   }
 
   subscribe = (listener: () => void) => {
@@ -283,6 +318,21 @@ export class TimerController {
     if (!action) return false;
     if (action === "startBreak") this.chime.unlock();
     return this.perform(action, options);
+  }
+
+  /**
+   * A menu command from the manifest's shortcuts, where the state has it:
+   * Start Focus starts one from the start screen, after a Break or during one
+   * (Back to Focus); End Focus takes the running Focus to its Break offer.
+   * Anything else is left alone. No tap guard: a command is never a second tap,
+   * and a repeat finds the state already moved on.
+   */
+  command(name: "startFocus" | "endFocus"): boolean {
+    if (!this.snapshot.ready) return false;
+    const action = actionsFor(this.derive(this.now())).primary;
+    const wanted = name === "startFocus" ? ["startFocus", "backToFocus"] : ["takeBreak"];
+    if (!action || !wanted.includes(action)) return false;
+    return this.perform(action);
   }
 
   /** Undo on the Break offer: back to the same Focus. */

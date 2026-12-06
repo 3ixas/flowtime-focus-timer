@@ -21,19 +21,29 @@ const T0 = Date.parse("2026-12-05T13:00:00.000Z");
 let visible = true;
 const running: TimerController[] = [];
 
-function open(store: LocalStore = openLocalStore()) {
+function open(store: LocalStore = openLocalStore(), { browserFrames = false } = {}) {
   const chime = { unlock: vi.fn(), play: vi.fn() };
   let ids = 0;
   const controller = new TimerController({
     store,
     chime,
     newId: () => `s${Date.now()}-${++ids}`,
-    afterPaint: (callback) => setTimeout(callback, 16),
+    // With browserFrames, the controller's own: the frames of `window` or the Float window.
+    afterPaint: browserFrames ? undefined : (callback) => setTimeout(callback, 16),
     isVisible: () => visible,
   });
   controller.start();
   running.push(controller);
   return { controller, chime, state: () => controller.getSnapshot().state };
+}
+
+/** A stand-in for the Float window: visible, with its own events and, optionally, frames. */
+function floatWindow(frames?: (callback: FrameRequestCallback) => unknown): Window {
+  return Object.assign(new EventTarget(), {
+    closed: false,
+    document: Object.assign(new EventTarget(), { visibilityState: "visible" }),
+    requestAnimationFrame: frames,
+  }) as unknown as Window;
 }
 
 /** Lets the local store's promises settle without moving the fake clock. */
@@ -211,6 +221,65 @@ describe("Break end with the app open", () => {
   it("stays quiet for a Break that ends while the app is hidden", async () => {
     const { controller, chime, state } = await ready();
     await focusThenBreak(controller, 5 * MINUTE); // a 1 min Break
+    visible = false;
+    await vi.advanceTimersByTimeAsync(MINUTE + TICK_MS);
+    expect(state().kind).toBe("breakEnded");
+    expect(chime.play).not.toHaveBeenCalled();
+  });
+
+  it("chimes for a Break that ends in the Float window while the page is hidden", async () => {
+    const { controller, chime, state } = await ready();
+    await focusThenBreak(controller, 5 * MINUTE); // a 1 min Break
+    controller.setFloat(floatWindow());
+    visible = false;
+    await vi.advanceTimersByTimeAsync(MINUTE + TICK_MS);
+    expect(state().kind).toBe("breakEnded");
+    expect(chime.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("finishes the switch to Break ended in the Float window while the page is hidden", async () => {
+    // A hidden page's frames never come; the Float window's do.
+    const pageFrames = vi.fn();
+    vi.stubGlobal("window", { requestAnimationFrame: pageFrames });
+    try {
+      const { controller, chime, state } = open(openLocalStore(), { browserFrames: true });
+      await settle(controller);
+      controller.setFloat(floatWindow((callback) => setTimeout(callback, 16)));
+      await focusThenBreak(controller, 5 * MINUTE); // a 1 min Break
+      visible = false;
+      pageFrames.mockClear();
+      await vi.advanceTimersByTimeAsync(MINUTE + TICK_MS + STAGE_OUT_MS + 100);
+      expect(state().kind).toBe("breakEnded");
+      expect(chime.play).toHaveBeenCalledTimes(1);
+      expect(controller.getSnapshot()).toMatchObject({ stage: "in", label: "breakEnded" });
+      expect(pageFrames).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("ends a switch caught waiting when the timer moves windows", async () => {
+    const pageFrames = vi.fn();
+    vi.stubGlobal("window", { requestAnimationFrame: pageFrames });
+    try {
+      const { controller } = open(openLocalStore(), { browserFrames: true });
+      await settle(controller);
+      controller.press("primary"); // Start Focus
+      await vi.advanceTimersByTimeAsync(STAGE_OUT_MS);
+      // The hidden page's frames never come: the switch waits faded in.
+      expect(controller.getSnapshot().stage).toBe("enter");
+      controller.setFloat(floatWindow());
+      expect(controller.getSnapshot().stage).toBe("in");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("stays quiet once the Float window is closed and the page is hidden", async () => {
+    const { controller, chime, state } = await ready();
+    await focusThenBreak(controller, 5 * MINUTE);
+    controller.setFloat(floatWindow());
+    controller.setFloat(null);
     visible = false;
     await vi.advanceTimersByTimeAsync(MINUTE + TICK_MS);
     expect(state().kind).toBe("breakEnded");
@@ -610,6 +679,28 @@ describe("start screen", () => {
     here.controller.start();
     await settle(here.controller);
     expect(here.state()).toMatchObject({ kind: "start", breakRatio: 4 });
+  });
+
+  it("shows a change made in another window once the Float window is back in view", async () => {
+    const here = await ready();
+    const float = floatWindow();
+    here.controller.setFloat(float);
+    const other = await ready();
+    other.controller.press("primary"); // another window starts a Focus
+    await settle(other.controller);
+    expect(here.state().kind).toBe("start");
+    float.dispatchEvent(new Event("focus"));
+    await settle(here.controller);
+    expect(here.state().kind).toBe("focus");
+
+    // Once the timer is back in the page, the Float window no longer reads for it.
+    here.controller.setFloat(null);
+    await vi.advanceTimersByTimeAsync(TAP_GUARD_MS);
+    other.controller.press("primary"); // Take a break
+    await settle(other.controller);
+    float.document.dispatchEvent(new Event("visibilitychange"));
+    await settle(here.controller);
+    expect(here.state().kind).toBe("focus");
   });
 
   it("holds taps on both slots after a sheet appears or goes", async () => {
@@ -1123,5 +1214,54 @@ describe("the Check-in", () => {
     expect(other.state()).toMatchObject({ kind: "focus", checkIn: "answered" });
     const [session] = await openLocalStore().loadSessions();
     expect(session).toMatchObject({ deletedAt: null, endedAt: null, focusEnd: null });
+  });
+});
+
+describe("menu commands", () => {
+  it("Start Focus starts one from the start screen, inside the tap guard, and does nothing twice", async () => {
+    const { controller, state } = await ready();
+    controller.holdTaps();
+    expect(controller.command("endFocus")).toBe(false);
+    expect(controller.command("startFocus")).toBe(true);
+    expect(state().kind).toBe("focus");
+    expect(controller.command("startFocus")).toBe(false);
+    expect(state().kind).toBe("focus");
+  });
+
+  it("End Focus takes the running Focus to its Break offer, with Undo", async () => {
+    const { controller, state } = await ready();
+    controller.command("startFocus");
+    await vi.advanceTimersByTimeAsync(20 * MINUTE);
+    expect(controller.command("endFocus")).toBe(true);
+    expect(state()).toMatchObject({ kind: "breakOffer", focusMs: 20 * MINUTE, undoable: true });
+    expect(controller.command("endFocus")).toBe(false);
+    expect(controller.command("startFocus")).toBe(false); // the Break offer waits for a choice
+    expect(state().kind).toBe("breakOffer");
+  });
+
+  it("Start Focus during a Break goes back to Focus", async () => {
+    const { controller, state } = await ready();
+    await focusThenBreak(controller, 10 * MINUTE); // a 2 min Break at 1/5
+    expect(state().kind).toBe("break");
+    expect(controller.command("startFocus")).toBe(true);
+    expect(state().kind).toBe("focus");
+  });
+
+  it("Start Focus after a Break has ended starts the next Focus", async () => {
+    const { controller, state } = await ready();
+    await focusThenBreak(controller, 5 * MINUTE); // a 1 min Break
+    await vi.advanceTimersByTimeAsync(MINUTE + TICK_MS);
+    expect(state().kind).toBe("breakEnded");
+    expect(controller.command("startFocus")).toBe(true);
+    expect(state().kind).toBe("focus");
+  });
+
+  it("End Focus leaves a due Check-in to its answer", async () => {
+    const { controller, state } = await ready();
+    controller.command("startFocus");
+    await vi.advanceTimersByTimeAsync(2 * HOUR);
+    expect(state()).toMatchObject({ kind: "focus", checkIn: "due" });
+    expect(controller.command("endFocus")).toBe(false);
+    expect(state()).toMatchObject({ kind: "focus", checkIn: "due" });
   });
 });

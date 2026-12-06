@@ -19,8 +19,9 @@ const serwist = new Serwist({
   precacheEntries: self.__SW_MANIFEST,
   precacheOptions: {
     // On Vercel, Next.js adds ?dpl=<deployment id> to scripts, styles and fonts;
-    // the precache holds them without it. The rest is Serwist's default.
-    ignoreURLParametersMatching: [/^dpl$/, /^utm_/, /^fbclid$/],
+    // the precache holds them without it. A menu command's `action` opens the
+    // same precached timer. The rest is Serwist's default.
+    ignoreURLParametersMatching: [/^dpl$/, /^action$/, /^utm_/, /^fbclid$/],
   },
   skipWaiting: true,
   clientsClaim: true,
