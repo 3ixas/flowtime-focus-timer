@@ -266,6 +266,9 @@ export function createBreakAlerts(open: DeviceStore, now: () => number = Date.no
     // 409: no subscription left on the server. Alerts stopped working: that
     // line and its repair come with Alert health.
     if (response.status === 409) return false;
+    // 429: this person scheduled too many Alerts this hour. Trying again
+    // every few seconds won't change that; the next Session change will.
+    if (response.status === 429) return false;
     if (!response.ok) throw new Error(`Couldn't schedule the Alert: ${response.status}`);
     await setPending(device.pending, change.schedule);
     return true;

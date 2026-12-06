@@ -18,8 +18,12 @@ const CLOCK = /^\d{1,2}[:.]\d{2}(\s?[AaPp]\.?[Mm]\.?)?$/;
 /** A Break is at most a third of a Focus; anything planned further ahead isn't one. */
 const LONGEST_BREAK_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
-/** Breaks a person can schedule in an hour: far more than anyone takes, few enough to protect the month's Workflow events. */
-export const SCHEDULES_PER_HOUR = 20;
+/**
+ * Alerts a person can schedule in an hour, of every kind (they share the
+ * month's Workflow events): far more than anyone takes, the alert bar's 20
+ * trials included, while a script can't spend the month in minutes.
+ */
+export const SCHEDULES_PER_HOUR = 40;
 
 /** A Supabase error that means the access token is missing, expired or not ours. */
 function isAuthError(error: { code?: string; message?: string } | null): boolean {
@@ -101,13 +105,14 @@ export async function registerSubscription(token: string, request: SubscriptionR
   if (live.error) console.error("Couldn't count the live subscriptions", live.error);
   const kept = live.data ?? [];
   if (kept.length > MOST_SUBSCRIPTIONS) {
-    // Only rows still older than the newest kept ones: one registered again
+    // Only rows no newer than when they were read: one registered again
     // meanwhile has a fresh time and stays.
+    const excess = kept.slice(MOST_SUBSCRIPTIONS);
     const { error: unretired } = await db
       .from("push_subscriptions")
       .update({ dead_at: new Date().toISOString() })
-      .in("id", kept.slice(MOST_SUBSCRIPTIONS).map(({ id }) => id))
-      .lt("created_at", kept[MOST_SUBSCRIPTIONS - 1].created_at);
+      .in("id", excess.map(({ id }) => id))
+      .lte("created_at", excess[0].created_at);
     if (unretired) console.error("Couldn't retire the oldest subscriptions", unretired);
   }
   return { ok: true };
