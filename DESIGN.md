@@ -380,5 +380,7 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
   - the start screen after a Forgotten Focus Correction;
   - the during-Focus no-alert line, "No alert on this device · Check-in at 10:53".
 
+- 2026-12-06, #33 (PR #70): Elias approved the Settings design: the row groups, the inline Break ratio and Check-in choices, disabled rows for later slices, and the passed-mark rule for a running Focus.
+
 Routing: lead=opus-5.5×1 (interface-design, this thread).
 Routing (#16): lead=opus-5.5 (interface-design, pickup thread); principal=fable-5.2@medium×1 (reference decision).
