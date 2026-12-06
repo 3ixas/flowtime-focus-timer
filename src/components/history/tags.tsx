@@ -6,11 +6,12 @@ import {
   deleteTag,
   liveTags,
   renameTag,
+  storedTagIds,
   TAG_MAX,
   type Tag,
   type TagProblem,
 } from "@/lib/session/tags";
-import { loadTags, removeTag, saveTag, untilWritten } from "@/lib/store/tag-store";
+import { loadTags, removeTag, RETRY_MS, saveTag, untilWritten } from "@/lib/store/tag-store";
 import type { TimerController } from "@/components/timer/timer-controller";
 
 const PROBLEMS: Record<TagProblem, string> = {
@@ -27,6 +28,13 @@ export interface TagsApi {
   rename(id: string, text: string): string | null;
   /** Deletes a tag and takes it off every Session. */
   remove(id: string): void;
+  /** Chosen tag ids as shown: a refused new tag shows as the tag stored under its name. */
+  shown(ids: readonly string[]): string[];
+  /**
+   * Once every tag change so far is written: the tags as stored, and `ids`
+   * as stored, for a Session's tags to be saved against.
+   */
+  settled(ids: readonly string[]): Promise<{ tags: readonly Tag[]; ids: string[] }>;
 }
 
 /**
@@ -39,6 +47,9 @@ export interface TagsApi {
  */
 export function useTags(controller: TimerController): TagsApi {
   const [tags, setTags] = useState<readonly Tag[]>([]);
+  // New tags not stored because another window had already stored the name: id → name.
+  const refusedIds = useRef(new Map<string, string>());
+  const [refused, setRefused] = useState<ReadonlyMap<string, string>>(new Map());
   const writes = useRef(0);
   const pending = useRef(0);
   const queue = useRef<Promise<void>>(Promise.resolve());
@@ -80,21 +91,27 @@ export function useTags(controller: TimerController): TagsApi {
       });
   };
   // A name another window took meanwhile isn't written: the read-back then
-  // shows the tag stored under it.
-  const write = (tag: Tag) => change(tag, () => saveTag(controller.store, tag));
+  // shows the tag stored under it, and a new tag chosen in Edit or Add
+  // becomes that one.
+  const write = (tag: Tag, isNew: boolean) =>
+    change(tag, async () => {
+      if ((await saveTag(controller.store, tag)) || !isNew) return;
+      refusedIds.current.set(tag.id, tag.name);
+      setRefused(new Map(refusedIds.current));
+    });
 
   return {
     tags,
     create(text) {
       const made = createTag(tags, crypto.randomUUID(), text, controller.time());
       if ("problem" in made) return { problem: PROBLEMS[made.problem] };
-      write(made.tag);
+      write(made.tag, true);
       return made;
     },
     rename(id, text) {
       const renamed = renameTag(tags, id, text, controller.time());
       if ("problem" in renamed) return PROBLEMS[renamed.problem];
-      if (renamed.tag) write(renamed.tag);
+      if (renamed.tag) write(renamed.tag, false);
       return null;
     },
     remove(id) {
@@ -109,6 +126,21 @@ export function useTags(controller: TimerController): TagsApi {
         // The Sessions changed under the timer: it reads them again.
         await controller.reload();
       });
+    },
+    shown: (ids) => storedTagIds(ids, tags, refused),
+    async settled(ids) {
+      await queue.current;
+      // Read until it reads: a Save waits on it, and a failed read mustn't drop the tags.
+      let stored: Tag[] | null = null;
+      while (!stored) {
+        try {
+          stored = await loadTags(controller.store);
+        } catch (error) {
+          console.error("Couldn't read the tags; trying again", error);
+          await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+        }
+      }
+      return { tags: stored, ids: storedTagIds(ids, stored, refusedIds.current) };
     },
   };
 }
@@ -309,8 +341,9 @@ export function TagPicker({
   const [adding, setAdding] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const live = liveTags(api.tags);
+  const shown = api.shown(chosen);
   const toggle = (id: string, on: boolean) =>
-    onChange(on ? [...chosen.filter((other) => other !== id), id] : chosen.filter((other) => other !== id));
+    onChange(on ? [...shown.filter((other) => other !== id), id] : shown.filter((other) => other !== id));
   return (
     <fieldset className="mt-5">
       <legend className="text-[14.5px] font-medium">Tags</legend>
@@ -320,7 +353,7 @@ export function TagPicker({
             <input
               type="checkbox"
               className="sr-only"
-              checked={chosen.includes(tag.id)}
+              checked={shown.includes(tag.id)}
               onChange={(event) => toggle(tag.id, event.target.checked)}
             />
             {tag.name}

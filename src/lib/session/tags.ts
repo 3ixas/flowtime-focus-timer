@@ -121,6 +121,26 @@ export function setTags(
   return edit(session, { tagIds: next }, now);
 }
 
+/**
+ * Chosen tag ids as stored: a new tag that wasn't stored because another
+ * window had already stored its name (`refused`: its id → its name) becomes
+ * the tag stored under that name, so the choice holds. Duplicates are dropped.
+ */
+export function storedTagIds(
+  ids: readonly string[],
+  tags: readonly Tag[],
+  refused: ReadonlyMap<string, string>,
+): string[] {
+  const live = liveTags(tags);
+  const stored: string[] = [];
+  for (const id of ids) {
+    const name = refused.get(id)?.toLocaleLowerCase();
+    const found = name === undefined ? id : (live.find((tag) => tag.name.toLocaleLowerCase() === name)?.id ?? id);
+    if (!stored.includes(found)) stored.push(found);
+  }
+  return stored;
+}
+
 /** The live tags of a Session, in name order. */
 export function tagsOf(session: Session, tags: readonly Tag[]): Tag[] {
   return liveTags(tags).filter((tag) => session.tagIds.includes(tag.id));

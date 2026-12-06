@@ -256,6 +256,50 @@ test("deleting a tag takes it off every Session and out of the CSV", async ({ pa
   await expect(titled(page, "Edit Session").getByRole("checkbox", { name: "Writing" })).toBeChecked();
 });
 
+test("a tag another window made meanwhile under the same name is the one chosen, never a second", async ({ page, context }) => {
+  await openAt(page);
+  await session(page, "Draft");
+  await openHistory(page);
+  await sheet(page).locator(".history-row").first().click();
+  const edit = titled(page, "Edit Session");
+  await expect(edit.getByRole("group", { name: "Tags" })).toBeVisible();
+
+  // Another window stores "Writing" after this one read the tags.
+  const other = await context.newPage();
+  await openAt(other);
+  await openTags(other);
+  await addTag(other, "Writing");
+  // Stored, not only shown, before this window acts.
+  await other.reload();
+  await expect(primary(other)).toBeVisible();
+  await openTags(other);
+  await expect(tagList(other)).toHaveText(["Writing"]);
+  await other.close();
+
+  // This window, unaware, makes "writing" in place and saves straight away.
+  await edit.getByRole("button", { name: "New tag" }).click();
+  await edit.getByRole("textbox", { name: "New tag" }).fill("writing");
+  await edit.getByRole("textbox", { name: "New tag" }).press("Enter");
+  // Refused in the store, the choice holds as the tag stored under the name.
+  await expect(edit.getByRole("checkbox", { name: "Writing", exact: true })).toBeChecked();
+  await expect(edit.getByRole("checkbox")).toHaveCount(1);
+  await edit.getByRole("button", { name: "Save" }).click();
+  await page.clock.runFor(GUARD);
+  const row = sheet(page).locator(".history-row").first();
+  await expect(row.locator(".history-tag")).toHaveText(["Writing"]);
+
+  // Stored that way: one tag, and the Session holds it.
+  await page.reload();
+  await expect(primary(page)).toBeVisible();
+  await openTags(page);
+  await expect(tagList(page)).toHaveText(["Writing"]);
+  await back(page);
+  await back(page);
+  await row.click();
+  await expect(titled(page, "Edit Session").getByRole("checkbox")).toHaveCount(1);
+  await expect(titled(page, "Edit Session").getByRole("checkbox", { name: "Writing" })).toBeChecked();
+});
+
 for (const scheme of ["light", "dark"] as const) {
   test(`has no axe violations in Tags and Edit with tags, ${scheme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });

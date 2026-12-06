@@ -264,20 +264,27 @@ function Edit({
     // One Save at a time: a second one would start from the shown copy, not what is stored.
     if (saving.current) return;
     saving.current = true;
-    // The end, the Note and the tags in one edit: it lands or is refused as a whole.
-    const write = controller.editSession((all, at) => {
-      let edited: Session | null = null;
-      const apply = (next: Session | null) => {
-        if (next) edited = next;
-      };
-      const current = () => (edited ? all.map((s) => (s.id === edited!.id ? edited! : s)) : all);
-      if (chosen !== null) apply(changeFocusEnd(all, session.id, end, at));
-      if (typed !== null) apply(setNote(current(), session.id, typed, at));
-      if (chosenTags !== null) apply(setTags(current(), tags.tags, session.id, chosenTags, at));
-      return edited;
-    });
-    const landed = (await write) !== false;
-    saving.current = false;
+    let landed: boolean;
+    try {
+      // The tags as stored once any tag just made is written: a Session never
+      // keeps the id of a tag that isn't there.
+      const stored = chosenTags === null ? null : await tags.settled(chosenTags);
+      // The end, the Note and the tags in one edit: it lands or is refused as a whole.
+      const write = controller.editSession((all, at) => {
+        let edited: Session | null = null;
+        const apply = (next: Session | null) => {
+          if (next) edited = next;
+        };
+        const current = () => (edited ? all.map((s) => (s.id === edited!.id ? edited! : s)) : all);
+        if (chosen !== null) apply(changeFocusEnd(all, session.id, end, at));
+        if (typed !== null) apply(setNote(current(), session.id, typed, at));
+        if (stored) apply(setTags(current(), stored.tags, session.id, stored.ids, at));
+        return edited;
+      });
+      landed = (await write) !== false;
+    } finally {
+      saving.current = false;
+    }
     if (landed) done();
     else setProblem("This Session changed in another window. Check it and save again.");
   };
@@ -361,17 +368,31 @@ function Add({ controller, tags, now, done }: { controller: TimerController; tag
   const [chosenTags, setChosenTags] = useState<string[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
 
+  const saving = useRef(false);
+
   const times = spanOf(date, startText, endText);
   const save = async () => {
     if (!times) {
       setProblem("Choose a date, a start and an end.");
       return;
     }
-    const { start, end } = times;
+    // One Save at a time: a second, while the tags settle, would add the Session twice.
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      await add(times);
+    } finally {
+      saving.current = false;
+    }
+  };
+  const add = async ({ start, end }: { start: number; end: number }) => {
+    const stored = chosenTags.length === 0 ? null : await tags.settled(chosenTags);
     const found = { problem: "" };
     const added = controller.editSession((all, at, newId, settings) => {
       const result = addSession(all, settings, newId(), start, end, at, note);
-      if ("session" in result) return setTags([result.session], tags.tags, result.session.id, chosenTags, at) ?? result.session;
+      if ("session" in result) {
+        return (stored && setTags([result.session], stored.tags, result.session.id, stored.ids, at)) ?? result.session;
+      }
       const other = result.with;
       found.problem =
         result.problem === "overlap" && other

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./engine";
-import { cleanTagName, createTag, deleteTag, liveTags, renameTag, setTags, tagNamer, tagsOf, withoutTag, type Tag } from "./tags";
+import { cleanTagName, createTag, deleteTag, liveTags, renameTag, setTags, storedTagIds, tagNamer, tagsOf, withoutTag, type Tag } from "./tags";
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const iso = (time: number) => new Date(time).toISOString();
@@ -134,6 +134,18 @@ describe("setTags", () => {
 
   it("leaves Sessions without tags working: an empty choice on an untagged Session changes nothing", () => {
     expect(setTags([session("s1")], tags, "s1", [], T0)).toBeNull();
+  });
+});
+
+describe("storedTagIds", () => {
+  it("turns a new tag refused for its name into the tag stored under it, dropping repeats", () => {
+    const tags = [tag("a", "Writing"), tag("b", "Admin")];
+    const refused = new Map([["mine", "writing"]]);
+    expect(storedTagIds(["mine", "b"], tags, refused)).toEqual(["a", "b"]);
+    expect(storedTagIds(["a", "mine"], tags, refused)).toEqual(["a"]);
+    // Not yet read back, or the name is gone too: the id stays for setTags to judge.
+    expect(storedTagIds(["mine"], [], refused)).toEqual(["mine"]);
+    expect(storedTagIds(["x"], tags, new Map())).toEqual(["x"]);
   });
 });
 
