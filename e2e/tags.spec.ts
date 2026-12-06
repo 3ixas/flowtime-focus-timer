@@ -300,6 +300,34 @@ test("a tag another window made meanwhile under the same name is the one chosen,
   await expect(titled(page, "Edit Session").getByRole("checkbox", { name: "Writing" })).toBeChecked();
 });
 
+test("a rename to a name another window took meanwhile keeps the old name and says why", async ({ page, context }) => {
+  await openAt(page);
+  await openTags(page);
+  await addTag(page, "Admin");
+  await expect(tagList(page)).toHaveText(["Admin"]);
+
+  // Another window stores "Writing" after this one read the tags.
+  const other = await context.newPage();
+  await openAt(other);
+  await openTags(other);
+  await expect(tagList(other)).toHaveText(["Admin"]);
+  await addTag(other, "Writing");
+  await other.reload();
+  await expect(primary(other)).toBeVisible();
+  await openTags(other);
+  await expect(tagList(other)).toHaveText(["Admin", "Writing"]);
+  await other.close();
+
+  // This window, unaware, renames "Admin" to "writing".
+  const tags = titled(page, "Tags");
+  await tags.getByRole("button", { name: "Rename Admin" }).click();
+  await tags.getByRole("textbox", { name: "Rename Admin" }).fill("writing");
+  await tags.getByRole("button", { name: "Save" }).click();
+  // Refused in the store: the old name stays, and the reason shows.
+  await expect(tags.getByRole("alert")).toHaveText("There’s already a tag with that name.");
+  await expect(tagList(page)).toHaveText(["Admin", "Writing"]);
+});
+
 for (const scheme of ["light", "dark"] as const) {
   test(`has no axe violations in Tags and Edit with tags, ${scheme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });

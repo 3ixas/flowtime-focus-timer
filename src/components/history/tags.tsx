@@ -24,8 +24,12 @@ export interface TagsApi {
   tags: readonly Tag[];
   /** Makes a tag. Returns it, or the problem to show. */
   create(text: string): { tag: Tag } | { problem: string };
-  /** Renames a tag. Returns the problem to show, or null. */
-  rename(id: string, text: string): string | null;
+  /**
+   * Renames a tag. Returns the problem to show, or null. A name another
+   * window took meanwhile is refused only when the rename is written: that
+   * problem comes later, through `onRefused`.
+   */
+  rename(id: string, text: string, onRefused?: (problem: string) => void): string | null;
   /** Deletes a tag and takes it off every Session. */
   remove(id: string): void;
   /** Chosen tag ids as shown: a refused new tag shows as the tag stored under its name. */
@@ -91,13 +95,11 @@ export function useTags(controller: TimerController): TagsApi {
       });
   };
   // A name another window took meanwhile isn't written: the read-back then
-  // shows the tag stored under it, and a new tag chosen in Edit or Add
-  // becomes that one.
-  const write = (tag: Tag, isNew: boolean) =>
+  // shows the tag stored under it. A new tag chosen in Edit or Add becomes
+  // that one; a rename keeps the old name and says why.
+  const write = (tag: Tag, onRefused: () => void) =>
     change(tag, async () => {
-      if ((await saveTag(controller.store, tag)) || !isNew) return;
-      refusedIds.current.set(tag.id, tag.name);
-      setRefused(new Map(refusedIds.current));
+      if (!(await saveTag(controller.store, tag))) onRefused();
     });
 
   return {
@@ -105,13 +107,16 @@ export function useTags(controller: TimerController): TagsApi {
     create(text) {
       const made = createTag(tags, crypto.randomUUID(), text, controller.time());
       if ("problem" in made) return { problem: PROBLEMS[made.problem] };
-      write(made.tag, true);
+      write(made.tag, () => {
+        refusedIds.current.set(made.tag.id, made.tag.name);
+        setRefused(new Map(refusedIds.current));
+      });
       return made;
     },
-    rename(id, text) {
+    rename(id, text, onRefused) {
       const renamed = renameTag(tags, id, text, controller.time());
       if ("problem" in renamed) return PROBLEMS[renamed.problem];
-      if (renamed.tag) write(renamed.tag, false);
+      if (renamed.tag) write(renamed.tag, () => onRefused?.(PROBLEMS.taken));
       return null;
     },
     remove(id) {
@@ -260,7 +265,7 @@ function TagRow({ tag, api, onProblem }: { tag: Tag; api: TagsApi; onProblem: (p
   }
   if (mode === "rename") {
     const save = () => {
-      const problem = api.rename(tag.id, typed);
+      const problem = api.rename(tag.id, typed, onProblem);
       onProblem(problem);
       if (!problem) setMode("show");
     };
@@ -276,7 +281,7 @@ function TagRow({ tag, api, onProblem }: { tag: Tag; api: TagsApi; onProblem: (p
           autoComplete="off"
           enterKeyHint="done"
           // Opened by Rename, where the person tapped: never on load.
-            autoFocus
+          autoFocus
           maxLength={TAG_MAX}
           value={typed}
           onChange={(event) => setTyped(event.target.value)}
