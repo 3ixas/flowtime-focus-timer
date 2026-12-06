@@ -79,6 +79,8 @@ export function useTags(controller: TimerController): TagsApi {
         return load();
       });
   };
+  // A name another window took meanwhile isn't written: the read-back then
+  // shows the tag stored under it.
   const write = (tag: Tag) => change(tag, () => saveTag(controller.store, tag));
 
   return {

@@ -72,6 +72,18 @@ describe("the tags object store", () => {
     expect((await loadTags(store)).map((t) => t.name)).toEqual(["Drafting"]);
   });
 
+  it("refuses a name another window took meanwhile, ignoring case, for a new tag or a rename", async () => {
+    const store = openLocalStore();
+    expect(await saveTag(store, made("Writing", "a"))).toBe(true);
+    // Another window, which hadn't seen "Writing", makes or renames to it.
+    expect(await saveTag(store, made("writing", "b"))).toBe(false);
+    expect(await saveTag(store, made("Admin", "c"))).toBe(true);
+    const renamed = renameTag([made("Admin", "c")], "c", "WRITING", T0 + 1000);
+    if (!("tag" in renamed) || !renamed.tag) throw new Error("not renamed");
+    expect(await saveTag(store, renamed.tag)).toBe(false);
+    expect((await loadTags(store)).map((t) => t.name).sort()).toEqual(["Admin", "Writing"]);
+  });
+
   it("deletes a tag as a tombstone and takes it off every Session in one go", async () => {
     const store = openLocalStore();
     await saveTag(store, made("Writing", "a"));

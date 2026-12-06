@@ -33,13 +33,30 @@ export async function loadTags(store: LocalStore): Promise<Tag[]> {
   return (await database(store)).getAll("tags");
 }
 
-/** Writes a new or renamed tag, merged field by field with what is stored. */
-export async function saveTag(store: LocalStore, write: Tag): Promise<void> {
+/**
+ * Writes a new or renamed tag, merged field by field with what is stored.
+ * Names are checked again against every stored tag in the same transaction:
+ * another window may have taken the name since this one checked. Returns
+ * false, writing nothing, when a live tag already has the name (ignoring case).
+ */
+export async function saveTag(store: LocalStore, write: Tag): Promise<boolean> {
   const tx = (await database(store)).transaction("tags", "readwrite");
   const writing = (async () => {
-    await tx.store.put(mergeTag(await tx.store.get(write.id), write));
+    const stored = await tx.store.getAll();
+    const merged = mergeTag(
+      stored.find((tag) => tag.id === write.id),
+      write,
+    );
+    const name = merged.name.toLocaleLowerCase();
+    const taken =
+      merged.deletedAt === null &&
+      stored.some((tag) => tag.id !== merged.id && tag.deletedAt === null && tag.name.toLocaleLowerCase() === name);
+    if (taken) return false;
+    await tx.store.put(merged);
+    return true;
   })();
-  await Promise.all([writing, tx.done]);
+  const [written] = await Promise.all([writing, tx.done]);
+  return written;
 }
 
 /**
