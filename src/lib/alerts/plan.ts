@@ -44,13 +44,13 @@ export function alertChange(
   if (!pending) return wanted ? { schedule: wanted } : null;
   // Another Session's Alert is settled before the new one is asked for: the
   // server cancels by Session, so a record replaced first could never be.
-  if (!wanted || pending.sessionId !== wanted.sessionId) return settle(sessions, pending);
+  if (!wanted || pending.sessionId !== wanted.sessionId) return settle(sessions, pending, now);
   const same = ms(pending.at) === ms(wanted.at);
   return same && !pending.unconfirmed ? null : { schedule: wanted };
 }
 
 /** The pending Alert's Break isn't running: forget it if it ran out as planned, cancel it otherwise. */
-function settle(sessions: readonly Session[], pending: PendingAlert): AlertChange {
+function settle(sessions: readonly Session[], pending: PendingAlert, now: number): AlertChange {
   const session = sessions.find(({ id }) => id === pending.sessionId);
   const stillPlanned =
     session &&
@@ -58,6 +58,6 @@ function settle(sessions: readonly Session[], pending: PendingAlert): AlertChang
     session.breakPlannedEnd !== null &&
     ms(session.breakPlannedEnd) === ms(pending.at) &&
     // Ran out (ended at its planned end), or still running with the end passed.
-    (session.breakEnd === null || ms(session.breakEnd) >= ms(pending.at));
+    (session.breakEnd === null ? ms(pending.at) <= now : ms(session.breakEnd) >= ms(pending.at));
   return stillPlanned ? { forget: pending } : { cancel: pending };
 }

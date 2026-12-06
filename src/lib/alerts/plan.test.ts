@@ -81,6 +81,11 @@ describe("alertChange", () => {
     expect(alertChange([early, next], pending, T0 + 8 * MIN)).toEqual({ cancel: pending });
   });
 
+  it("cancels an unended earlier Break's Alert still ahead when a newer Session runs", () => {
+    const next = session({ id: "22222222-2222-4222-8222-222222222222", focusStart: iso(T0 + 5 * MIN), focusEnd: iso(T0 + 6 * MIN), breakStart: iso(T0 + 6 * MIN), breakPlannedEnd: iso(T0 + 8 * MIN) });
+    expect(alertChange([running, next], pending, T0 + 6 * MIN)).toEqual({ cancel: pending });
+  });
+
   it("cancels when the Break ends early (Back to Focus)", () => {
     const early = session({ breakEnd: iso(T0 + 3 * MIN), endedAt: iso(T0 + 3 * MIN) });
     const focus = session({ id: "33333333-3333-4333-8333-333333333333", focusStart: iso(T0 + 3 * MIN), focusEnd: null, breakStart: null, breakPlannedEnd: null });
