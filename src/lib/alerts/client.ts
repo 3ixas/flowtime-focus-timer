@@ -5,7 +5,7 @@
 // with plain requests: its client library stays on the server.
 import { clockTime } from "@/lib/session/format";
 import type { Session } from "@/lib/session/engine";
-import { type AlertsDevice, type Database, type Identity, readDevice, updateDevice } from "./device";
+import { type AlertsDevice, type DeviceStore, type Identity, readDevice, updateDevice } from "./device";
 import { alertChange, type PendingAlert } from "./plan";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -15,6 +15,8 @@ const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
 
 /** A change that couldn't reach the server is tried again after this long. */
 export const ALERT_RETRY_MS = 15_000;
+/** A Turnstile check that hasn't answered by then (a challenge left untapped) fails. */
+const TURNSTILE_TIMEOUT_MS = 60_000;
 /** An access token this close to expiry is refreshed first. */
 const REFRESH_EARLY_MS = 60_000;
 
@@ -77,8 +79,12 @@ declare global {
 
 let turnstileScript: Promise<void> | null = null;
 
-/** An invisible Turnstile token, which Supabase checks before an anonymous sign-in. */
-async function turnstileToken(): Promise<string | undefined> {
+/**
+ * An invisible Turnstile token, which Supabase checks before an anonymous
+ * sign-in. If Cloudflare needs a tap, its challenge shows in `host`: inside
+ * the first-run dialog, since a modal dialog leaves the rest of the page inert.
+ */
+async function turnstileToken(host: HTMLElement = document.body): Promise<string | undefined> {
   if (!TURNSTILE_SITE_KEY) return undefined;
   turnstileScript ??= window.turnstile ? Promise.resolve() : new Promise<void>((resolve, reject) => {
     const script = document.createElement("script");
@@ -94,25 +100,33 @@ async function turnstileToken(): Promise<string | undefined> {
   await turnstileScript;
   const container = document.createElement("div");
   container.className = "turnstile";
-  document.body.append(container);
+  host.append(container);
+  let widget: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await new Promise<string>((resolve, reject) => {
-      window.turnstile!.render(container, {
+      const fail = (why: string) => () => reject(new Error(`Turnstile ${why}`));
+      timer = setTimeout(fail("timed out"), TURNSTILE_TIMEOUT_MS);
+      widget = window.turnstile!.render(container, {
         sitekey: TURNSTILE_SITE_KEY,
         // Shown only if Cloudflare needs a tap to tell a person from a script.
         appearance: "interaction-only",
         callback: resolve,
-        "error-callback": () => reject(new Error("Turnstile failed")),
+        "error-callback": fail("failed"),
+        "expired-callback": fail("expired"),
+        "timeout-callback": fail("timed out"),
       });
     });
   } finally {
+    clearTimeout(timer);
+    if (widget !== undefined) window.turnstile?.remove(widget);
     container.remove();
   }
 }
 
 /** A new anonymous identity: it holds only this device's subscription and its pending Alert. */
-async function createIdentity(): Promise<Identity> {
-  const captcha = await turnstileToken();
+async function createIdentity(host?: HTMLElement): Promise<Identity> {
+  const captcha = await turnstileToken(host);
   const response = await auth("signup", { data: {}, gotrue_meta_security: { captcha_token: captcha } });
   if (!response.ok) throw new Error(`Anonymous sign-in failed: ${response.status}`);
   return identityFrom(await response.json());
@@ -155,8 +169,8 @@ async function register(identity: Identity, subscription: PushSubscription) {
  * identity (with this device's subscription registered again) when the old
  * one is gone.
  */
-async function accessToken(db: Database, force = false): Promise<string> {
-  const { identity } = await readDevice(db);
+async function accessToken(open: DeviceStore, force = false): Promise<string> {
+  const { identity } = await readDevice(open);
   let next: Identity | null = identity;
   if (identity && (force || identity.expiresAt - REFRESH_EARLY_MS <= Date.now())) next = await refreshed(identity);
   if (!next) {
@@ -165,15 +179,15 @@ async function accessToken(db: Database, force = false): Promise<string> {
     next = await createIdentity();
     await register(next, subscription);
   }
-  if (next !== identity) await updateDevice(db, () => ({ identity: next }));
+  if (next !== identity) await updateDevice(open, () => ({ identity: next }));
   return next.accessToken;
 }
 
 /** A request as this device's identity, retried once with a fresh token if it was refused. */
-async function request(db: Database, path: string, body: object): Promise<Response> {
-  const response = await post(path, await accessToken(db), body);
+async function request(open: DeviceStore, path: string, body: object): Promise<Response> {
+  const response = await post(path, await accessToken(open), body);
   if (response.status !== 401) return response;
-  return post(path, await accessToken(db, true), body);
+  return post(path, await accessToken(open, true), body);
 }
 
 // --- Turning on ---------------------------------------------------------------
@@ -190,22 +204,22 @@ export type TurnOn = "on" | "denied" | "failed";
  * Turns Alerts on for this device. Call from the tap: Safari asks for
  * permission only during a gesture, so that comes first.
  */
-export async function turnOnAlerts(db: Database): Promise<TurnOn> {
+export async function turnOnAlerts(open: DeviceStore, challengeHost?: HTMLElement): Promise<TurnOn> {
   try {
     const permission = await Notification.requestPermission();
     if (permission !== "granted") {
-      await updateDevice(db, () => ({ offered: true, on: false }));
+      await updateDevice(open, () => ({ offered: true, on: false }));
       return "denied";
     }
     const registration = await navigator.serviceWorker.ready;
     const subscription =
       (await registration.pushManager.getSubscription()) ??
       (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64Url(VAPID_PUBLIC_KEY!) }));
-    const { identity } = await readDevice(db);
+    const { identity } = await readDevice(open);
     const usable = identity ? await refreshed(identity) : null;
-    const next = usable ?? (await createIdentity());
+    const next = usable ?? (await createIdentity(challengeHost));
     await register(next, subscription);
-    await updateDevice(db, () => ({ offered: true, on: true, identity: next }));
+    await updateDevice(open, () => ({ offered: true, on: true, identity: next }));
     return "on";
   } catch (error) {
     console.error("Couldn't turn on Alerts", error);
@@ -214,8 +228,8 @@ export async function turnOnAlerts(db: Database): Promise<TurnOn> {
 }
 
 /** "Not now" on the first-run offer: not offered again. */
-export async function skipAlerts(db: Database) {
-  await updateDevice(db, () => ({ offered: true }));
+export async function skipAlerts(open: DeviceStore) {
+  await updateDevice(open, () => ({ offered: true }));
 }
 
 // --- The pending Break-end Alert ------------------------------------------------
@@ -226,14 +240,14 @@ export async function skipAlerts(db: Database) {
  * Session cancels it. One change at a time; one that can't reach the server
  * is tried again later.
  */
-export function createBreakAlerts(db: Database, now: () => number = Date.now) {
+export function createBreakAlerts(open: DeviceStore, now: () => number = Date.now) {
   let latest: readonly Session[] = [];
   let running: Promise<void> | null = null;
   let again = false;
   let retry: ReturnType<typeof setTimeout> | null = null;
 
   async function step(): Promise<boolean> {
-    const device = await readDevice(db);
+    const device = await readDevice(open);
     if (!device.on) return false;
     const change = alertChange(latest, device.pending, now());
     if (!change) return false;
@@ -242,13 +256,13 @@ export function createBreakAlerts(db: Database, now: () => number = Date.now) {
       return true;
     }
     if ("cancel" in change) {
-      const response = await request(db, "/api/alerts/cancel", { sessionId: change.cancel.sessionId });
+      const response = await request(open, "/api/alerts/cancel", { sessionId: change.cancel.sessionId });
       if (!response.ok) throw new Error(`Couldn't cancel the Alert: ${response.status}`);
       await setPending(change.cancel, null);
       return true;
     }
     const { sessionId, at } = change.schedule;
-    const response = await request(db, "/api/alerts/break-end", { sessionId, at, endsAt: clockTime(Date.parse(at)) });
+    const response = await request(open, "/api/alerts/break-end", { sessionId, at, endsAt: clockTime(Date.parse(at)) });
     // 409: no subscription left on the server. Alerts stopped working: that
     // line and its repair come with Alert health.
     if (response.status === 409) return false;
@@ -259,7 +273,7 @@ export function createBreakAlerts(db: Database, now: () => number = Date.now) {
 
   /** Records what was asked for, unless another window recorded something else meanwhile. */
   async function setPending(was: PendingAlert | null, next: PendingAlert | null) {
-    await updateDevice(db, (device) =>
+    await updateDevice(open, (device) =>
       device.pending?.sessionId === was?.sessionId && device.pending?.at === was?.at ? { pending: next } : {},
     );
   }

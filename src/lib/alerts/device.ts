@@ -25,17 +25,22 @@ export interface AlertsDevice {
 export const NO_ALERTS: AlertsDevice = { offered: false, on: false, identity: null, pending: null };
 
 export type Database = IDBPDatabase<FlowtimeDB>;
+/**
+ * Opens the local store for each read or write, never a held connection: iOS
+ * closes a suspended app's database, and the store reopens it on the next call.
+ */
+export type DeviceStore = () => Promise<Database>;
 
-export async function readDevice(db: Database): Promise<AlertsDevice> {
-  return { ...NO_ALERTS, ...(await db.get("device", "alerts")) };
+export async function readDevice(open: DeviceStore): Promise<AlertsDevice> {
+  return { ...NO_ALERTS, ...(await (await open()).get("device", "alerts")) };
 }
 
 /** Changes the stored record in one transaction, so two windows can't undo each other's change. */
 export async function updateDevice(
-  db: Database,
+  open: DeviceStore,
   change: (device: AlertsDevice) => Partial<AlertsDevice>,
 ): Promise<AlertsDevice> {
-  const tx = db.transaction("device", "readwrite");
+  const tx = (await open()).transaction("device", "readwrite");
   const writing = (async () => {
     const device = { ...NO_ALERTS, ...(await tx.store.get("alerts")) };
     const next = { ...device, ...change(device) };

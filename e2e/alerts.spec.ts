@@ -75,15 +75,18 @@ async function browser(page: Page, { permission, installed }: Browser) {
       Object.defineProperty(ServiceWorkerContainer.prototype, "ready", {
         get: () => Promise.resolve({ pushManager }),
       });
-      // Turnstile, already loaded: it passes, invisibly.
+      // Turnstile, already loaded: it passes, invisibly. Its widget must sit in
+      // the open dialog, where a challenge could be tapped, and be removed after.
       Object.assign(window, {
         turnstile: {
-          render(_: HTMLElement, options: { callback: (token: string) => void }) {
-            calls.push("turnstile");
+          render(container: HTMLElement, options: { callback: (token: string) => void }) {
+            calls.push(container.closest("dialog[open]") ? "turnstile" : "turnstile outside the dialog");
             void Promise.resolve().then(() => options.callback("turnstile-token"));
             return "widget";
           },
-          remove() {},
+          remove(widget: string) {
+            calls.push(`turnstile removed ${widget}`);
+          },
         },
       });
     },
@@ -150,6 +153,8 @@ async function turnOn(page: Page) {
   await expect(firstRun(page)).toBeVisible();
   await firstRun(page).getByRole("button", { name: "Turn on alerts" }).click();
   await expect(firstRun(page)).toBeHidden();
+  // Start Focus sits where Turn on alerts was: it waits out the tap guard.
+  await page.clock.runFor(GUARD);
 }
 
 for (const scheme of ["light", "dark"] as const) {
@@ -169,7 +174,7 @@ for (const scheme of ["light", "dark"] as const) {
 
     await turnOn(page);
     // Permission first, inside the tap; then the subscription with the VAPID key's 65 bytes.
-    expect(await alertCalls(page)).toEqual(["permission", "subscribe 65", "turnstile"]);
+    expect(await alertCalls(page)).toEqual(["permission", "subscribe 65", "turnstile", "turnstile removed widget"]);
     const [signup] = posted(seen, "/auth/v1/signup");
     expect(signup.postDataJSON()).toEqual({ data: {}, gotrue_meta_security: { captcha_token: "turnstile-token" } });
     const [subscription] = posted(seen, "/api/alerts/subscription");
@@ -187,10 +192,14 @@ for (const scheme of ["light", "dark"] as const) {
 
 test("Not now skips the offer, and it isn't offered again", async ({ page }) => {
   await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
   const seen = await server(page);
   await openAt(page);
   await firstRun(page).getByRole("button", { name: "Not now" }).click();
   await expect(firstRun(page)).toBeHidden();
+  // A second tap landing on Start Focus, under where the offer was, is ignored.
+  await primary(page).click();
+  await expect(primary(page)).toHaveText("Start Focus");
   expect(await alertCalls(page)).toEqual([]);
   expect(seen.requests).toEqual([]);
 

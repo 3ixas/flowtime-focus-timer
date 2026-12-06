@@ -5,7 +5,7 @@ import { sendNotification, WebPushError } from "web-push";
 import { ALERT_TTL_SECONDS, type DeclarativePush } from "@/lib/alerts/push";
 import { vapid } from "./config";
 import { asService } from "./supabase";
-import { allowedPushEndpoint } from "./push-endpoint";
+import { allowedPushEndpoint, MOST_SUBSCRIPTIONS } from "./push-endpoint";
 
 export interface Subscription {
   id: string;
@@ -49,7 +49,9 @@ export async function currentRecipients(
       .from("push_subscriptions")
       .select(SUBSCRIPTION_COLUMNS)
       .eq("user_id", alert.user_id)
-      .is("dead_at", null);
+      .is("dead_at", null)
+      .order("created_at", { ascending: false })
+      .limit(MOST_SUBSCRIPTIONS);
     if (failed) throw failed;
     return subscriptions;
   } catch (error) {

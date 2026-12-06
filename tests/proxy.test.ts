@@ -7,11 +7,20 @@ import { describe, expect, it } from "vitest";
 const PROXY_FILES = ["proxy.ts", "src/proxy.ts", "middleware.ts", "src/middleware.ts"];
 
 describe("Next.js proxy", () => {
-  it("never runs on Workflow's routes", () => {
-    for (const file of PROXY_FILES.filter((path) => existsSync(path))) {
+  const present = PROXY_FILES.filter((path) => existsSync(path));
+
+  it.runIf(present.length === 0)("there is none, so nothing runs on Workflow's routes", () => {
+    expect(present).toEqual([]);
+  });
+
+  it.runIf(present.length > 0)("its matcher leaves Workflow's routes out", () => {
+    for (const file of present) {
       const source = readFileSync(file, "utf8");
       expect(source, `${file} must export a matcher`).toMatch(/matcher/);
-      expect(source, `${file}'s matcher must exclude .well-known/workflow/`).toMatch(/\.well-known\/workflow\//);
+      // A negative lookahead naming them, as Next.js's matcher docs write exclusions.
+      expect(source, `${file}'s matcher must exclude .well-known/workflow/`).toMatch(
+        /\(\?![^)]*\\?\.well-known\\?\/workflow/,
+      );
     }
   });
 });

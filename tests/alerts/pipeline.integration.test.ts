@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { breakEndPush } from "@/lib/alerts/push";
 import { cancelBreakEnd, parseSubscription, registerSubscription, scheduleBreakEnd } from "@/server/alerts/schedule";
 import { startFakePush } from "./fake-push";
+import { MOST_SUBSCRIPTIONS } from "@/server/alerts/push-endpoint";
 import { anonymousPerson, asAdmin, asPersonClient, localSupabase } from "./local-supabase";
 
 const APP = "https://flowtime.test/";
@@ -181,15 +182,15 @@ describe("Break-end Alert pipeline", () => {
     expect(request.message).toEqual(breakEndPush("14:32", APP));
   });
 
-  it("sends only to push services: other hosts are refused, and skipped if written straight to the table", async () => {
+  it("sends only to push services: other hosts are refused, and skipped if one is stored anyway", async () => {
     const person = await personWith("ok");
     const elsewhere = { endpoint: "https://169.254.169.254/latest/meta-data", keys: person.subscriptions[0].keys };
     // The subscription route parses with this, and answers 400.
     expect(parseSubscription(elsewhere)).toBeNull();
-    // Row-level security lets a person write their own row; the send checks again.
-    const { error } = await asPersonClient(person.token)
+    // A row that got in some other way: the send checks again.
+    const { error } = await asAdmin()
       .from("push_subscriptions")
-      .insert({ endpoint: elsewhere.endpoint, p256dh: elsewhere.keys.p256dh, auth: elsewhere.keys.auth });
+      .insert({ user_id: person.id, endpoint: elsewhere.endpoint, p256dh: elsewhere.keys.p256dh, auth: elsewhere.keys.auth });
     expect(error).toBeNull();
     const { alertId } = await schedule(person.token);
 
@@ -198,6 +199,36 @@ describe("Break-end Alert pipeline", () => {
     expect(outcome).toBe("sent");
     const results = (await alertRow(alertId)).results as { status: number }[];
     expect(results.map(({ status }) => status).sort()).toEqual([0, 201]);
+  });
+
+  it("keeps at most 10 live subscriptions a person, retiring the oldest", async () => {
+    const person = await personWith(...Array<"ok">(MOST_SUBSCRIPTIONS + 2).fill("ok"));
+    const { data } = await asAdmin()
+      .from("push_subscriptions")
+      .select("endpoint, dead_at")
+      .eq("user_id", person.id)
+      .order("created_at");
+    expect(data!.filter(({ dead_at }) => dead_at === null)).toHaveLength(MOST_SUBSCRIPTIONS);
+    expect(data!.slice(0, 2).every(({ dead_at }) => dead_at !== null)).toBe(true);
+  });
+
+  it("a subscription moves to a new identity only with its keys, not its endpoint alone", async () => {
+    const owner = await personWith("ok");
+    const [held] = owner.subscriptions;
+    const other = await anonymousPerson();
+    const guessed = { endpoint: held.endpoint, keys: push.subscription("ok").keys };
+    expect(await registerSubscription(other.token, guessed)).toEqual({ ok: true });
+    const kept = await asAdmin().from("push_subscriptions").select("id").eq("user_id", owner.id).eq("endpoint", held.endpoint);
+    expect(kept.data).toHaveLength(1);
+
+    const device = await anonymousPerson();
+    expect(await registerSubscription(device.token, held)).toEqual({ ok: true });
+    const moved = await asAdmin().from("push_subscriptions").select("id").eq("user_id", owner.id).eq("endpoint", held.endpoint);
+    expect(moved.data).toEqual([]);
+  });
+
+  it("refuses a subscription without a valid access token", async () => {
+    expect(await registerSubscription("not-a-token", push.subscription("ok"))).toEqual({ failure: "unauthorized" });
   });
 
   it("refuses a request without a valid access token", async () => {
@@ -224,8 +255,6 @@ describe("Break-end Alert pipeline", () => {
       "run_started",
       "wait_created",
       "wait_completed",
-      "step_started",
-      "step_completed",
       "step_started",
       "step_completed",
       "run_completed",

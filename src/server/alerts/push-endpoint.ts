@@ -3,6 +3,9 @@
 // endpoint anywhere else would turn the send into a request to a host of their
 // choosing.
 
+/** Live subscriptions a person keeps, and the most one Alert is sent to: one per device, with room for a few. */
+export const MOST_SUBSCRIPTIONS = 10;
+
 /** Exact hosts, or a suffix starting with a dot for a service's subdomains. */
 const PUSH_HOSTS = [
   ".push.apple.com", // Safari and the Home Screen app: web.push.apple.com

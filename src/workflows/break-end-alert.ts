@@ -19,18 +19,17 @@ export interface BreakEndRun {
 export async function breakEndAlert(run: BreakEndRun): Promise<Outcome> {
   "use workflow";
   await sleep(new Date(run.at));
-  const recipients = await checkCurrent(run.alertId, run.subscriptions);
+  return checkAndSend(run);
+}
+
+/**
+ * The check and the send are one step: each step costs Workflow events against
+ * the monthly allowance, and a retried step checks again before it sends.
+ */
+async function checkAndSend({ alertId, push, subscriptions }: BreakEndRun): Promise<Outcome> {
+  "use step";
+  const recipients = await currentRecipients(alertId, subscriptions);
   if (!recipients) return "cancelled";
-  const { outcome } = await send(run.alertId, run.push, recipients);
+  const { outcome } = await deliver(alertId, push, recipients);
   return outcome;
-}
-
-async function checkCurrent(alertId: string, subscriptions: Subscription[]) {
-  "use step";
-  return currentRecipients(alertId, subscriptions);
-}
-
-async function send(alertId: string, push: DeclarativePush, recipients: Subscription[]) {
-  "use step";
-  return deliver(alertId, push, recipients);
 }

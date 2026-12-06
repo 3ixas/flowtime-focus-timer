@@ -2,9 +2,9 @@
 // first open offers them before the first Focus, and while they are on, the
 // server's pending Break-end Alert follows the running Break. Loaded with the
 // timer's sheets.
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { createBreakAlerts, offerAlerts, skipAlerts, turnOnAlerts } from "@/lib/alerts/client";
-import { type Database, readDevice } from "@/lib/alerts/device";
+import { type DeviceStore, readDevice } from "@/lib/alerts/device";
 import type { CheckInMinutes, Session } from "@/lib/session/engine";
 import type { LocalStore } from "@/lib/store/local-store";
 
@@ -14,13 +14,20 @@ interface AlertsProps {
   /** The start screen shows: the first-run offer waits for it. */
   onStart: boolean;
   checkInMinutes: CheckInMinutes;
-  /** Whether the first-run offer is on screen, so nothing else opens over it. */
-  onOffer: (open: boolean) => void;
+  /**
+   * Whether the first-run offer is on screen, so nothing else opens over it:
+   * null until this device's answer has been read.
+   */
+  onOffer: (open: boolean | null) => void;
+  /** The offer closed: the button under it ignores taps for a moment. */
+  onClose: () => void;
 }
 
-export function Alerts({ store, sessions, onStart, checkInMinutes, onOffer }: AlertsProps) {
-  const [db, setDb] = useState<Database | null>(null);
-  const [offer, setOffer] = useState(false);
+export function Alerts({ store, sessions, onStart, checkInMinutes, onOffer, onClose }: AlertsProps) {
+  // Each read and write opens the store afresh: iOS closes a suspended app's database.
+  const open = useMemo<DeviceStore | null>(() => (store.database ? () => store.database!() : null), [store]);
+  // null until this device's answer has been read.
+  const [offer, setOffer] = useState<boolean | null>(null);
   const [breakAlerts, setBreakAlerts] = useState<ReturnType<typeof createBreakAlerts> | null>(null);
 
   useEffect(() => {
@@ -28,39 +35,39 @@ export function Alerts({ store, sessions, onStart, checkInMinutes, onOffer }: Al
     let made: ReturnType<typeof createBreakAlerts> | null = null;
     void (async () => {
       try {
-        const database = await store.database?.();
-        if (!database || !live) return;
-        const device = await readDevice(database);
+        if (!open) return setOffer(false);
+        const device = await readDevice(open);
         if (!live) return;
-        made = createBreakAlerts(database);
-        setDb(database);
+        made = createBreakAlerts(open);
         setBreakAlerts(made);
         setOffer(offerAlerts(device));
       } catch (error) {
         console.error("Couldn't read the Alerts setting", error);
+        if (live) setOffer(false);
       }
     })();
     return () => {
       live = false;
       made?.stop();
     };
-  }, [store]);
+  }, [open]);
 
   useEffect(() => {
     void breakAlerts?.sync(sessions);
   }, [breakAlerts, sessions]);
 
-  const showing = offer && onStart && db !== null;
+  const showing = offer === null ? null : offer && onStart && open !== null;
   const reportOffer = useEffectEvent(onOffer);
   useEffect(() => reportOffer(showing), [showing]);
 
-  if (!showing) return null;
+  if (!showing || !open) return null;
   return (
     <FirstRunAlerts
-      db={db}
+      open={open}
       checkInMinutes={checkInMinutes}
       onDone={() => {
         setOffer(false);
+        onClose();
         void breakAlerts?.sync(sessions);
       }}
     />
@@ -71,15 +78,18 @@ const MARK: Record<CheckInMinutes, string> = { 60: "1 hour", 90: "90 minutes", 1
 
 /** "Know when time is up": Turn on alerts, or Not now. On the day light, before the first Focus. */
 function FirstRunAlerts({
-  db,
+  open,
   checkInMinutes,
   onDone,
 }: {
-  db: Database;
+  open: DeviceStore;
   checkInMinutes: CheckInMinutes;
   onDone: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  // Where Turnstile shows a challenge, if Cloudflare asks for a tap: inside the
+  // dialog, since a modal dialog leaves the rest of the page inert.
+  const challenge = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -93,7 +103,7 @@ function FirstRunAlerts({
     if (busy) return;
     setBusy(true);
     setFailed(false);
-    const result = await turnOnAlerts(db);
+    const result = await turnOnAlerts(open, challenge.current ?? undefined);
     setBusy(false);
     // Denied: the browser won't ask again; the start screen carries on without Alerts.
     if (result === "failed") setFailed(true);
@@ -101,7 +111,7 @@ function FirstRunAlerts({
   };
   const notNow = async () => {
     if (busy) return;
-    await skipAlerts(db).catch((error: unknown) => console.error("Couldn't save the choice", error));
+    await skipAlerts(open).catch((error: unknown) => console.error("Couldn't save the choice", error));
     onDone();
   };
 
@@ -131,6 +141,7 @@ function FirstRunAlerts({
         <p role="status" className="mt-3 min-h-6 text-[15px]">
           {failed ? "Couldn’t turn on alerts. Try again." : ""}
         </p>
+        <div ref={challenge} className="first-run-challenge" />
       </div>
       <div className="first-run-content first-run-dock px-6">
         <button

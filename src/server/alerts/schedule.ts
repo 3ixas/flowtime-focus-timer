@@ -1,12 +1,13 @@
-// The Alert service's requests, made as the person (row-level security
-// applies): register this device's push subscription, schedule the
-// Break-end Alert when a Break starts, cancel it when the Break no longer
-// ends then.
+// The Alert service's requests: register this device's push subscription,
+// schedule the Break-end Alert when a Break starts, cancel it when the Break
+// no longer ends then. Alerts are read and written as the person (row-level
+// security applies); subscriptions and each Alert's run are written by the
+// server, after it has checked the person.
 import { getRun, start } from "workflow/api";
 import { breakEndPush } from "@/lib/alerts/push";
 import { breakEndAlert } from "@/workflows/break-end-alert";
 import { asPerson, asService, type Db } from "./supabase";
-import { allowedPushEndpoint } from "./push-endpoint";
+import { allowedPushEndpoint, MOST_SUBSCRIPTIONS } from "./push-endpoint";
 
 export type Failure = "unauthorized" | "invalid" | "noSubscription" | "unavailable";
 type Result<T> = T | { failure: Failure };
@@ -41,27 +42,67 @@ export function parseSubscription(body: unknown): SubscriptionRequest | null {
   return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
 }
 
+/** The person the access token belongs to, as Supabase Auth checks it. */
+async function personOf(token: string): Promise<Result<{ id: string }>> {
+  const { data, error } = await asService().auth.getUser(token);
+  if (data.user) return { id: data.user.id };
+  if (error?.status && error.status >= 400 && error.status < 500) return { failure: "unauthorized" };
+  console.error("Couldn't check the access token", error);
+  return { failure: "unavailable" };
+}
+
 /**
- * Keeps this device's push subscription for the person. An endpoint belongs to
- * the identity that registered it last: a device that had to start a new
- * identity takes its subscription along, so it isn't alerted twice.
+ * Keeps this device's push subscription for the person. Only this route
+ * writes subscriptions, so every stored endpoint has passed the push-service
+ * check, and a person keeps at most MOST_SUBSCRIPTIONS live ones: the oldest
+ * past that are retired.
+ *
+ * An endpoint belongs to the identity that registered it last: a device that
+ * had to start a new identity takes its subscription along, so it isn't
+ * alerted twice. Only the same subscription (endpoint and keys) moves, so
+ * knowing another person's endpoint isn't enough to take it.
  */
 export async function registerSubscription(token: string, request: SubscriptionRequest): Promise<Result<{ ok: true }>> {
-  const { data, error } = await asPerson(token)
-    .from("push_subscriptions")
-    .upsert(
-      { endpoint: request.endpoint, p256dh: request.keys.p256dh, auth: request.keys.auth, dead_at: null },
-      { onConflict: "user_id,endpoint" },
-    )
-    .select("user_id")
-    .single();
+  const person = await personOf(token);
+  if ("failure" in person) return person;
+  const db = asService();
+  const { error } = await db.from("push_subscriptions").upsert(
+    {
+      user_id: person.id,
+      endpoint: request.endpoint,
+      p256dh: request.keys.p256dh,
+      auth: request.keys.auth,
+      created_at: new Date().toISOString(),
+      dead_at: null,
+    },
+    { onConflict: "user_id,endpoint" },
+  );
   if (error) return failed(error, "Couldn't register the subscription");
-  const { error: cleared } = await asService()
-    .from("push_subscriptions")
-    .delete()
-    .eq("endpoint", request.endpoint)
-    .neq("user_id", data.user_id);
-  if (cleared) console.error("Couldn't clear the endpoint's older identities", cleared);
+
+  const [moved, live] = await Promise.all([
+    db
+      .from("push_subscriptions")
+      .delete()
+      .eq("endpoint", request.endpoint)
+      .eq("p256dh", request.keys.p256dh)
+      .eq("auth", request.keys.auth)
+      .neq("user_id", person.id),
+    db
+      .from("push_subscriptions")
+      .select("id")
+      .eq("user_id", person.id)
+      .is("dead_at", null)
+      .order("created_at", { ascending: false }),
+  ]);
+  if (moved.error) console.error("Couldn't clear the subscription's older identities", moved.error);
+  const retired = (live.data ?? []).slice(MOST_SUBSCRIPTIONS).map(({ id }) => id);
+  if (retired.length) {
+    const { error: unretired } = await db
+      .from("push_subscriptions")
+      .update({ dead_at: new Date().toISOString() })
+      .in("id", retired);
+    if (unretired) console.error("Couldn't retire the oldest subscriptions", unretired);
+  }
   return { ok: true };
 }
 
@@ -102,38 +143,51 @@ async function cancelWhere(db: Db, only: (alert: { id: string; session_id: strin
     .select("run_id");
   if (failed) return failed;
   // The row already stops the send; cancelling the run saves its events.
-  await Promise.all(
-    (cancelled ?? []).map(({ run_id }) =>
-      run_id
-        ? getRun(run_id)
-            .cancel({ cancelReason: "Break ended early, changed or replaced" })
-            .catch((reason: unknown) => console.error("Couldn't cancel the Alert run", run_id, reason))
-        : null,
-    ),
-  );
+  await Promise.all((cancelled ?? []).map(({ run_id }) => (run_id ? cancelRun(run_id) : null)));
   return null;
+}
+
+function cancelRun(runId: string) {
+  return getRun(runId)
+    .cancel({ cancelReason: "Break ended early, changed or replaced" })
+    .catch((reason: unknown) => console.error("Couldn't cancel the Alert run", runId, reason));
 }
 
 /**
  * Schedules the Break-end Alert for the running Break, replacing any other
  * pending one (one per person). Asking again for the same Break returns the
- * Alert already scheduled.
+ * Alert already scheduled. The database holds one scheduled Alert per person:
+ * when another request scheduled one first, this one looks again.
  */
 export async function scheduleBreakEnd(
   token: string,
   request: BreakEndRequest,
   appUrl: string,
 ): Promise<Result<{ alertId: string }>> {
+  const first = await scheduleOnce(token, request, appUrl);
+  return first === "raced" ? fromRace(await scheduleOnce(token, request, appUrl)) : first;
+}
+
+function fromRace(result: Result<{ alertId: string }> | "raced"): Result<{ alertId: string }> {
+  if (result !== "raced") return result;
+  console.error("Scheduling kept racing another request");
+  return { failure: "unavailable" };
+}
+
+async function scheduleOnce(
+  token: string,
+  request: BreakEndRequest,
+  appUrl: string,
+): Promise<Result<{ alertId: string }> | "raced"> {
   const db = asPerson(token);
   const { data: pending, error } = await db
     .from("alerts")
-    .select("id, session_id, target_at, run_id")
+    .select("id, session_id, target_at")
     .eq("kind", "breakEnd")
     .eq("status", "scheduled");
   if (error) return failed(error, "Couldn't read the scheduled Alerts");
   const same = pending.find(
-    (alert) =>
-      alert.session_id === request.sessionId && Date.parse(alert.target_at) === Date.parse(request.at) && alert.run_id,
+    (alert) => alert.session_id === request.sessionId && Date.parse(alert.target_at) === Date.parse(request.at),
   );
   if (same) return { alertId: same.id };
 
@@ -143,7 +197,9 @@ export async function scheduleBreakEnd(
   const { data: subscriptions, error: unread } = await db
     .from("push_subscriptions")
     .select("id, endpoint, p256dh, auth")
-    .is("dead_at", null);
+    .is("dead_at", null)
+    .order("created_at", { ascending: false })
+    .limit(MOST_SUBSCRIPTIONS);
   if (unread) return failed(unread, "Couldn't read the subscriptions");
   if (!subscriptions.length) return { failure: "noSubscription" };
 
@@ -152,20 +208,32 @@ export async function scheduleBreakEnd(
     .insert({ kind: "breakEnd", session_id: request.sessionId, target_at: request.at })
     .select("id")
     .single();
+  // Another request scheduled one between the cancel and this insert.
+  if (unsaved?.code === "23505") return "raced";
   if (unsaved) return failed(unsaved, "Couldn't schedule the Alert");
 
+  let runId: string;
   try {
     const run = await start(breakEndAlert, [
       { alertId: alert.id, at: request.at, push: breakEndPush(request.endsAt, appUrl), subscriptions },
     ]);
-    const { error: unrecorded } = await db.from("alerts").update({ run_id: run.runId }).eq("id", alert.id);
-    // The run still sends; only an early cancel can't stop it, and the row check does.
-    if (unrecorded) console.error("Couldn't record the Alert run", alert.id, unrecorded);
+    runId = run.runId;
   } catch (reason) {
     console.error("Couldn't start the Alert run", reason);
     await db.from("alerts").update({ status: "cancelled" }).eq("id", alert.id);
     return { failure: "unavailable" };
   }
+  // The server records the run, as only it may: the run is what a cancel stops.
+  const { data: recorded, error: unrecorded } = await asService()
+    .from("alerts")
+    .update({ run_id: runId })
+    .eq("id", alert.id)
+    .select("status")
+    .single();
+  // Unrecorded, the run still sends only while its row is scheduled: the check stops it.
+  if (unrecorded) console.error("Couldn't record the Alert run", alert.id, unrecorded);
+  // Cancelled while the run was starting: that cancel couldn't see the run, so stop it here.
+  else if (recorded.status !== "scheduled") await cancelRun(runId);
   return { alertId: alert.id };
 }
 
