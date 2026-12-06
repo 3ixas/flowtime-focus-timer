@@ -265,6 +265,9 @@ export function createBreakAlerts(open: DeviceStore, now: () => number = Date.no
   let fromStore = false;
   /** Counts syncs, so a store read that a sync overtook is dropped. */
   let synced = 0;
+  /** This window's Sessions are ahead of the store: a write is still being tried. */
+  let ahead = false;
+  let stopped = false;
 
   async function step(): Promise<boolean> {
     const device = await readDevice(open);
@@ -327,7 +330,11 @@ export function createBreakAlerts(open: DeviceStore, now: () => number = Date.no
           // Each change is followed by a fresh look, since the next may depend
           // on it; a few at most, so two windows can't keep each other going.
           await exclusive(async () => {
-            if (fromStore) await readStoredSessions();
+            if (stopped) return;
+            // A retry reads the stored Sessions, unless this window has a write
+            // still being tried: then its own copy is the newer.
+            if (fromStore && !ahead) await readStoredSessions();
+            fromStore = false;
             for (let steps = 0; steps < 4 && (await step()); steps++);
           });
         } while (again);
@@ -357,18 +364,19 @@ export function createBreakAlerts(open: DeviceStore, now: () => number = Date.no
     const seen = synced;
     const stored = await (await open()).getAll("sessions");
     if (synced === seen) latest = stored;
-    fromStore = false;
   }
 
   return {
     /** The Sessions changed: bring the pending Alert in step. */
-    sync(sessions: readonly Session[]) {
+    sync(sessions: readonly Session[], unsaved = false) {
       latest = sessions;
+      ahead = unsaved;
       synced += 1;
       fromStore = false;
       return run();
     },
     stop() {
+      stopped = true;
       if (retry) clearTimeout(retry);
       retry = null;
     },

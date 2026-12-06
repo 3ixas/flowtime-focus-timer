@@ -153,6 +153,11 @@ async function expectNoAxeViolations(page: Page, state: string) {
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + SECOND);
 }
 
+/** Waits for the Alert work under way in any window: it holds this lock. */
+async function alertWorkDone(page: Page) {
+  await page.evaluate(() => navigator.locks.request("flowtime-alerts", () => undefined));
+}
+
 /** The Mac's login-item step, already offered: it follows the first-run offer otherwise. */
 async function loginItemOffered(page: Page) {
   await page.addInitScript(() => localStorage.setItem("flowtime.loginItemOffered", "1"));
@@ -334,11 +339,12 @@ test("a retry goes by the stored Sessions: a Break another window ended isn't sc
   await other.goto("/");
   await tap(other, "Back to Focus");
   await expect.poll(() => posted(otherSeen, "/api/alerts/cancel").length).toBe(1);
-  const before = posted(seen, "/api/alerts/break-end").length;
+  await alertWorkDone(other);
+  expect(posted(seen, "/api/alerts/break-end")).toHaveLength(1);
 
   await page.clock.runFor(20 * SECOND);
-  await page.waitForTimeout(500);
-  expect(posted(seen, "/api/alerts/break-end")).toHaveLength(before);
+  await alertWorkDone(page);
+  expect(posted(seen, "/api/alerts/break-end")).toHaveLength(1);
   await other.close();
 });
 
