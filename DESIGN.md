@@ -124,8 +124,8 @@ All screens below are rendered in [`docs/design/prototypes/stress-test.html`](do
 | Check-in (2 h) | Day light, dimmed under a sheet | Yes, keep going | "I stopped at…" (outlined) |
 | Forgotten Focus Correction | Sheet over day light | Save | Keep / Trim / Discard choice; Trim shows "Ended at" with ± steps and the trimmed duration |
 | First-run alerts | Day light | Turn on alerts | Not now; "Know when time is up" / "Flowtime sends two alerts: when a Break ends, and a Check-in if Focus runs past 2 hours. Nothing else." |
-| History | Flat | — | Total, day timeline, Longest and Usual start, year grid, then rows: newest Session first, each Focus followed by its Break |
-| History, insights not ready | Flat | — | "Usual start time and longest stretch appear after 7 days of Focus." with 7 pips |
+| History | Flat | — | Total, day timeline, Longest and Usual start, year grid, Your rhythm, then rows: newest Session first, each Focus followed by its Break |
+| History, insights not ready | Flat | — | A "Your rhythm" card in place of Longest and Usual start: "Usual start time and longest stretch appear after 7 days of Focus." with 7 pips beside "3 of 7 days" |
 
 **Alert states from #10, recorded but not all rendered:**
 - **During Focus with no working alert:** the line under the timer reads "No alert on this device · Check-in at 10:53". #10's example names the Break end, which isn't known during Focus, so it names the Check-in instead. Elias confirmed this wording in #16.
@@ -251,6 +251,20 @@ Light labels on Sessions, so insights can be split by kind of work. Decided in [
 - **Not on the timer.** A Session is tagged after its Focus, in History: the timer stays one tap, and the timer route has no room in its JavaScript budget.
 - **On a row:** the Session's tags sit under its time and Note as small labels (13 px, `ink` on `surface`, 6 px radius), in name order. A Session without tags shows none.
 - **Stored** like Sessions, for the sync slice: each tag has an id, per-field edit times and a tombstone; a Session's tags are one field, `tagIds`, last write wins. Deletes win.
+
+## Rhythm insights
+
+What Elias's own rhythm looks like, shown only once there is enough of it. Built in [#37](https://github.com/3ixas/flowtime-focus-timer/issues/37). Renders: [`rhythm-iphone.png`](docs/design/screens/rhythm-iphone.png), light then dark: not ready, ready, and split by a tag not yet ready; [`rhythm-mac.png`](docs/design/screens/rhythm-mac.png), ready in the desktop layout.
+
+- **After 7 days with Focus.** Until then History shows a "Your rhythm" card (`surface`, a `line` hairline, 16 px radius) where Longest and Usual start sit: "Usual start time and longest stretch appear after 7 days of Focus." with seven pips beside a visible count, "3 of 7 days". Longest and Usual start wait too.
+- **Then "Your rhythm"** follows the year grid (on the Mac, in the left column), over the last 28 days with Focus, as numbers:
+  - Typical Focus: the median Focus length.
+  - Best hours: the clock hour with the most Focus, with the hour beside it (across midnight too) when that has at least half as much ("09:00 – 11:00").
+  - Break earned against taken: "75%" "of earned Break taken". A Break offer or a Break still running isn't counted until it is settled.
+  - "1 of 9" "Focus past the Check-in": Focus that reached the current Check-in mark.
+  - Typical Focus by time of day: Morning (05:00–12:00), Afternoon (12:00–17:00), Evening (17:00–21:00) and Night (21:00–05:00), by when the Focus started. Each part appears once it has Focus on 7 days.
+- **Split by tag:** a row of 44 px radio pills, All then each tag on a Session, styled like the Tags pills. A deleted tag never shows. A tag with Focus on fewer than 7 days shows "Insights for this tag appear after 7 days of Focus with it." with its pips and count.
+- **No charts.** Numbers only, like the headline numbers above them.
 
 ## Mac
 

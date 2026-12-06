@@ -414,30 +414,42 @@ test("adds a Session across midnight to its start day", async ({ page }) => {
   await expect(rows(page).first()).toHaveText("Focus23:45 – 00:1530 min");
 });
 
-/** Sessions written straight to this device's store: [focus start, focus end, break end?] in local ISO times. */
-async function seed(page: Page, spans: [string, string, string?][]) {
-  await page.evaluate(async (spans) => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("flowtime");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    const tx = db.transaction("sessions", "readwrite");
-    spans.forEach(([start, end, rest], i) => {
-      const [s, e, r] = [start, end, rest].map((t) => (t ? new Date(t).toISOString() : null));
-      tx.objectStore("sessions").put({
-        id: `day${i}`, focusStart: s, focusEnd: e, breakRatio: 5, breakStart: r && e, breakPlannedEnd: r,
-        breakEnd: r, endedAt: r ?? e, checkInAnsweredAt: null, intention: null, note: null, tagIds: [],
-        origin: "added", updatedAt: {}, deletedAt: null, lastSeenAt: r ?? e,
+type Span = [start: string, end: string, breakEnd?: string, tagIds?: string[]];
+
+/**
+ * Sessions written straight to this device's store: [focus start, focus end,
+ * break end?, tag ids?] in local ISO times, with any tags as [id, name].
+ */
+async function seed(page: Page, spans: Span[], tags: [id: string, name: string, deleted?: boolean][] = []) {
+  await page.evaluate(
+    async ({ spans, tags }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open("flowtime");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
       });
-    });
-    await new Promise((resolve) => (tx.oncomplete = resolve));
-  }, spans);
+      const tx = db.transaction(["sessions", "tags"], "readwrite");
+      spans.forEach(([start, end, rest, tagIds], i) => {
+        const [s, e, r] = [start, end, rest].map((t) => (t ? new Date(t).toISOString() : null));
+        tx.objectStore("sessions").put({
+          id: `day${i}`, focusStart: s, focusEnd: e, breakRatio: 5, breakStart: r && e, breakPlannedEnd: r,
+          breakEnd: r, endedAt: r ?? e, checkInAnsweredAt: null, intention: null, note: null, tagIds: tagIds ?? [],
+          origin: "added", updatedAt: {}, deletedAt: null, lastSeenAt: r ?? e,
+        });
+      });
+      for (const [id, name, deleted] of tags) {
+        const deletedAt = deleted ? new Date().toISOString() : null;
+        tx.objectStore("tags").put({ id, name, updatedAt: {}, deletedAt });
+      }
+      await new Promise((resolve) => (tx.oncomplete = resolve));
+    },
+    { spans, tags },
+  );
   await page.reload();
   await expect(primary(page)).toBeVisible();
 }
 
-const SPANS: [string, string, string?][] = [
+const SPANS: Span[] = [
   ["2026-12-05T09:00", "2026-12-05T09:47", "2026-12-05T09:56"],
   ["2026-12-05T10:20", "2026-12-05T11:25"],
   ["2026-12-03T08:30", "2026-12-03T09:10"],
@@ -451,21 +463,75 @@ async function dotCentre(page: Page, index: number) {
   return { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 };
 }
 
-test("shows today's total, a timeline repeating the rows, and Longest and Usual start", async ({ page }) => {
+test("shows today's total and a timeline repeating the rows; Longest and Usual start wait for 7 days", async ({ page }) => {
   await openAt(page, T0);
   await seed(page, SPANS);
   await openHistory(page);
   await expect(history(page).getByText("of Focus today across 2 Sessions")).toBeVisible();
   await expect(history(page).getByText("1 h 52 min", { exact: true })).toBeAttached();
-  const stats = history(page).locator("dl");
-  await expect(stats).toContainText("Longest1h 05m");
-  await expect(stats).toContainText("Usual start09:00");
+  // Focus on 3 days: the rhythm says what will appear, with a visible count.
+  await expect(history(page).getByRole("heading", { name: "Your rhythm" })).toBeVisible();
+  await expect(
+    history(page).getByText("Usual start time and longest stretch appear after 7 days of Focus."),
+  ).toBeVisible();
+  await expect(history(page).getByText("3 of 7 days", { exact: true })).toBeVisible();
+  await expect(history(page).locator(".insight-pip.bg-focus")).toHaveCount(3);
+  await expect(history(page).locator("dl")).toHaveCount(0);
   // The timeline repeats today's rows: two Focus and one Break.
   const segments = history(page).locator(".bg-focus.absolute, .bg-break.absolute");
   await expect(segments).toHaveCount(3);
   const today = history(page).locator("section", { has: page.getByRole("heading", { name: "Today" }) });
   await expect(today.locator(".history-row")).toHaveCount(2);
   await expect(today.getByText(/^Break · /)).toHaveCount(1);
+});
+
+/** Focus on 8 days before T0 and on T0, tagged Deep work, and one long afternoon tagged Admin. */
+const RHYTHM: Span[] = [
+  ...Array.from({ length: 9 }, (_, i): Span => {
+    const day = new Date(2026, 10, 27 + i).toLocaleDateString("en-CA");
+    return [`${day}T09:00`, `${day}T09:50`, `${day}T10:00`, ["deep"]];
+  }),
+  ["2026-12-01T14:00", "2026-12-01T16:10", undefined, ["admin", "gone"]],
+];
+const RHYTHM_TAGS: [string, string, boolean?][] = [
+  ["deep", "Deep work"],
+  ["admin", "Admin"],
+  ["unused", "Reading"],
+  ["gone", "Errands", true],
+];
+
+test("shows the rhythm after 7 days of Focus, split by tag", async ({ page }) => {
+  await openAt(page, T0);
+  await seed(page, RHYTHM, RHYTHM_TAGS);
+  await openHistory(page);
+  // Longest and Usual start are back.
+  await expect(history(page).locator("dl").first()).toHaveText("Longest50m" + "Usual start09:00");
+  const rhythm = history(page).getByRole("region", { name: "Your rhythm" });
+  const stats = rhythm.locator("dl").first();
+  // All: 10 Focus, median 50 min, mostly at 09:00; 90 min of the 116 earned taken; one past the 2 h Check-in.
+  await expect(stats).toHaveText(
+    "Typical Focus50m" + "Best hours09:00 – 10:00" + "of earned Break taken78%" + "Focus past the Check-in1 of 10",
+  );
+  await expect(rhythm.getByRole("heading", { name: "Typical Focus by time of day" })).toBeVisible();
+  await expect(rhythm.locator("dl").nth(1)).toHaveText("Morning50m");
+
+  // Only live tags on a Session are offered: not Reading (on none), nor Errands (deleted).
+  const split = rhythm.getByRole("group", { name: "Split by tag" });
+  await expect(split.getByRole("radio")).toHaveCount(3);
+  await expect(split.getByRole("radio", { name: "All" })).toBeChecked();
+  await expect(split.getByRole("radio", { name: "Reading" })).toHaveCount(0);
+  await expect(split.getByRole("radio", { name: "Errands" })).toHaveCount(0);
+
+  await split.getByText("Deep work").click();
+  await expect(split.getByRole("radio", { name: "Deep work" })).toBeChecked();
+  await expect(stats).toHaveText(
+    "Typical Focus50m" + "Best hours09:00 – 10:00" + "of earned Break taken100%" + "Focus past the Check-in0 of 9",
+  );
+
+  await split.getByText("Admin").click();
+  await expect(rhythm.getByText("Insights for this tag appear after 7 days of Focus with it.")).toBeVisible();
+  await expect(rhythm.getByText("1 of 7 days", { exact: true })).toBeVisible();
+  await expect(rhythm.locator("dl")).toHaveCount(0);
 });
 
 test("shows the year as a dot grid with a visible total, inspectable by keyboard, hover and touch", async ({ page }) => {
@@ -533,6 +599,23 @@ test("shows the year as a dot grid with a visible total, inspectable by keyboard
 });
 
 for (const scheme of ["light", "dark"] as const) {
+  test(`has no axe violations in the rhythm, ready and split by a tag not yet ready, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await openAt(page, T0);
+    await seed(page, RHYTHM, RHYTHM_TAGS);
+    await openHistory(page);
+    const check = async (state: string) => {
+      await page.clock.resume();
+      const results = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+      expect(results.violations, state).toEqual([]);
+      await page.clock.pauseAt((await page.evaluate(() => Date.now())) + SECOND);
+    };
+    await check("the rhythm, all Sessions");
+    await history(page).getByRole("group", { name: "Split by tag" }).getByText("Admin").click();
+    await expect(history(page).getByText("1 of 7 days", { exact: true })).toBeVisible();
+    await check("the rhythm, split by a tag on 1 day");
+  });
+
   test(`has no axe violations in History, its views and the Break offer's Note, ${scheme}`, async ({ page }) => {
     test.setTimeout(120_000);
     await page.emulateMedia({ colorScheme: scheme });

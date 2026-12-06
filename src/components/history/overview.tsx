@@ -1,10 +1,13 @@
 // History's overview (DESIGN.md, History): today's total, a day timeline,
-// Longest and Usual start, then the year as a dot grid. The timeline
-// repeats the rows below it, so it is hidden from screen readers; the grid
-// is a slider over the year's days, with a summary in words.
+// Longest and Usual start, the year as a dot grid, then the rhythm insights.
+// Longest, Usual start and the insights wait for 7 days of Focus. The
+// timeline repeats the rows below it, so it is hidden from screen readers;
+// the grid is a slider over the year's days, with a summary in words.
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import type { Session } from "@/lib/session/engine";
+import type { CheckInMinutes, Session } from "@/lib/session/engine";
 import { clockTime, durationText } from "@/lib/session/format";
+import { hoursText, INSIGHT_DAYS, insightsOf, shareText, usedTagIds, type Insights } from "@/lib/session/insights";
+import { liveTags, type Tag } from "@/lib/session/tags";
 import {
   dayReadout,
   daysText,
@@ -22,7 +25,17 @@ const LEVELS = ["bg-h0", "bg-h1", "bg-h2", "bg-h3", "bg-h4"] as const;
 /** The months named under the grid. */
 const LABELLED = new Set(["Jan", "Apr", "Jul", "Oct", "Dec"]);
 
-export function Overview({ sessions, now }: { sessions: readonly Session[]; now: number }) {
+export function Overview({
+  sessions,
+  tags,
+  checkInMinutes,
+  now,
+}: {
+  sessions: readonly Session[];
+  tags: readonly Tag[];
+  checkInMinutes: CheckInMinutes;
+  now: number;
+}) {
   const day = new Date(now).toLocaleDateString("en-CA");
   // Derived from the Sessions and the day only, so a ticking clock doesn't recount the year.
   const { today, usual, year } = useMemo(
@@ -30,6 +43,7 @@ export function Overview({ sessions, now }: { sessions: readonly Session[]; now:
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `now` matters only through `day`.
     [sessions, day],
   );
+  const rhythm = useMemo(() => insightsOf(sessions, checkInMinutes), [sessions, checkInMinutes]);
   const minutes = Math.round(today.totalMs / MINUTE);
   const hours = Math.floor(minutes / 60);
   const unit = "mr-1.5 ml-[3px] text-[0.55em] font-medium tracking-normal text-muted";
@@ -78,27 +92,133 @@ export function Overview({ sessions, now }: { sessions: readonly Session[]; now:
         </div>
       </div>
 
-      {(today.longestMs !== null || usual !== null) && (
-        <dl className="mt-[18px] flex gap-7 text-sm text-muted">
-          {today.longestMs !== null && <Stat value={shortDuration(today.longestMs)} label="Longest" />}
-          {usual !== null && <Stat value={minuteText(usual)} label="Usual start" />}
-        </dl>
+      {!rhythm.ready ? (
+        <div className="mt-[22px] rounded-2xl bg-surface p-4 shadow-[inset_0_0_0_1px_var(--line)]">
+          <h3 className="text-[15px] font-semibold">Your rhythm</h3>
+          <NotYet days={rhythm.days} text="Usual start time and longest stretch appear after 7 days of Focus." />
+        </div>
+      ) : (
+        (today.longestMs !== null || usual !== null) && (
+          <dl className="mt-[18px] flex gap-7 text-sm text-muted">
+            {today.longestMs !== null && <Stat value={shortDuration(today.longestMs)} label="Longest" />}
+            {usual !== null && <Stat value={minuteText(usual)} label="Usual start" />}
+          </dl>
+        )
       )}
 
       <h3 className="mt-[26px] text-[15px] font-semibold">
         This year <span className="font-normal text-muted">· {daysText(year.daysWithFocus)}</span>
       </h3>
       <YearGrid year={year} />
+      {rhythm.ready && <Rhythm all={rhythm} sessions={sessions} tags={tags} checkInMinutes={checkInMinutes} />}
     </div>
   );
 }
 
-function Stat({ value, label }: { value: string; label: string }) {
+function Stat({ value, label, small = false }: { value: string; label: string; small?: boolean }) {
   return (
     <div className="flex flex-col-reverse">
       <dt>{label}</dt>
-      <dd className="text-[22px] font-medium tracking-[-0.01em] text-ink">{value}</dd>
+      <dd className={`${small ? "text-[17px]" : "text-[22px]"} font-medium tracking-[-0.01em] text-ink`}>{value}</dd>
     </div>
+  );
+}
+
+/** Not enough Focus yet: what will appear, with pips beside a visible count ("3 of 7 days"). */
+function NotYet({ days, text }: { days: number; text: string }) {
+  return (
+    <>
+      <p className="mt-1 text-[14.5px] text-muted">{text}</p>
+      <div className="mt-3 flex items-center gap-3">
+        <div aria-hidden="true" className="flex gap-1.5">
+          {Array.from({ length: INSIGHT_DAYS }, (_, i) => (
+            <i key={i} className={`insight-pip ${i < days ? "bg-focus" : ""}`} />
+          ))}
+        </div>
+        <span className="text-sm text-muted">
+          {days} of {INSIGHT_DAYS} days
+        </span>
+      </div>
+    </>
+  );
+}
+
+/**
+ * The rhythm insights, for every Session or split by a tag. Only tags on a
+ * Session in History are offered, and a deleted tag never shows.
+ */
+function Rhythm({
+  all,
+  sessions,
+  tags,
+  checkInMinutes,
+}: {
+  all: Insights;
+  sessions: readonly Session[];
+  tags: readonly Tag[];
+  checkInMinutes: CheckInMinutes;
+}) {
+  const [chosen, setChosen] = useState<string | null>(null);
+  const choices = useMemo(() => {
+    const used = usedTagIds(sessions);
+    return liveTags(tags).filter((tag) => used.has(tag.id));
+  }, [sessions, tags]);
+  const tagId = choices.some((tag) => tag.id === chosen) ? chosen : null;
+  const insights = useMemo(
+    () => (tagId === null ? all : insightsOf(sessions, checkInMinutes, tagId)),
+    [all, sessions, checkInMinutes, tagId],
+  );
+
+  return (
+    <section aria-labelledby="rhythm" className="mt-[26px]">
+      <h3 id="rhythm" className="text-[15px] font-semibold">
+        Your rhythm
+      </h3>
+      {choices.length > 0 && (
+        <fieldset className="mt-2.5">
+          <legend className="sr-only">Split by tag</legend>
+          <div className="flex flex-wrap gap-2">
+            {[{ id: null, name: "All" }, ...choices].map((tag) => (
+              <label
+                key={tag.id ?? ""}
+                className="settings-choice relative flex h-11 max-w-full cursor-pointer items-center rounded-full px-3.5 text-[15px] font-medium"
+              >
+                <input
+                  type="radio"
+                  name="rhythm-tag"
+                  className="sr-only"
+                  checked={tagId === tag.id}
+                  onChange={() => setChosen(tag.id)}
+                />
+                <span className="truncate">{tag.name}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      {insights.ready ? (
+        <>
+          <dl className="mt-3.5 grid grid-cols-2 gap-x-7 gap-y-4 text-sm text-muted">
+            <Stat value={shortDuration(insights.typicalMs)} label="Typical Focus" />
+            <Stat value={hoursText(insights.bestHours)} label="Best hours" />
+            <Stat value={shareText(insights.takenMs, insights.earnedMs)} label="of earned Break taken" />
+            <Stat value={`${insights.pastCheckIn} of ${insights.focusCount}`} label="Focus past the Check-in" />
+          </dl>
+          {insights.byPartOfDay.length > 0 && (
+            <>
+              <h4 className="mt-4 text-sm text-muted">Typical Focus by time of day</h4>
+              <dl className="mt-1.5 flex flex-wrap gap-x-7 gap-y-3 text-sm text-muted">
+                {insights.byPartOfDay.map(({ part, typicalMs }) => (
+                  <Stat key={part} value={shortDuration(typicalMs)} label={part} small />
+                ))}
+              </dl>
+            </>
+          )}
+        </>
+      ) : (
+        <NotYet days={insights.days} text="Insights for this tag appear after 7 days of Focus with it." />
+      )}
+    </section>
   );
 }
 
