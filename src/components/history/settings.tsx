@@ -1,6 +1,6 @@
 // Settings, behind the gear in History's header (DESIGN.md, Settings). Every
 // option is here, so none crowds the timer. Rows a later slice wires (the
-// Account, Alerts, tags and the privacy note) show disabled until then.
+// Account, Alerts and the privacy note) show disabled until then.
 import { useReducer, useState, type ReactNode } from "react";
 import {
   BREAK_RATIOS,
@@ -11,6 +11,7 @@ import {
   type TimerState,
 } from "@/lib/session/engine";
 import { csvFileName, sessionsCsv } from "@/lib/session/csv";
+import { tagNamer, type Tag } from "@/lib/session/tags";
 import { durationText } from "@/lib/session/format";
 import { isMac, setShortcutsOn, shortcutsOn } from "@/components/timer/shortcut-setting";
 import type { TimerController } from "@/components/timer/timer-controller";
@@ -29,10 +30,14 @@ export function Settings({
   controller,
   sessions,
   state,
+  tags,
+  onTags,
 }: {
   controller: TimerController;
   sessions: readonly Session[];
   state: TimerState;
+  tags: readonly Tag[];
+  onTags: () => void;
 }) {
   // Read live, so a re-read after another window's change shows here too.
   const options = controller.getSettings();
@@ -93,14 +98,14 @@ export function Settings({
       </div>
 
       <div className={group}>
-        <button type="button" className={`settings-row ${row}`} disabled>
+        <button type="button" className={row} onClick={onTags}>
           <span className="text-base">Tags</span>
           <RowChevron />
         </button>
       </div>
 
       <div className={group}>
-        <button type="button" className={row} onClick={() => exportCsv(sessions, controller.time())}>
+        <button type="button" className={row} onClick={() => exportCsv(sessions, tags, controller.time())}>
           <span className="text-base">Export CSV</span>
         </button>
         <button type="button" className={`settings-row ${row}`} disabled>
@@ -113,8 +118,8 @@ export function Settings({
 }
 
 /** Every Session as a CSV file: shared on an iPhone (Save to Files), downloaded on a Mac. */
-async function exportCsv(sessions: readonly Session[], now: number) {
-  const file = new File([sessionsCsv(sessions, now)], csvFileName(now), { type: "text/csv" });
+async function exportCsv(sessions: readonly Session[], tags: readonly Tag[], now: number) {
+  const file = new File([sessionsCsv(sessions, now, tagNamer(tags))], csvFileName(now), { type: "text/csv" });
   // An installed iPhone app can't save a download; the share sheet can.
   if (!isMac() && navigator.canShare?.({ files: [file] })) {
     try {

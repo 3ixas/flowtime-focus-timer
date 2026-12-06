@@ -1,6 +1,6 @@
 // The local store: IndexedDB through `idb`, this device's source of truth.
-// Sessions are kept by id; settings are one record. Later slices add tags, the
-// outbox, the sync cursor and per-device state as further object stores.
+// Sessions and tags are kept by id; settings are one record. Later slices add
+// the outbox, the sync cursor and per-device state as further object stores.
 
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import {
@@ -16,14 +16,16 @@ import {
   type Session,
   type Settings,
 } from "@/lib/session/engine";
+import type { Tag } from "@/lib/session/tags";
 
 const DB_NAME = "flowtime";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const SETTINGS_KEY = "settings";
 
-interface FlowtimeDB extends DBSchema {
+export interface FlowtimeDB extends DBSchema {
   sessions: { key: string; value: Session };
   settings: { key: string; value: Settings };
+  tags: { key: string; value: Tag };
 }
 
 export interface LocalStore {
@@ -51,6 +53,8 @@ export interface LocalStore {
   edit(basis: Session | null, write: Session): Promise<Landed>;
   loadSettings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<void>;
+  /** The database, for the tags (`tag-store.ts`), which load with History. */
+  database?(): Promise<IDBPDatabase<FlowtimeDB>>;
 }
 
 export function openLocalStore(): LocalStore {
@@ -58,9 +62,12 @@ export function openLocalStore(): LocalStore {
   const connect = () => {
     if (db) return db;
     const opening = openDB<FlowtimeDB>(DB_NAME, DB_VERSION, {
-      upgrade(database) {
-        database.createObjectStore("sessions", { keyPath: "id" });
-        database.createObjectStore("settings");
+      upgrade(database, from) {
+        if (from < 1) {
+          database.createObjectStore("sessions", { keyPath: "id" });
+          database.createObjectStore("settings");
+        }
+        if (from < 2) database.createObjectStore("tags", { keyPath: "id" });
       },
       // Another window needs a newer version: step aside so its upgrade can run.
       blocking() {
@@ -80,6 +87,7 @@ export function openLocalStore(): LocalStore {
   };
 
   return {
+    database: connect,
     async loadSessions() {
       return (await connect()).getAll("sessions");
     },

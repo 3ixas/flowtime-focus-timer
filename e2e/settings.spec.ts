@@ -158,7 +158,7 @@ test("keeps a running Focus from passing its Check-in by a lowered mark", async 
 test("shows the rows later slices wire, disabled", async ({ page }) => {
   await openAt(page);
   await openSettings(page);
-  for (const name of [/^Account/, "Send test alert", "Tags", "Privacy"]) {
+  for (const name of [/^Account/, "Send test alert", "Privacy"]) {
     await expect(settings(page).getByRole("button", { name })).toBeDisabled();
   }
   await expect(settings(page).getByRole("switch", { name: /^Alerts/ })).toBeDisabled();

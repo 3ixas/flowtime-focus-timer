@@ -1,0 +1,61 @@
+// The tags in the local store. Loaded with the History sheet, not with the
+// timer: the timer's store only creates their object store.
+
+import type { LocalStore } from "./local-store";
+import { deleteTag, type Tag, type TagField, withoutTag } from "@/lib/session/tags";
+
+const database = (store: LocalStore) => {
+  if (!store.database) throw new Error("This store holds no tags");
+  return store.database();
+};
+
+/** Per field, the later edit wins: a tag renamed in another window meanwhile keeps the later name. */
+function mergeTag(stored: Tag | undefined, write: Tag): Tag {
+  if (!stored) return write;
+  const merged: Tag = { ...write, updatedAt: { ...write.updatedAt } };
+  for (const field of Object.keys(stored.updatedAt) as TagField[]) {
+    const storedAt = stored.updatedAt[field]!;
+    const writeAt = write.updatedAt[field];
+    if (writeAt !== undefined && writeAt >= storedAt) continue;
+    (merged as unknown as Record<TagField, unknown>)[field] = stored[field];
+    merged.updatedAt[field] = storedAt;
+  }
+  // Deletes win, whichever side made them and whenever.
+  const deleted = [write, stored].find((tag) => tag.deletedAt !== null);
+  if (deleted && merged.deletedAt === null) {
+    merged.deletedAt = deleted.deletedAt;
+    merged.updatedAt.deletedAt = deleted.updatedAt.deletedAt;
+  }
+  return merged;
+}
+
+export async function loadTags(store: LocalStore): Promise<Tag[]> {
+  return (await database(store)).getAll("tags");
+}
+
+/** Writes a new or renamed tag, merged field by field with what is stored. */
+export async function saveTag(store: LocalStore, write: Tag): Promise<void> {
+  const tx = (await database(store)).transaction("tags", "readwrite");
+  const writing = (async () => {
+    await tx.store.put(mergeTag(await tx.store.get(write.id), write));
+  })();
+  await Promise.all([writing, tx.done]);
+}
+
+/**
+ * Deletes a tag and takes it off every Session, in one transaction, so no
+ * Session keeps a tag that is gone. The Sessions are read in the same
+ * transaction: another window's edit to their tags can't be overwritten.
+ */
+export async function removeTag(store: LocalStore, id: string, now: number): Promise<void> {
+  const tx = (await database(store)).transaction(["tags", "sessions"], "readwrite");
+  const writing = (async () => {
+    const tags = tx.objectStore("tags");
+    const sessions = tx.objectStore("sessions");
+    const [stored, all] = await Promise.all([tags.get(id), sessions.getAll()]);
+    const tombstone = stored && deleteTag([stored], id, now);
+    if (tombstone) await tags.put(tombstone);
+    await Promise.all(withoutTag(all, id, now).map((session) => sessions.put(session)));
+  })();
+  await Promise.all([writing, tx.done]);
+}
