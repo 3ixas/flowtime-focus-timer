@@ -21,14 +21,15 @@ const T0 = Date.parse("2026-12-05T13:00:00.000Z");
 let visible = true;
 const running: TimerController[] = [];
 
-function open(store: LocalStore = openLocalStore()) {
+function open(store: LocalStore = openLocalStore(), { browserFrames = false } = {}) {
   const chime = { unlock: vi.fn(), play: vi.fn() };
   let ids = 0;
   const controller = new TimerController({
     store,
     chime,
     newId: () => `s${Date.now()}-${++ids}`,
-    afterPaint: (callback) => setTimeout(callback, 16),
+    // With browserFrames, the controller's own: the frames of `window` or the Float window.
+    afterPaint: browserFrames ? undefined : (callback) => setTimeout(callback, 16),
     isVisible: () => visible,
   });
   controller.start();
@@ -211,6 +212,71 @@ describe("Break end with the app open", () => {
   it("stays quiet for a Break that ends while the app is hidden", async () => {
     const { controller, chime, state } = await ready();
     await focusThenBreak(controller, 5 * MINUTE); // a 1 min Break
+    visible = false;
+    await vi.advanceTimersByTimeAsync(MINUTE + TICK_MS);
+    expect(state().kind).toBe("breakEnded");
+    expect(chime.play).not.toHaveBeenCalled();
+  });
+
+  it("chimes for a Break that ends in the Float window while the page is hidden", async () => {
+    const { controller, chime, state } = await ready();
+    await focusThenBreak(controller, 5 * MINUTE); // a 1 min Break
+    const float = { document: { visibilityState: "visible" } } as Window;
+    controller.setFloat(float);
+    visible = false;
+    await vi.advanceTimersByTimeAsync(MINUTE + TICK_MS);
+    expect(state().kind).toBe("breakEnded");
+    expect(chime.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("finishes the switch to Break ended in the Float window while the page is hidden", async () => {
+    // A hidden page's frames never come; the Float window's do.
+    const pageFrames = vi.fn();
+    vi.stubGlobal("window", { requestAnimationFrame: pageFrames });
+    try {
+      const { controller, chime, state } = open(openLocalStore(), { browserFrames: true });
+      await settle(controller);
+      const float = {
+        closed: false,
+        document: { visibilityState: "visible" },
+        requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(callback, 16),
+      } as unknown as Window;
+      controller.setFloat(float);
+      await focusThenBreak(controller, 5 * MINUTE); // a 1 min Break
+      visible = false;
+      pageFrames.mockClear();
+      await vi.advanceTimersByTimeAsync(MINUTE + TICK_MS + STAGE_OUT_MS + 100);
+      expect(state().kind).toBe("breakEnded");
+      expect(chime.play).toHaveBeenCalledTimes(1);
+      expect(controller.getSnapshot()).toMatchObject({ stage: "in", label: "breakEnded" });
+      expect(pageFrames).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("ends a switch caught waiting when the timer moves windows", async () => {
+    const pageFrames = vi.fn();
+    vi.stubGlobal("window", { requestAnimationFrame: pageFrames });
+    try {
+      const { controller } = open(openLocalStore(), { browserFrames: true });
+      await settle(controller);
+      controller.press("primary"); // Start Focus
+      await vi.advanceTimersByTimeAsync(STAGE_OUT_MS);
+      // The hidden page's frames never come: the switch waits faded in.
+      expect(controller.getSnapshot().stage).toBe("enter");
+      controller.setFloat({ closed: false, document: { visibilityState: "visible" } } as unknown as Window);
+      expect(controller.getSnapshot().stage).toBe("in");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("stays quiet once the Float window is closed and the page is hidden", async () => {
+    const { controller, chime, state } = await ready();
+    await focusThenBreak(controller, 5 * MINUTE);
+    controller.setFloat({ document: { visibilityState: "visible" } } as Window);
+    controller.setFloat(null);
     visible = false;
     await vi.advanceTimersByTimeAsync(MINUTE + TICK_MS);
     expect(state().kind).toBe("breakEnded");

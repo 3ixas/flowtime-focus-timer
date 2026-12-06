@@ -53,6 +53,7 @@ export function Timer() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   // The Float window, while open: the timer renders into it, in the glance layout.
   const [float, setFloat] = useState<Window | null>(null);
+  useEffect(() => controller.setFloat(float), [controller, float]);
   const screen = useFollowVisualViewport(!float);
   // The Check-in, or the Correction of a Forgotten Focus: over the running timer until answered.
   const checkIn = state.kind === "focus" ? state.checkIn : null;
