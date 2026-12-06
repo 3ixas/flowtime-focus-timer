@@ -194,7 +194,7 @@ export class TimerController {
   private ticker: ReturnType<typeof setInterval> | null = null;
   private stopListening: (() => void) | null = null;
 
-  private readonly store: LocalStore;
+  readonly store: LocalStore;
   private readonly chime: Chime;
   private readonly now: () => number;
   private readonly monotonic: () => number;
@@ -451,8 +451,11 @@ export class TimerController {
     return true;
   }
 
-  /** Reads the local store. A request made during a read reads again after it. */
-  private reload(): Promise<void> {
+  /**
+   * Reads the local store, as after a change made outside the controller (a
+   * tag deleted from History). A request made during a read reads again after it.
+   */
+  reload(): Promise<void> {
     if (this.reloading) {
       this.reloadAgain = true;
       return this.reloading;

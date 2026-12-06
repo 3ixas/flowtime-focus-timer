@@ -229,12 +229,28 @@ Settings open from the gear in History's header, on the flat ground, with a back
      - **Chime:** on/off, "When a Break ends". On by default.
      - **Single-key shortcuts** (Mac only): on/off, "Space, H and ?".
   3. **Alerts:** "Alerts" on/off ("Break end and Check-in"), per device, then "Send test alert".
-  4. **Tags:** a row leading to the tags.
+  4. **Tags:** a row leading to the tags ([Tags](#tags)).
   5. **Data:** "Export CSV", then "Privacy", leading to the privacy note.
 - **Choices and switches** are outlined in `control` (3:1) and filled with `ink` when chosen or on.
-- **Rows a later slice wires** (Account, Alerts, Send test alert, Tags, Privacy) show disabled at reduced opacity until then, so Settings reads whole from the start.
+- **Rows a later slice wires** (Account, Alerts, Send test alert, Privacy) show disabled at reduced opacity until then, so Settings reads whole from the start.
 - **Settings sync** with the account: Break ratio, Check-in and Chime. Alerts and Single-key shortcuts stay with the device.
-- **Export CSV** writes every ended Session, oldest first: Date, Focus start, Focus end, Focus minutes, Break start, Break end, Break minutes, Intention, Note, Tags. Times are local ("2026-12-06 14:05"); a Break still running has its start only. Fields with a comma, quote or line break are quoted, with quotes doubled; rows end in CRLF, after a byte-order mark. The file is `flowtime-YYYY-MM-DD.csv`: the share sheet saves it on an iPhone (an installed app can't keep a download), and a Mac downloads it.
+- **Export CSV** writes every ended Session, oldest first: Date, Focus start, Focus end, Focus minutes, Break start, Break end, Break minutes, Intention, Note, Tags (named, in name order, separated by "; "). Times are local ("2026-12-06 14:05"); a Break still running has its start only. Fields with a comma, quote or line break are quoted, with quotes doubled; rows end in CRLF, after a byte-order mark. The file is `flowtime-YYYY-MM-DD.csv`: the share sheet saves it on an iPhone (an installed app can't keep a download), and a Mac downloads it.
+
+## Tags
+
+Light labels on Sessions, so insights can be split by kind of work. Decided in [#36](https://github.com/3ixas/flowtime-focus-timer/issues/36). Renders: [`tags-iphone.png`](docs/design/screens/tags-iphone.png) and [`tags-mac.png`](docs/design/screens/tags-mac.png), light then dark: the tag list, a delete asking first, Edit Session with tags chosen, and History's rows.
+
+- **Managed in Settings → Tags,** on the flat ground with a back chevron to Settings and no Session bar.
+  - At the top, a "New tag" field with Add; Return adds too.
+  - Below, the tags on one `surface` card in name order, each with Rename and Delete as icon buttons (pencil, bin) named for the tag.
+  - Rename turns the row into the field with Save; Escape cancels it without closing History.
+  - Delete asks in the row: "Delete “Admin”? It comes off every Session." with Delete and Cancel. Deleting takes the tag off every Session.
+  - With none: "No tags yet."
+  - A name is one line of up to 40 characters. An empty name or one already used (ignoring case) is refused with "A tag needs a name." or "There’s already a tag with that name."
+- **Attached in History:** Edit Session and Add a Session have a "Tags" group under the Note: every tag as a 44 px pill, outlined in `control` and filled with `ink` when chosen, then "New tag", which opens the field in place and chooses the tag it makes. Save writes the tags with the end and the Note, in one edit.
+- **Not on the timer.** A Session is tagged after its Focus, in History: the timer stays one tap, and the timer route has no room in its JavaScript budget.
+- **On a row:** the Session's tags sit under its time and Note as small labels (13 px, `ink` on `surface`, 6 px radius), in name order. A Session without tags shows none.
+- **Stored** like Sessions, for the sync slice: each tag has an id, per-field edit times and a tombstone; a Session's tags are one field, `tagIds`, last write wins. Deletes win.
 
 ## Mac
 
@@ -330,7 +346,6 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
   - the "Send test alert" setting's result;
   - the permission-denied link;
   - the failed-send message.
-- **Tags:** the tag list behind Settings' Tags row is not rendered.
 - **Evidence:** the renders are headless Chromium screenshots of HTML prototypes. They have not been checked in iOS Safari or as an installed web app.
 
 ## Exploration trail
@@ -381,6 +396,7 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
   - the during-Focus no-alert line, "No alert on this device · Check-in at 10:53".
 
 - 2026-12-06, #33 (PR #70): Elias approved the Settings design: the row groups, the inline Break ratio and Check-in choices, disabled rows for later slices, and the passed-mark rule for a running Focus.
+- 2026-12-06, #36 (PR #71): Elias approved the Tags design: managing tags in Settings → Tags, tag pills in Edit and Add a Session with New tag in place, small labels on History rows, and tagging after the Focus rather than on the timer.
 
 Routing: lead=opus-5.5×1 (interface-design, this thread).
 Routing (#16): lead=opus-5.5 (interface-design, pickup thread); principal=fable-5.2@medium×1 (reference decision).

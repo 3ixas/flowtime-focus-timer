@@ -23,15 +23,18 @@ import {
 import { Stepper } from "@/components/timer/check-in-sheets";
 import { useDismissableSheet } from "@/components/timer/dismissable-sheet";
 import { PRIMARY } from "@/components/timer/labels";
+import { setTags, tagsOf, type Tag } from "@/lib/session/tags";
 import { Overview } from "./overview";
 import { Settings } from "./settings";
+import { TagLabels, TagPicker, TagsView, useTags, type TagsApi } from "./tags";
 import type { TimerController } from "@/components/timer/timer-controller";
 
-type View = { name: "list" } | { name: "settings" } | { name: "edit"; id: string } | { name: "add" };
+type View = { name: "list" } | { name: "settings" } | { name: "tags" } | { name: "edit"; id: string } | { name: "add" };
 
 const TITLES: Record<View["name"], string> = {
   list: "History",
   settings: "Settings",
+  tags: "Tags",
   edit: "Edit Session",
   add: "Add a Session",
 };
@@ -61,6 +64,9 @@ export default function HistorySheet({
   const editing = view.name === "edit" ? sessions.find((s) => s.id === view.id && s.deletedAt === null) : null;
   const shown: View = view.name === "edit" && !editing ? { name: "list" } : view;
   const back = () => setView({ name: "list" });
+  // Tags open from Settings, so they go back there.
+  const up = shown.name === "tags" ? () => setView({ name: "settings" }) : back;
+  const tags = useTags(controller);
 
   const icon = "flex size-11 items-center justify-center rounded-[14px]";
   return (
@@ -82,7 +88,7 @@ export default function HistorySheet({
               <Chevron d="m6 9 6 6 6-6" />
             </button>
           ) : (
-            <button type="button" className={icon} aria-label="Back" onClick={back}>
+            <button type="button" className={icon} aria-label="Back" onClick={up}>
               <Chevron d="m15 18-6-6 6-6" />
             </button>
           )}
@@ -101,18 +107,19 @@ export default function HistorySheet({
       <div className="history-scroll">
         <div className="sheet-body">
           {shown.name === "list" && (
-            <List sessions={sessions} now={now} onAdd={() => setView({ name: "add" })} onEdit={(id) => setView({ name: "edit", id })} />
+            <List sessions={sessions} tags={tags.tags} now={now} onAdd={() => setView({ name: "add" })} onEdit={(id) => setView({ name: "edit", id })} />
           )}
           {shown.name === "settings" && (
-            <Settings controller={controller} sessions={sessions} state={state} />
+            <Settings controller={controller} sessions={sessions} state={state} tags={tags.tags} onTags={() => setView({ name: "tags" })} />
           )}
+          {shown.name === "tags" && <TagsView api={tags} />}
           {shown.name === "edit" && editing && (
-            <Edit key={editing.id} controller={controller} sessions={sessions} session={editing} state={state} now={now} done={back} />
+            <Edit key={editing.id} controller={controller} sessions={sessions} session={editing} state={state} tags={tags} now={now} done={back} />
           )}
-          {shown.name === "add" && <Add controller={controller} now={now} done={back} />}
+          {shown.name === "add" && <Add controller={controller} tags={tags} now={now} done={back} />}
         </div>
       </div>
-      {shown.name !== "settings" && <RunningBar controller={controller} state={state} onTimer={close} />}
+      {shown.name !== "settings" && shown.name !== "tags" && <RunningBar controller={controller} state={state} onTimer={close} />}
     </dialog>
   );
 }
@@ -147,11 +154,13 @@ const range = (start: number, end: number) => `${clockTime(start)} – ${clockTi
 
 function List({
   sessions,
+  tags,
   now,
   onAdd,
   onEdit,
 }: {
   sessions: readonly Session[];
+  tags: readonly Tag[];
   now: number;
   onAdd: () => void;
   onEdit: (id: string) => void;
@@ -175,7 +184,7 @@ function List({
             </h3>
             <ul className="flex flex-col gap-1.5">
               {ofDay.map((session) => (
-                <Row key={session.id} session={session} onEdit={() => onEdit(session.id)} />
+                <Row key={session.id} session={session} tags={tagsOf(session, tags)} onEdit={() => onEdit(session.id)} />
               ))}
             </ul>
           </section>
@@ -186,7 +195,7 @@ function List({
 }
 
 /** A Session: its Focus, then its Break once started. Told apart by label and position as well as tint. */
-function Row({ session, onEdit }: { session: Session; onEdit: () => void }) {
+function Row({ session, tags, onEdit }: { session: Session; tags: readonly Tag[]; onEdit: () => void }) {
   const start = ms(session.focusStart);
   const end = ms(session.focusEnd!);
   const taken = breakOf(session);
@@ -204,6 +213,7 @@ function Row({ session, onEdit }: { session: Session; onEdit: () => void }) {
             {range(start, end)}
           </span>
           {session.note && <span className="mt-0.5 block text-[13.5px] break-words">{session.note}</span>}
+          <TagLabels tags={tags} />
         </span>
         <span className="flex-none font-medium">{durationText(end - start)}</span>
       </button>
@@ -222,6 +232,7 @@ function Edit({
   sessions,
   session,
   state,
+  tags,
   now,
   done,
 }: {
@@ -229,6 +240,7 @@ function Edit({
   sessions: readonly Session[];
   session: Session;
   state: TimerState;
+  tags: TagsApi;
   now: number;
   done: () => void;
 }) {
@@ -240,6 +252,7 @@ function Edit({
   const end = chosen === null ? ms(session.focusEnd!) : Math.min(max, Math.max(min, chosen));
   const step = (by: number) => setChosen(Math.min(max, Math.max(min, end + by)));
   const [typed, setTyped] = useState<string | null>(null);
+  const [chosenTags, setChosenTags] = useState<string[] | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const saving = useRef(false);
@@ -251,14 +264,27 @@ function Edit({
     // One Save at a time: a second one would start from the shown copy, not what is stored.
     if (saving.current) return;
     saving.current = true;
-    // The end and the Note in one edit: it lands or is refused as a whole.
-    const write = controller.editSession((all, at) => {
-      const ended = chosen === null ? null : changeFocusEnd(all, session.id, end, at);
-      const withEnd = ended ? all.map((s) => (s.id === ended.id ? ended : s)) : all;
-      return (typed === null ? null : setNote(withEnd, session.id, typed, at)) ?? ended;
-    });
-    const landed = (await write) !== false;
-    saving.current = false;
+    let landed: boolean;
+    try {
+      // The tags as stored once any tag just made is written: a Session never
+      // keeps the id of a tag that isn't there.
+      const stored = chosenTags === null ? null : await tags.settled(chosenTags);
+      // The end, the Note and the tags in one edit: it lands or is refused as a whole.
+      const write = controller.editSession((all, at) => {
+        let edited: Session | null = null;
+        const apply = (next: Session | null) => {
+          if (next) edited = next;
+        };
+        const current = () => (edited ? all.map((s) => (s.id === edited!.id ? edited! : s)) : all);
+        if (chosen !== null) apply(changeFocusEnd(all, session.id, end, at));
+        if (typed !== null) apply(setNote(current(), session.id, typed, at));
+        if (stored) apply(setTags(current(), stored.tags, session.id, stored.ids, at));
+        return edited;
+      });
+      landed = (await write) !== false;
+    } finally {
+      saving.current = false;
+    }
     if (landed) done();
     else setProblem("This Session changed in another window. Check it and save again.");
   };
@@ -289,6 +315,7 @@ function Edit({
         value={typed ?? session.note ?? ""}
         onChange={(event) => setTyped(event.target.value)}
       />
+      <TagPicker api={tags} chosen={chosenTags ?? session.tagIds} onChange={setChosenTags} />
       <p role="alert" className="mt-2 min-h-6 text-[14.5px] text-focus-ink">
         {problem}
       </p>
@@ -328,7 +355,7 @@ const PROBLEMS: Record<AddProblem, string> = {
   overlap: "",
 };
 
-function Add({ controller, now, done }: { controller: TimerController; now: number; done: () => void }) {
+function Add({ controller, tags, now, done }: { controller: TimerController; tags: TagsApi; now: number; done: () => void }) {
   const [initial] = useState(() => {
     const end = Math.floor(now / (5 * 60_000)) * 5 * 60_000;
     // The day of the proposed start: just after midnight, that's yesterday.
@@ -338,7 +365,10 @@ function Add({ controller, now, done }: { controller: TimerController; now: numb
   const [startText, setStart] = useState(initial.start);
   const [endText, setEnd] = useState(initial.end);
   const [note, setNoteText] = useState("");
+  const [chosenTags, setChosenTags] = useState<string[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
+
+  const saving = useRef(false);
 
   const times = spanOf(date, startText, endText);
   const save = async () => {
@@ -346,11 +376,23 @@ function Add({ controller, now, done }: { controller: TimerController; now: numb
       setProblem("Choose a date, a start and an end.");
       return;
     }
-    const { start, end } = times;
+    // One Save at a time: a second, while the tags settle, would add the Session twice.
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      await add(times);
+    } finally {
+      saving.current = false;
+    }
+  };
+  const add = async ({ start, end }: { start: number; end: number }) => {
+    const stored = chosenTags.length === 0 ? null : await tags.settled(chosenTags);
     const found = { problem: "" };
     const added = controller.editSession((all, at, newId, settings) => {
       const result = addSession(all, settings, newId(), start, end, at, note);
-      if ("session" in result) return result.session;
+      if ("session" in result) {
+        return (stored && setTags([result.session], stored.tags, result.session.id, stored.ids, at)) ?? result.session;
+      }
       const other = result.with;
       found.problem =
         result.problem === "overlap" && other
@@ -400,6 +442,7 @@ function Add({ controller, now, done }: { controller: TimerController; now: numb
         value={note}
         onChange={(event) => setNoteText(event.target.value)}
       />
+      <TagPicker api={tags} chosen={chosenTags} onChange={setChosenTags} />
       <p role="alert" className="min-h-6 text-[14.5px] text-focus-ink">
         {problem}
       </p>

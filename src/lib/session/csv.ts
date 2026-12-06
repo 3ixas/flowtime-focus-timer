@@ -26,12 +26,13 @@ export function csvField(value: string): string {
 /**
  * Every Session whose Focus has ended, oldest first. A Break has its times
  * once it has ended; one still running has its start only. Tags are named
- * through `tagName`; a tag it can't name is written as its id.
+ * through `tagName`, in name order: a tag it can't name is written as its
+ * id, and one it names null (deleted) is left out.
  */
 export function sessionsCsv(
   sessions: readonly Session[],
   now: number,
-  tagName?: (id: string) => string | undefined,
+  tagName?: (id: string) => string | null | undefined,
 ): string {
   const rows = historyOf(sessions)
     .reverse()
@@ -52,7 +53,13 @@ export function sessionsCsv(
         breakStart === null || breakEnd === null ? "" : minutes(breakStart, breakEnd),
         session.intention ?? "",
         session.note ?? "",
-        session.tagIds.map((id) => tagName?.(id) ?? id).join("; "),
+        session.tagIds
+          .flatMap((id) => {
+            const name = tagName?.(id);
+            return name === null ? [] : [name ?? id];
+          })
+          .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }))
+          .join("; "),
       ];
     });
   // CRLF line ends (RFC 4180); the byte-order mark keeps non-ASCII text intact in Excel.

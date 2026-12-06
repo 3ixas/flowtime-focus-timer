@@ -45,6 +45,12 @@ describe("csvField", () => {
 });
 
 describe("sessionsCsv", () => {
+  it("names tags, writes an unknown tag as its id and leaves a deleted one out", () => {
+    const sessions = [session("a", "2026-12-06T09:00", "2026-12-06T09:30", { tagIds: ["t1", "gone", "t9"] })];
+    const names: Record<string, string | null> = { t1: "Writing, deep", gone: null };
+    expect(lines(sessionsCsv(sessions, NOW, (id) => names[id]))[1]).toMatch(/,"t9; Writing, deep"$/);
+  });
+
   it("writes every ended Session oldest first, with its Focus, Break, Intention, Note and tags", () => {
     const sessions = [
       session("b", "2026-12-06T10:20", "2026-12-06T11:25", { intention: "Write, edit", tagIds: ["t1", "t2"] }),
@@ -59,7 +65,7 @@ describe("sessionsCsv", () => {
     expect(lines(sessionsCsv(sessions, NOW, (id) => names[id]))).toEqual([
       "Date,Focus start,Focus end,Focus minutes,Break start,Break end,Break minutes,Intention,Note,Tags",
       '2026-12-06,2026-12-06 09:00,2026-12-06 09:47,47.5,2026-12-06 09:47,2026-12-06 09:56,8.5,,"Tired by the ""end""\nbut fine",',
-      '2026-12-06,2026-12-06 10:20,2026-12-06 11:25,65,,,,"Write, edit",,Writing; Deep',
+      '2026-12-06,2026-12-06 10:20,2026-12-06 11:25,65,,,,"Write, edit",,Deep; Writing',
       "",
     ]);
   });
@@ -99,7 +105,7 @@ describe("sessionsCsv", () => {
   it("names tags by id until they can be named", () => {
     const tagged = session("t", "2026-12-06T09:00", "2026-12-06T09:30", { tagIds: ["t1", "t2"] });
     expect(lines(sessionsCsv([tagged], NOW))[1].endsWith(",t1; t2")).toBe(true);
-    expect(lines(sessionsCsv([tagged], NOW, (id) => (id === "t1" ? "Writing" : undefined)))[1].endsWith(",Writing; t2")).toBe(true);
+    expect(lines(sessionsCsv([tagged], NOW, (id) => (id === "t1" ? "Writing" : undefined)))[1].endsWith(",t2; Writing")).toBe(true);
   });
 });
 
