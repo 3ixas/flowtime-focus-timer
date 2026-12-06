@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import type { Session } from "@/lib/session/engine";
+import { alertChange, wantedAlert } from "./plan";
+
+const T0 = Date.parse("2026-12-06T14:00:00Z");
+const iso = (time: number) => new Date(time).toISOString();
+const MIN = 60_000;
+
+function session(extra: Partial<Session> = {}): Session {
+  return {
+    id: "11111111-1111-4111-8111-111111111111",
+    focusStart: iso(T0 - 50 * MIN),
+    focusEnd: iso(T0),
+    breakRatio: 5,
+    breakStart: iso(T0),
+    breakPlannedEnd: iso(T0 + 10 * MIN),
+    breakEnd: null,
+    endedAt: null,
+    checkInAnsweredAt: null,
+    intention: null,
+    note: null,
+    tagIds: [],
+    origin: "timer",
+    updatedAt: {},
+    deletedAt: null,
+    lastSeenAt: iso(T0),
+    ...extra,
+  };
+}
+
+const running = session();
+const pending = { sessionId: running.id, at: running.breakPlannedEnd! };
+
+describe("wantedAlert", () => {
+  it("is the running Break's planned end", () => {
+    expect(wantedAlert([running], T0 + MIN)).toEqual(pending);
+  });
+
+  it("is none during Focus, on the Break offer, or once the Break has ended", () => {
+    expect(wantedAlert([session({ focusEnd: null, breakStart: null, breakPlannedEnd: null })], T0)).toBeNull();
+    expect(wantedAlert([session({ breakStart: null, breakPlannedEnd: null })], T0)).toBeNull();
+    expect(wantedAlert([running], T0 + 10 * MIN)).toBeNull();
+    expect(wantedAlert([session({ breakEnd: iso(T0 + 2 * MIN) })], T0 + 3 * MIN)).toBeNull();
+  });
+});
+
+describe("alertChange", () => {
+  it("schedules the Alert when a Break starts", () => {
+    expect(alertChange([running], null, T0)).toEqual({ schedule: pending });
+  });
+
+  it("does nothing while the scheduled Break runs", () => {
+    expect(alertChange([running], pending, T0 + MIN)).toBeNull();
+  });
+
+  it("schedules again when the planned end changes", () => {
+    const later = session({ breakPlannedEnd: iso(T0 + 12 * MIN) });
+    expect(alertChange([later], pending, T0)).toEqual({ schedule: { sessionId: running.id, at: later.breakPlannedEnd } });
+  });
+
+  it("schedules a new Break's Alert over an earlier Session's", () => {
+    const next = session({ id: "22222222-2222-4222-8222-222222222222", focusStart: iso(T0 + 20 * MIN), focusEnd: iso(T0 + 70 * MIN), breakStart: iso(T0 + 70 * MIN), breakPlannedEnd: iso(T0 + 80 * MIN) });
+    const done = session({ breakEnd: iso(T0 + 10 * MIN), endedAt: iso(T0 + 20 * MIN) });
+    expect(alertChange([done, next], pending, T0 + 71 * MIN)).toEqual({ schedule: { sessionId: next.id, at: next.breakPlannedEnd } });
+  });
+
+  it("cancels when the Break ends early (Back to Focus)", () => {
+    const early = session({ breakEnd: iso(T0 + 3 * MIN), endedAt: iso(T0 + 3 * MIN) });
+    const focus = session({ id: "33333333-3333-4333-8333-333333333333", focusStart: iso(T0 + 3 * MIN), focusEnd: null, breakStart: null, breakPlannedEnd: null });
+    expect(alertChange([early, focus], pending, T0 + 3 * MIN)).toEqual({ cancel: pending });
+  });
+
+  it("cancels when the Session is deleted", () => {
+    const deleted = session({ deletedAt: iso(T0 + MIN), endedAt: iso(T0 + MIN) });
+    expect(alertChange([deleted], pending, T0 + MIN)).toEqual({ cancel: pending });
+    expect(alertChange([], pending, T0 + MIN)).toEqual({ cancel: pending });
+  });
+
+  it("forgets the Alert once its Break has run out, without cancelling it", () => {
+    const ranOut = session({ breakEnd: running.breakPlannedEnd });
+    expect(alertChange([ranOut], pending, T0 + 10 * MIN)).toEqual({ forget: pending });
+    expect(alertChange([running], pending, T0 + 10 * MIN)).toEqual({ forget: pending });
+    const closed = session({ breakEnd: running.breakPlannedEnd, endedAt: iso(T0 + 11 * MIN) });
+    expect(alertChange([closed], pending, T0 + 11 * MIN)).toEqual({ forget: pending });
+  });
+
+  it("compares instants, not their spelling", () => {
+    const spelled = { sessionId: running.id, at: "2026-12-06T14:10:00Z" };
+    expect(alertChange([running], spelled, T0)).toBeNull();
+  });
+});

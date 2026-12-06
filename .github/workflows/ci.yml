@@ -33,6 +33,27 @@ jobs:
       - name: Unit tests (Vitest, including WCAG contrast)
         run: npm test
 
+  alerts:
+    name: Alert pipeline and RLS (local Supabase)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 2.75.0
+      - run: npm ci
+      - name: Start local Supabase (database, auth and API only)
+        run: supabase start -x studio,imgproxy,mailpit,logflare,vector,supavisor,edge-runtime,realtime,storage-api,postgres-meta
+      - name: Integration tests (schedule, cancel, check-current, send, 410, RLS)
+        run: npm run test:integration
+
   browser:
     name: Build, JS budget and WebKit
     runs-on: ubuntu-latest
@@ -47,11 +68,14 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Build (fails above the timer route's 150 kB JS budget)
-        run: npm run build
+        # Stand-in Alert configuration, so the Alert screens and requests are tested.
+        run: set -a && source e2e/alerts.env && set +a && npm run build
       - name: Install WebKit
         run: npx playwright install --with-deps webkit
       - name: Playwright on WebKit (axe, light and dark)
         run: npm run test:e2e
+        env:
+          E2E_ALERTS: "1"
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

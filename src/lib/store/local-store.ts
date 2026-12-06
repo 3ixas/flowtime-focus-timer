@@ -1,6 +1,7 @@
 // The local store: IndexedDB through `idb`, this device's source of truth.
-// Sessions and tags are kept by id; settings are one record. Later slices add
-// the outbox, the sync cursor and per-device state as further object stores.
+// Sessions and tags are kept by id; settings are one record; `device` holds
+// what stays with this device (Alerts). Later slices add the outbox and the
+// sync cursor as further object stores.
 
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import {
@@ -17,15 +18,17 @@ import {
   type Settings,
 } from "@/lib/session/engine";
 import type { Tag } from "@/lib/session/tags";
+import type { AlertsDevice } from "@/lib/alerts/device";
 
 const DB_NAME = "flowtime";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const SETTINGS_KEY = "settings";
 
 export interface FlowtimeDB extends DBSchema {
   sessions: { key: string; value: Session };
   settings: { key: string; value: Settings };
   tags: { key: string; value: Tag };
+  device: { key: "alerts"; value: AlertsDevice };
 }
 
 export interface LocalStore {
@@ -53,7 +56,7 @@ export interface LocalStore {
   edit(basis: Session | null, write: Session): Promise<Landed>;
   loadSettings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<void>;
-  /** The database, for the tags (`tag-store.ts`), which load with History. */
+  /** The database, for what loads later: the tags (`tag-store.ts`) and Alerts. */
   database?(): Promise<IDBPDatabase<FlowtimeDB>>;
 }
 
@@ -68,6 +71,7 @@ export function openLocalStore(): LocalStore {
           database.createObjectStore("settings");
         }
         if (from < 2) database.createObjectStore("tags", { keyPath: "id" });
+        if (from < 3) database.createObjectStore("device");
       },
       // Another window needs a newer version: step aside so its upgrade can run.
       blocking() {

@@ -1,0 +1,234 @@
+// The Break-end Alert pipeline end to end, as the route handlers drive it:
+// schedule, sleep until the Break end, check it is still current, send to
+// every subscription, record. The workflow runs in-process; Supabase is the
+// local one; the push service is fake.
+import { randomUUID } from "node:crypto";
+import { waitForSleep } from "@workflow/vitest";
+import { getRun } from "workflow/api";
+import { getWorld } from "workflow/runtime";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { breakEndPush } from "@/lib/alerts/push";
+import { cancelBreakEnd, parseSubscription, registerSubscription, scheduleBreakEnd } from "@/server/alerts/schedule";
+import { startFakePush } from "./fake-push";
+import { anonymousPerson, asAdmin, asPersonClient, localSupabase } from "./local-supabase";
+
+const APP = "https://flowtime.test/";
+const MIN = 60_000;
+
+let push: Awaited<ReturnType<typeof startFakePush>>;
+
+beforeAll(async () => {
+  localSupabase();
+  push = await startFakePush();
+});
+
+afterAll(async () => {
+  await push?.close();
+});
+
+/** A person with Alerts on: an anonymous identity holding these subscriptions. */
+async function personWith(...kinds: ("ok" | "gone")[]) {
+  const person = await anonymousPerson();
+  const subscriptions = kinds.map((kind) => push.subscription(kind));
+  for (const subscription of subscriptions) {
+    expect(await registerSubscription(person.token, subscription)).toEqual({ ok: true });
+  }
+  return { ...person, subscriptions };
+}
+
+async function schedule(token: string, sessionId = randomUUID(), at = new Date(Date.now() + 10 * MIN).toISOString()) {
+  const result = await scheduleBreakEnd(token, { sessionId, at, endsAt: "14:32" }, APP);
+  if (!("alertId" in result)) throw new Error(`Not scheduled: ${result.failure}`);
+  return { sessionId, at, alertId: result.alertId };
+}
+
+async function alertRow(alertId: string) {
+  const { data, error } = await asAdmin().from("alerts").select("*").eq("id", alertId).single();
+  if (error) throw error;
+  return data;
+}
+
+/** The scheduled run, once it is asleep until the Break end. */
+async function sleepingRun(alertId: string) {
+  const { run_id } = await alertRow(alertId);
+  expect(run_id).toMatch(/^wrun_/);
+  const run = getRun(run_id);
+  const sleepId = await waitForSleep(run);
+  return { run, sleepId };
+}
+
+/** The Break end arrives: the run wakes and finishes. */
+async function breakEnds(alertId: string) {
+  const { run, sleepId } = await sleepingRun(alertId);
+  await run.wakeUp({ correlationIds: [sleepId] });
+  return { run, outcome: await run.returnValue };
+}
+
+const sentTo = (endpoint: string) => push.requests.filter((request) => endpoint.endsWith(request.path));
+
+describe("Break-end Alert pipeline", () => {
+  it("sleeps until the planned Break end, then sends to every subscription and records it", async () => {
+    const person = await personWith("ok", "ok");
+    const { alertId, at } = await schedule(person.token);
+
+    const { run, sleepId } = await sleepingRun(alertId);
+    const world = await getWorld();
+    const { data: waits } = await world.events.listByCorrelationId({ runId: run.runId, correlationId: sleepId });
+    const created = waits.find((event) => event.eventType === "wait_created") as { eventData?: { resumeAt?: unknown } };
+    expect(new Date(created.eventData!.resumeAt as string).toISOString()).toBe(at);
+
+    await run.wakeUp({ correlationIds: [sleepId] });
+    expect(await run.returnValue).toBe("sent");
+
+    for (const subscription of person.subscriptions) {
+      const [request] = sentTo(subscription.endpoint);
+      expect(request.headers.ttl).toBe("1800");
+      expect(request.headers.urgency).toBe("high");
+      expect(request.headers.authorization).toMatch(/^vapid t=/);
+      expect(request.message).toEqual(breakEndPush("14:32", APP));
+    }
+
+    const row = await alertRow(alertId);
+    expect(row.status).toBe("sent");
+    expect(Date.parse(row.target_at)).toBe(Date.parse(at));
+    expect(Date.parse(row.sent_at)).toBeGreaterThan(Date.parse(row.created_at));
+    expect(row.results.map((result: { status: number }) => result.status)).toEqual([201, 201]);
+  });
+
+  it("asking again for the same Break keeps the one Alert", async () => {
+    const person = await personWith("ok");
+    const first = await schedule(person.token);
+    const again = await scheduleBreakEnd(person.token, { ...first, endsAt: "14:32" }, APP);
+    expect(again).toEqual({ alertId: first.alertId });
+    const { data } = await asAdmin().from("alerts").select("id").eq("user_id", person.id);
+    expect(data).toHaveLength(1);
+  });
+
+  it("ending the Break early cancels the run and sends nothing", async () => {
+    const person = await personWith("ok");
+    const { alertId, sessionId } = await schedule(person.token);
+    const { run } = await sleepingRun(alertId);
+
+    expect(await cancelBreakEnd(person.token, sessionId)).toEqual({ ok: true });
+
+    expect(await run.status).toBe("cancelled");
+    expect((await alertRow(alertId)).status).toBe("cancelled");
+    expect(sentTo(person.subscriptions[0].endpoint)).toHaveLength(0);
+  });
+
+  it("checks the Alert is still current: a cancelled row sends nothing even if its run wakes", async () => {
+    const person = await personWith("ok");
+    const { alertId } = await schedule(person.token);
+    await sleepingRun(alertId);
+    // Another device ended the Break; its run cancel didn't get through.
+    const { error } = await asPersonClient(person.token).from("alerts").update({ status: "cancelled" }).eq("id", alertId);
+    expect(error).toBeNull();
+
+    const { outcome } = await breakEnds(alertId);
+
+    expect(outcome).toBe("cancelled");
+    expect(sentTo(person.subscriptions[0].endpoint)).toHaveLength(0);
+    expect((await alertRow(alertId)).status).toBe("cancelled");
+  });
+
+  it("a new Break replaces the pending Alert: one per person", async () => {
+    const person = await personWith("ok");
+    const first = await schedule(person.token);
+    const { run: firstRun } = await sleepingRun(first.alertId);
+    const second = await schedule(person.token);
+
+    expect(await firstRun.status).toBe("cancelled");
+    expect((await alertRow(first.alertId)).status).toBe("cancelled");
+    const { data } = await asAdmin().from("alerts").select("id").eq("user_id", person.id).eq("status", "scheduled");
+    expect(data).toEqual([{ id: second.alertId }]);
+  });
+
+  it("a 410 marks the subscription dead and records a failed send", async () => {
+    const person = await personWith("gone");
+    const { alertId } = await schedule(person.token);
+
+    const { outcome } = await breakEnds(alertId);
+
+    expect(outcome).toBe("failed");
+    const row = await alertRow(alertId);
+    expect(row.status).toBe("failed");
+    expect(row.results).toEqual([{ subscription: expect.any(String), status: 410 }]);
+    const { data: subscriptions } = await asAdmin().from("push_subscriptions").select("dead_at").eq("user_id", person.id);
+    expect(subscriptions?.[0].dead_at).not.toBeNull();
+    // With no live subscription left, the next Break can't be scheduled.
+    const next = await scheduleBreakEnd(
+      person.token,
+      { sessionId: randomUUID(), at: new Date(Date.now() + 5 * MIN).toISOString(), endsAt: "14:37" },
+      APP,
+    );
+    expect(next).toEqual({ failure: "noSubscription" });
+  });
+
+  it("sends anyway when Supabase can't be reached at the check", async () => {
+    const person = await personWith("ok");
+    const { alertId } = await schedule(person.token);
+    const { run, sleepId } = await sleepingRun(alertId);
+
+    const url = process.env.SUPABASE_URL;
+    process.env.SUPABASE_URL = "http://127.0.0.1:9";
+    try {
+      await run.wakeUp({ correlationIds: [sleepId] });
+      expect(await run.returnValue).toBe("sent");
+    } finally {
+      process.env.SUPABASE_URL = url;
+    }
+    const [request] = sentTo(person.subscriptions[0].endpoint);
+    expect(request.message).toEqual(breakEndPush("14:32", APP));
+  });
+
+  it("sends only to push services: other hosts are refused, and skipped if written straight to the table", async () => {
+    const person = await personWith("ok");
+    const elsewhere = { endpoint: "https://169.254.169.254/latest/meta-data", keys: person.subscriptions[0].keys };
+    // The subscription route parses with this, and answers 400.
+    expect(parseSubscription(elsewhere)).toBeNull();
+    // Row-level security lets a person write their own row; the send checks again.
+    const { error } = await asPersonClient(person.token)
+      .from("push_subscriptions")
+      .insert({ endpoint: elsewhere.endpoint, p256dh: elsewhere.keys.p256dh, auth: elsewhere.keys.auth });
+    expect(error).toBeNull();
+    const { alertId } = await schedule(person.token);
+
+    const { outcome } = await breakEnds(alertId);
+
+    expect(outcome).toBe("sent");
+    const results = (await alertRow(alertId)).results as { status: number }[];
+    expect(results.map(({ status }) => status).sort()).toEqual([0, 201]);
+  });
+
+  it("refuses a request without a valid access token", async () => {
+    const result = await scheduleBreakEnd(
+      "not-a-token",
+      { sessionId: randomUUID(), at: new Date(Date.now() + MIN).toISOString(), endsAt: "14:01" },
+      APP,
+    );
+    expect(result).toEqual({ failure: "unauthorized" });
+  });
+
+  it("counts the Workflow events one sent Alert uses", async () => {
+    const person = await personWith("ok");
+    const { alertId } = await schedule(person.token);
+    const { run } = await breakEnds(alertId);
+    const world = await getWorld();
+    const { data: events } = await world.events.list({ runId: run.runId, resolveData: "none" });
+    const types = events.map((event) => event.eventType);
+    console.info(`Workflow events for one sent Break-end Alert: ${events.length}`, types.join(", "));
+    // The spec's monthly ceiling rests on this number (#38, #48): a change
+    // here changes it.
+    expect(types).toEqual([
+      "run_created",
+      "run_started",
+      "wait_created",
+      "wait_completed",
+      "step_started",
+      "step_completed",
+      "step_started",
+      "step_completed",
+      "run_completed",
+    ]);
+  });
+});
