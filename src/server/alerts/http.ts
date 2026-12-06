@@ -2,7 +2,13 @@
 // status code and JSON out. Nothing here is cached.
 import type { Failure } from "./schedule";
 
-const STATUS: Record<Failure, number> = { unauthorized: 401, invalid: 400, noSubscription: 409, unavailable: 503 };
+const STATUS: Record<Failure, number> = {
+  unauthorized: 401,
+  invalid: 400,
+  noSubscription: 409,
+  limited: 429,
+  unavailable: 503,
+};
 
 /** The bearer token, or null. */
 export function accessToken(request: Request): string | null {

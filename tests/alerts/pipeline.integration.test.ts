@@ -231,6 +231,24 @@ describe("Break-end Alert pipeline", () => {
     expect(await registerSubscription("not-a-token", push.subscription("ok"))).toEqual({ failure: "unauthorized" });
   });
 
+  it("replaces a scheduled Alert left without a run, rather than trusting it", async () => {
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const at = new Date(Date.now() + 10 * MIN).toISOString();
+    // A request that died between saving its Alert and starting the run.
+    const { data: orphan } = await asAdmin()
+      .from("alerts")
+      .insert({ user_id: person.id, kind: "breakEnd", session_id: sessionId, target_at: at })
+      .select("id")
+      .single();
+
+    const { alertId } = await schedule(person.token, sessionId, at);
+
+    expect(alertId).not.toBe(orphan!.id);
+    expect((await alertRow(orphan!.id)).status).toBe("cancelled");
+    expect((await alertRow(alertId)).run_id).toMatch(/^wrun_/);
+  });
+
   it("refuses a request without a valid access token", async () => {
     const result = await scheduleBreakEnd(
       "not-a-token",

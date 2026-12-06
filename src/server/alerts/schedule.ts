@@ -9,7 +9,7 @@ import { breakEndAlert } from "@/workflows/break-end-alert";
 import { asPerson, asService, type Db } from "./supabase";
 import { allowedPushEndpoint, MOST_SUBSCRIPTIONS } from "./push-endpoint";
 
-export type Failure = "unauthorized" | "invalid" | "noSubscription" | "unavailable";
+export type Failure = "unauthorized" | "invalid" | "noSubscription" | "limited" | "unavailable";
 type Result<T> = T | { failure: Failure };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -17,6 +17,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CLOCK = /^\d{1,2}[:.]\d{2}(\s?[AaPp]\.?[Mm]\.?)?$/;
 /** A Break is at most a third of a Focus; anything planned further ahead isn't one. */
 const LONGEST_BREAK_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+/** Breaks a person can schedule in an hour: far more than anyone takes, few enough to protect the month's Workflow events. */
+export const SCHEDULES_PER_HOUR = 20;
 
 /** A Supabase error that means the access token is missing, expired or not ours. */
 function isAuthError(error: { code?: string; message?: string } | null): boolean {
@@ -46,7 +49,7 @@ export function parseSubscription(body: unknown): SubscriptionRequest | null {
 async function personOf(token: string): Promise<Result<{ id: string }>> {
   const { data, error } = await asService().auth.getUser(token);
   if (data.user) return { id: data.user.id };
-  if (error?.status && error.status >= 400 && error.status < 500) return { failure: "unauthorized" };
+  if (error?.status === 401 || error?.status === 403) return { failure: "unauthorized" };
   console.error("Couldn't check the access token", error);
   return { failure: "unavailable" };
 }
@@ -89,18 +92,22 @@ export async function registerSubscription(token: string, request: SubscriptionR
       .neq("user_id", person.id),
     db
       .from("push_subscriptions")
-      .select("id")
+      .select("id, created_at")
       .eq("user_id", person.id)
       .is("dead_at", null)
       .order("created_at", { ascending: false }),
   ]);
   if (moved.error) console.error("Couldn't clear the subscription's older identities", moved.error);
-  const retired = (live.data ?? []).slice(MOST_SUBSCRIPTIONS).map(({ id }) => id);
-  if (retired.length) {
+  if (live.error) console.error("Couldn't count the live subscriptions", live.error);
+  const kept = live.data ?? [];
+  if (kept.length > MOST_SUBSCRIPTIONS) {
+    // Only rows still older than the newest kept ones: one registered again
+    // meanwhile has a fresh time and stays.
     const { error: unretired } = await db
       .from("push_subscriptions")
       .update({ dead_at: new Date().toISOString() })
-      .in("id", retired);
+      .in("id", kept.slice(MOST_SUBSCRIPTIONS).map(({ id }) => id))
+      .lt("created_at", kept[MOST_SUBSCRIPTIONS - 1].created_at);
     if (unretired) console.error("Couldn't retire the oldest subscriptions", unretired);
   }
   return { ok: true };
@@ -182,14 +189,27 @@ async function scheduleOnce(
   const db = asPerson(token);
   const { data: pending, error } = await db
     .from("alerts")
-    .select("id, session_id, target_at")
+    .select("id, session_id, target_at, run_id")
     .eq("kind", "breakEnd")
     .eq("status", "scheduled");
   if (error) return failed(error, "Couldn't read the scheduled Alerts");
+  // The same Break, with a run: already scheduled. One without a run is
+  // starting elsewhere, or its start failed: replace it, and a run that does
+  // start for it is cancelled once it is recorded.
   const same = pending.find(
-    (alert) => alert.session_id === request.sessionId && Date.parse(alert.target_at) === Date.parse(request.at),
+    (alert) =>
+      alert.session_id === request.sessionId && Date.parse(alert.target_at) === Date.parse(request.at) && alert.run_id,
   );
   if (same) return { alertId: same.id };
+
+  // Each request can start a run, and runs count against the month's
+  // Workflow events: a person schedules at most SCHEDULES_PER_HOUR.
+  const { count, error: uncounted } = await db
+    .from("alerts")
+    .select("id", { count: "exact", head: true })
+    .gte("created_at", new Date(Date.now() - HOUR_MS).toISOString());
+  if (uncounted) return failed(uncounted, "Couldn't count the recent Alerts");
+  if ((count ?? 0) >= SCHEDULES_PER_HOUR) return { failure: "limited" };
 
   const replaced = await cancelWhere(db, () => true);
   if (replaced) return failed(replaced, "Couldn't cancel the earlier Alert");
@@ -220,7 +240,8 @@ async function scheduleOnce(
     runId = run.runId;
   } catch (reason) {
     console.error("Couldn't start the Alert run", reason);
-    await db.from("alerts").update({ status: "cancelled" }).eq("id", alert.id);
+    const { error: uncancelled } = await asService().from("alerts").update({ status: "cancelled" }).eq("id", alert.id);
+    if (uncancelled) console.error("Couldn't cancel the Alert whose run didn't start", alert.id, uncancelled);
     return { failure: "unavailable" };
   }
   // The server records the run, as only it may: the run is what a cancel stops.

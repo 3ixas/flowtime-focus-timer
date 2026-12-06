@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { POST as breakEnd } from "@/app/api/alerts/break-end/route";
 import { POST as cancel } from "@/app/api/alerts/cancel/route";
 import { POST as subscription } from "@/app/api/alerts/subscription/route";
+import { SCHEDULES_PER_HOUR } from "@/server/alerts/schedule";
 import { startFakePush } from "./fake-push";
 import { anonymousPerson, asAdmin, localSupabase } from "./local-supabase";
 
@@ -72,6 +73,20 @@ describe("POST /api/alerts/break-end and /api/alerts/cancel", () => {
 
     const { data } = await asAdmin().from("alerts").select("status").eq("id", alertId).single();
     expect(data!.status).toBe("cancelled");
+  });
+
+  it("429 once a person has scheduled SCHEDULES_PER_HOUR in the last hour", async () => {
+    const person = await anonymousPerson();
+    await call(subscription, "/api/alerts/subscription", push.subscription("ok"), person.token);
+    const earlier = Array.from({ length: SCHEDULES_PER_HOUR }, () => ({
+      user_id: person.id,
+      kind: "breakEnd",
+      session_id: randomUUID(),
+      target_at: new Date(Date.now() + 60_000).toISOString(),
+      status: "cancelled",
+    }));
+    expect((await asAdmin().from("alerts").insert(earlier)).error).toBeNull();
+    expect((await call(breakEnd, "/api/alerts/break-end", breakEndBody(), person.token)).status).toBe(429);
   });
 
   it("409 when the person has no live subscription", async () => {
