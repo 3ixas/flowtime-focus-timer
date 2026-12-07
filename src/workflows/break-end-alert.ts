@@ -10,7 +10,7 @@ export interface BreakEndRun {
   /** The `alerts` row: the version token. */
   alertId: string;
   /**
-   * Whose Alert it is: the row is only read as theirs. Absent on runs started
+   * Whose Alert it is: the row is only read and recorded as theirs. Absent on runs started
    * before it was added.
    */
   personId?: string;

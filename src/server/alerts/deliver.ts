@@ -4,7 +4,7 @@
 import { sendNotification, WebPushError } from "web-push";
 import { ALERT_TTL_SECONDS, type DeclarativePush } from "@/lib/alerts/push";
 import { vapid } from "./config";
-import { asService } from "./supabase";
+import { asService, type Db } from "./supabase";
 import { allowedPushEndpoint, MOST_SUBSCRIPTIONS, validPushKeys } from "./push-endpoint";
 
 export interface Subscription {
@@ -122,7 +122,7 @@ export async function deliver(
 
 /** The send's result, on the Alert's row as the person's who scheduled it (any, for runs started without one). */
 function recordSend(
-  db: ReturnType<typeof asService>,
+  db: Db,
   alertId: string,
   personId: string | undefined,
   sent: { status: Outcome; sent_at: string; results: SendResult[] },

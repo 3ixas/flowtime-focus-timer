@@ -71,9 +71,11 @@ describe("parseSubscription", () => {
     expect(parseSubscription({ endpoint, keys: { ...keys, p256dh: keys.p256dh.slice(0, 40) } })).toBeNull();
     expect(parseSubscription({ endpoint, keys: { ...keys, auth: "a".repeat(30) } })).toBeNull();
     expect(parseSubscription({ endpoint, keys: { ...keys, auth: keys.auth.slice(0, 10) } })).toBeNull();
-    // Decodes to 16 bytes all the same: Buffer skips what isn't base64url.
+    // These decode to the same bytes, which pass every other check: Buffer
+    // skips what isn't base64url, and reads standard base64's "+/" too.
+    expect(parseSubscription({ endpoint, keys: { ...keys, p256dh: `${keys.p256dh}!` } })).toBeNull();
     expect(parseSubscription({ endpoint, keys: { ...keys, auth: `${keys.auth}!` } })).toBeNull();
-    expect(parseSubscription({ endpoint, keys: { ...keys, p256dh: `${keys.p256dh.slice(0, 40)}+/${keys.p256dh.slice(42)}` } })).toBeNull();
+    expect(parseSubscription({ endpoint, keys: { ...keys, auth: `${keys.auth.slice(0, 20)}+/` } })).toBeNull();
   });
 });
 
