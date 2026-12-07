@@ -328,16 +328,23 @@ export function createBreakAlerts(open: DeviceStore, flushed: () => Promise<void
           // Each change is followed by a fresh look, since the next may depend
           // on it; a few at most, so two windows can't keep each other going.
           await exclusive(async () => {
+            // A change made since: wait for it to land first.
+            if (again) return;
             for (let steps = 0; steps < 4 && !stopped && (await step()); steps++);
           });
         } while (again && !stopped);
       } catch (error) {
         if (stopped) return;
         console.error("Alert change failed; trying again", error);
-        retry = setTimeout(() => {
-          retry = null;
-          void run();
-        }, ALERT_RETRY_MS);
+        // A change made meanwhile (Back to Focus while the schedule was in
+        // flight) is tried at once; otherwise after a pause.
+        retry = setTimeout(
+          () => {
+            retry = null;
+            void run();
+          },
+          again ? 0 : ALERT_RETRY_MS,
+        );
       } finally {
         running = null;
       }
