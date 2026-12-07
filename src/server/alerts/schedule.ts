@@ -6,7 +6,7 @@ import { getRun, start } from "workflow/api";
 import { breakEndPush } from "@/lib/alerts/push";
 import { breakEndAlert } from "@/workflows/break-end-alert";
 import { asService, type Db } from "./supabase";
-import { allowedPushEndpoint, MOST_SUBSCRIPTIONS } from "./push-endpoint";
+import { allowedPushEndpoint, MOST_SUBSCRIPTIONS, validPushKeys } from "./push-endpoint";
 
 export type Failure = "unauthorized" | "invalid" | "noSubscription" | "limited" | "unavailable" | "spent";
 type Result<T> = T | { failure: Failure };
@@ -39,10 +39,8 @@ export interface SubscriptionRequest {
 }
 
 export function parseSubscription(body: unknown): SubscriptionRequest | null {
-  const { endpoint, keys } = (body ?? {}) as Partial<SubscriptionRequest>;
-  if (!allowedPushEndpoint(endpoint)) return null;
-  if (typeof keys?.p256dh !== "string" || typeof keys.auth !== "string") return null;
-  if (keys.p256dh.length > 256 || keys.auth.length > 64) return null;
+  const { endpoint, keys } = (body ?? {}) as { endpoint?: unknown; keys?: unknown };
+  if (!allowedPushEndpoint(endpoint) || !validPushKeys(keys)) return null;
   return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
 }
 
@@ -208,7 +206,7 @@ async function scheduleOnce(
     (alert) => alert.session_id === request.sessionId && Date.parse(alert.target_at) === Date.parse(request.at),
   );
   if (same?.run_id) return { alertId: same.id };
-  if (same && (await started(db, same.id, Date.parse(same.created_at) + STARTING_MS))) return { alertId: same.id };
+  if (same && (await started(db, personId, same.id, Date.parse(same.created_at) + STARTING_MS))) return { alertId: same.id };
 
   // Whatever happens next, the earlier Alert goes: a refused schedule leaves
   // nothing pending, so the device has nothing left to cancel.
@@ -253,27 +251,32 @@ async function scheduleOnce(
   let runId: string;
   try {
     const run = await start(breakEndAlert, [
-      { alertId: alert.id, at: request.at, push: breakEndPush(request.endsAt, appUrl), subscriptions },
+      { alertId: alert.id, personId, at: request.at, push: breakEndPush(request.endsAt, appUrl), subscriptions },
     ]);
     runId = run.runId;
   } catch (reason) {
     console.error("Couldn't start the Alert run", reason);
-    const { error: uncancelled } = await db.from("alerts").update({ status: "cancelled" }).eq("id", alert.id);
+    const { error: uncancelled } = await db
+      .from("alerts")
+      .update({ status: "cancelled" })
+      .eq("id", alert.id)
+      .eq("user_id", personId);
     if (uncancelled) console.error("Couldn't cancel the Alert whose run didn't start", alert.id, uncancelled);
     return { failure: "unavailable" };
   }
-    const { data: recorded, error: unrecorded } = await db
+  const { data: recorded, error: unrecorded } = await db
     .from("alerts")
     .update({ run_id: runId })
     .eq("id", alert.id)
+    .eq("user_id", personId)
     .select("status")
-    .single();
+    .maybeSingle();
   // Unrecorded, the run still sends only while its row is scheduled: the check stops it.
   if (unrecorded) console.error("Couldn't record the Alert run", alert.id, unrecorded);
-  // Cancelled or replaced while the run was starting: that cancel couldn't see
-  // the run, so stop it here. This request scheduled nothing, so it fails: the
-  // device asks again against its current Sessions.
-  else if (recorded.status !== "scheduled") {
+  // Cancelled or replaced while the run was starting (or gone with its
+  // identity): that cancel couldn't see the run, so stop it here. This request
+  // scheduled nothing, so it fails: the device asks again against its current Sessions.
+  else if (recorded?.status !== "scheduled") {
     await cancelRun(runId);
     return { failure: "unavailable" };
   }
@@ -285,10 +288,15 @@ async function scheduleOnce(
  * its start failed (the row is cancelled), or it never finished (the row is
  * replaced, and a run that does start for it is cancelled once recorded).
  */
-async function started(db: Db, alertId: string, until: number): Promise<boolean> {
+async function started(db: Db, personId: string, alertId: string, until: number): Promise<boolean> {
   for (;;) {
-    const { data, error } = await db.from("alerts").select("status, run_id").eq("id", alertId).single();
-    if (error || data.status !== "scheduled") return false;
+    const { data, error } = await db
+      .from("alerts")
+      .select("status, run_id")
+      .eq("id", alertId)
+      .eq("user_id", personId)
+      .maybeSingle();
+    if (error || data?.status !== "scheduled") return false;
     if (data.run_id) return true;
     if (Date.now() >= until) return false;
     await new Promise((resolve) => setTimeout(resolve, STARTING_POLL_MS));
@@ -311,7 +319,7 @@ export function parseCancel(body: unknown): CancelRequest | null {
 
 /**
  * Cancels the Session's pending Break-end Alert: its Break ended early, or it
- * was deleted or corrected. When the device's Alert isn't on the server yet
+ * was deleted or edited. When the device's Alert isn't on the server yet
  * (its schedule request may still be on the way), its id is recorded as
  * cancelled, so that request can't schedule it after this answers.
  */

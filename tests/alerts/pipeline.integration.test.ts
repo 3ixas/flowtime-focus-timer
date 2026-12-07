@@ -17,7 +17,7 @@ import {
   scheduleBreakEnd,
   SCHEDULES_PER_HOUR,
 } from "@/server/alerts/schedule";
-import { deliver } from "@/server/alerts/deliver";
+import { currentRecipients, deliver } from "@/server/alerts/deliver";
 import { startFakePush, type PushKind } from "./fake-push";
 import { MOST_SUBSCRIPTIONS } from "@/server/alerts/push-endpoint";
 import { anonymousPerson, asAdmin, localSupabase } from "./local-supabase";
@@ -309,6 +309,45 @@ describe("Break-end Alert pipeline", () => {
     expect((await alertRow(alertId)).results).toEqual([{ subscription: refused.id, status: -1 }]);
   });
 
+  it("doesn't try again, or ask the push service, when a subscription's keys can't be used", async () => {
+    const person = await personWith("ok");
+    const { alertId } = await schedule(person.token);
+    const [good] = person.subscriptions;
+    // 65 bytes, but not a point on the curve: the send could never encrypt for it.
+    const unusable = { id: randomUUID(), endpoint: good.endpoint, p256dh: "B".repeat(87), auth: good.keys.auth };
+
+    const result = await deliver(alertId, breakEndPush("14:32", APP), [unusable], { lastAttempt: false });
+
+    expect(result).toMatchObject({ outcome: "failed", retry: false });
+    expect(sentTo(good.endpoint)).toHaveLength(0);
+    expect((await alertRow(alertId)).results).toEqual([{ subscription: unusable.id, status: -1 }]);
+  });
+
+  it("a run reads its Alert only as the person's who scheduled it", async () => {
+    const person = await personWith("ok");
+    const other = await personWith("ok");
+    const { alertId, sessionId, at } = await schedule(person.token);
+    const { run, sleepId } = await sleepingRun(alertId);
+
+    // The identity is deleted (its Alert goes with it) and a row for someone
+    // else turns up under the same id: the sleeping run sends nothing.
+    expect((await asAdmin().auth.admin.deleteUser(person.id)).error).toBeNull();
+    const { error } = await asAdmin()
+      .from("alerts")
+      .insert({ id: alertId, user_id: other.id, kind: "breakEnd", session_id: sessionId, target_at: at });
+    expect(error).toBeNull();
+    await run.wakeUp({ correlationIds: [sleepId] });
+
+    expect(await run.returnValue).toBe("cancelled");
+    expect(sentTo(other.subscriptions[0].endpoint)).toHaveLength(0);
+    // Nor is its result written over the other person's row.
+    await deliver(alertId, breakEndPush("14:32", APP), [], { personId: person.id });
+    expect(await alertRow(alertId)).toMatchObject({ status: "scheduled", results: null });
+    // A run started before it carried the person reads the row by id, as before.
+    const recipients = await currentRecipients(alertId, undefined, []);
+    expect(recipients?.map(({ endpoint }) => endpoint)).toEqual([other.subscriptions[0].endpoint]);
+  });
+
   it("a Break ended after a failed send gets no Alert from the next attempt", async () => {
     const person = await personWith("busy");
     const { alertId, sessionId } = await schedule(person.token);
@@ -542,7 +581,7 @@ describe("Break-end Alert pipeline", () => {
   for (const [why, ended] of [
     ["Back to Focus", { breakEnd: 3 * MIN, endedAt: 3 * MIN }],
     ["a delete", { deletedAt: 1 * MIN, endedAt: 1 * MIN }],
-    ["a Correction to an earlier end", { breakEnd: 4 * MIN, endedAt: 4 * MIN }],
+    ["an edit to an earlier end", { breakEnd: 4 * MIN, endedAt: 4 * MIN }],
   ] as const) {
     it(`cancels through to no push after ${why}`, async () => {
       const person = await personWith("ok");
