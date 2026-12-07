@@ -11,7 +11,8 @@ import { alertChange, wantedAlert } from "@/lib/alerts/plan";
 import type { Session } from "@/lib/session/engine";
 import { breakEndPush } from "@/lib/alerts/push";
 import { cancelBreakEnd, parseSubscription, registerSubscription, scheduleBreakEnd } from "@/server/alerts/schedule";
-import { startFakePush } from "./fake-push";
+import { deliver } from "@/server/alerts/deliver";
+import { startFakePush, type PushKind } from "./fake-push";
 import { MOST_SUBSCRIPTIONS } from "@/server/alerts/push-endpoint";
 import { anonymousPerson, asAdmin, localSupabase } from "./local-supabase";
 
@@ -30,7 +31,7 @@ afterAll(async () => {
 });
 
 /** A person with Alerts on: an anonymous identity holding these subscriptions. */
-async function personWith(...kinds: ("ok" | "gone")[]) {
+async function personWith(...kinds: PushKind[]) {
   const person = await anonymousPerson();
   const subscriptions = kinds.map((kind) => push.subscription(kind));
   for (const subscription of subscriptions) {
@@ -112,7 +113,7 @@ describe("Break-end Alert pipeline", () => {
     const { alertId, sessionId } = await schedule(person.token);
     const { run } = await sleepingRun(alertId);
 
-    expect(await cancelBreakEnd(person.token, sessionId)).toEqual({ ok: true });
+    expect(await cancelBreakEnd(person.token, { sessionId })).toEqual({ ok: true });
 
     expect(await run.status).toBe("cancelled");
     expect((await alertRow(alertId)).status).toBe("cancelled");
@@ -167,6 +168,80 @@ describe("Break-end Alert pipeline", () => {
     expect(next).toEqual({ failure: "noSubscription" });
   });
 
+  it("tries again when no push service took the Alert and one may yet", { timeout: 60_000 }, async () => {
+    const person = await personWith("busy");
+    const { alertId } = await schedule(person.token);
+
+    // The first send gets 503: the step waits 20 s and checks and sends again.
+    const { outcome } = await breakEnds(alertId);
+
+    expect(outcome).toBe("sent");
+    expect(sentTo(person.subscriptions[0].endpoint)).toHaveLength(2);
+    const row = await alertRow(alertId);
+    expect(row.status).toBe("sent");
+    expect(row.results).toEqual([{ subscription: expect.any(String), status: 201 }]);
+  });
+
+  it("leaves the Alert scheduled for another attempt, and records the failure on the last", async () => {
+    const person = await personWith("down", "gone");
+    const { alertId } = await schedule(person.token);
+    const { data: recipients } = await asAdmin()
+      .from("push_subscriptions")
+      .select("id, endpoint, p256dh, auth")
+      .eq("user_id", person.id);
+    const message = breakEndPush("14:32", APP);
+
+    const early = await deliver(alertId, message, recipients!, { lastAttempt: false });
+    expect(early).toMatchObject({ outcome: "failed", retry: true });
+    expect((await alertRow(alertId)).status).toBe("scheduled");
+    // A push service that dropped its subscription is marked at once all the same.
+    const { data: dead } = await asAdmin().from("push_subscriptions").select("endpoint").eq("user_id", person.id).not("dead_at", "is", null);
+    expect(dead!.map(({ endpoint }) => endpoint)).toEqual([person.subscriptions[1].endpoint]);
+
+    const last = await deliver(alertId, message, recipients!, { lastAttempt: true });
+    expect(last).toMatchObject({ outcome: "failed", retry: false });
+    const row = await alertRow(alertId);
+    expect(row.status).toBe("failed");
+    expect(row.results.map(({ status }: { status: number }) => status).sort()).toEqual([410, 503]);
+  });
+
+  it("a cancel that gets there before its schedule stops it, and a later Alert for the Break still schedules", async () => {
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const alertId = randomUUID();
+    const at = new Date(Date.now() + 10 * MIN).toISOString();
+    const earlier = await schedule(person.token);
+
+    // The schedule's answer was lost and the Break ended: the cancel names its Alert.
+    expect(await cancelBreakEnd(person.token, { sessionId, alertId })).toEqual({ ok: true });
+    // The schedule request, still on its way, arrives after.
+    expect(await scheduleBreakEnd(person.token, { alertId, sessionId, at, endsAt: "14:32" }, APP)).toEqual({
+      failure: "unavailable",
+    });
+
+    const { data: rows } = await asAdmin().from("alerts").select("id, status, run_id").eq("user_id", person.id);
+    expect(rows!.find(({ id }) => id === alertId)).toMatchObject({ status: "cancelled", run_id: null });
+    // Nothing else was replaced by the refused schedule.
+    expect((await alertRow(earlier.alertId)).status).toBe("scheduled");
+    // Undone, the Break runs again and its new Alert schedules.
+    const again = await scheduleBreakEnd(person.token, { alertId: randomUUID(), sessionId, at, endsAt: "14:32" }, APP);
+    expect(again).toEqual({ alertId: expect.any(String) });
+  });
+
+  it("a cancel naming an Alert whose schedule got there first cancels it", async () => {
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const alertId = randomUUID();
+    const at = new Date(Date.now() + 10 * MIN).toISOString();
+    expect(await scheduleBreakEnd(person.token, { alertId, sessionId, at, endsAt: "14:32" }, APP)).toEqual({ alertId });
+
+    expect(await cancelBreakEnd(person.token, { sessionId, alertId })).toEqual({ ok: true });
+
+    expect((await alertRow(alertId)).status).toBe("cancelled");
+    const { data: rows } = await asAdmin().from("alerts").select("id").eq("user_id", person.id);
+    expect(rows).toHaveLength(1);
+  });
+
   it("sends anyway when Supabase can't be reached at the check", async () => {
     const person = await personWith("ok");
     const { alertId } = await schedule(person.token);
@@ -200,7 +275,7 @@ describe("Break-end Alert pipeline", () => {
 
     expect(outcome).toBe("sent");
     const results = (await alertRow(alertId)).results as { status: number }[];
-    expect(results.map(({ status }) => status).sort()).toEqual([0, 201]);
+    expect(results.map(({ status }) => status).sort()).toEqual([-1, 201]);
   });
 
   it("keeps at most 10 live subscriptions a person, retiring the oldest", async () => {
@@ -312,7 +387,7 @@ describe("Break-end Alert pipeline", () => {
       if (tries > 2000) throw new Error(`No Alert was saved: ${JSON.stringify(await scheduling)}`);
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    expect(await cancelBreakEnd(person.token, sessionId)).toEqual({ ok: true });
+    expect(await cancelBreakEnd(person.token, { sessionId })).toEqual({ ok: true });
     const result = await scheduling;
 
     const { data: rows } = await asAdmin().from("alerts").select("status, run_id").eq("user_id", person.id);
@@ -369,7 +444,7 @@ describe("Break-end Alert pipeline", () => {
       const changed: Session = { ...running, ...Object.fromEntries(Object.entries(ended).map(([key, offset]) => [key, iso(offset)])) };
       const change = alertChange([changed], asked, start + 5 * MIN);
       expect(change).toEqual({ cancel: asked });
-      expect(await cancelBreakEnd(person.token, asked.sessionId)).toEqual({ ok: true });
+      expect(await cancelBreakEnd(person.token, { sessionId: asked.sessionId })).toEqual({ ok: true });
 
       expect(await run.status).toBe("cancelled");
       await run.wakeUp({ correlationIds: [sleepId] }).catch(() => undefined);

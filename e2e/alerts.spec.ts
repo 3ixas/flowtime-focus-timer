@@ -265,7 +265,8 @@ test("starting a Break schedules its Alert, and Back to Focus cancels it", async
   await tap(page, "Start break");
   await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
   const [scheduled] = posted(seen, "/api/alerts/break-end");
-  const { sessionId, at, endsAt } = scheduled.postDataJSON();
+  const { alertId, sessionId, at, endsAt } = scheduled.postDataJSON();
+  expect(alertId).toMatch(/^[0-9a-f-]{36}$/);
   // Just over 50 min of Focus at 1/5: a Break of 10 min rounded up to the
   // minute, planned to end about an hour after the start.
   expect(Date.parse(at) - started).toBeGreaterThanOrEqual(HOUR);
@@ -278,7 +279,8 @@ test("starting a Break schedules its Alert, and Back to Focus cancels it", async
   await page.clock.runFor(3 * MINUTE);
   await tap(page, "Back to Focus");
   await expect.poll(() => posted(seen, "/api/alerts/cancel").length).toBe(1);
-  expect(posted(seen, "/api/alerts/cancel")[0].postDataJSON()).toEqual({ sessionId });
+  // It names the Alert, so it stops one whose schedule reaches the server after it.
+  expect(posted(seen, "/api/alerts/cancel")[0].postDataJSON()).toEqual({ sessionId, alertId });
 });
 
 test("Back to Focus cancels the Alert even when the answer to scheduling it was lost", async ({ page }) => {
@@ -293,11 +295,12 @@ test("Back to Focus cancels the Alert even when the answer to scheduling it was 
   await tap(page, "Take a break");
   await tap(page, "Start break");
   await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
-  const { sessionId } = posted(seen, "/api/alerts/break-end")[0].postDataJSON();
+  const { alertId, sessionId } = posted(seen, "/api/alerts/break-end")[0].postDataJSON();
 
   await tap(page, "Back to Focus");
   await expect.poll(() => posted(seen, "/api/alerts/cancel").length).toBe(1);
-  expect(posted(seen, "/api/alerts/cancel")[0].postDataJSON()).toEqual({ sessionId });
+  // It names the Alert, so it stops one whose schedule reaches the server after it.
+  expect(posted(seen, "/api/alerts/cancel")[0].postDataJSON()).toEqual({ sessionId, alertId });
 });
 
 test("a schedule that fails is tried again while the Break runs", async ({ page }) => {
@@ -316,6 +319,7 @@ test("a schedule that fails is tried again while the Break runs", async ({ page 
   await page.clock.runFor(16 * SECOND);
   await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(2);
   const [first, second] = posted(seen, "/api/alerts/break-end").map((request) => request.postDataJSON());
+  // The same Alert, id included.
   expect(second).toEqual(first);
 });
 

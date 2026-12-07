@@ -6,6 +6,8 @@ import { currentSession, type Session } from "@/lib/session/engine";
 
 /** The Break-end Alert this device asked the server for. */
 export interface PendingAlert {
+  /** The device's id for it, sent with the schedule and the cancel. */
+  id?: string;
   sessionId: string;
   /** The planned Break end, ISO, as stored on the Session. */
   at: string;

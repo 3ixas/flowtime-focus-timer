@@ -274,17 +274,28 @@ export function createBreakAlerts(open: DeviceStore, flushed: () => Promise<void
       return true;
     }
     if ("cancel" in change) {
-      const response = await request(open, "/api/alerts/cancel", { sessionId: change.cancel.sessionId });
+      const { sessionId, id: alertId } = change.cancel;
+      const response = await request(open, "/api/alerts/cancel", { sessionId, alertId });
       if (!response.ok) throw new Error(`Couldn't cancel the Alert: ${response.status}`);
       await setPending(change.cancel, null);
       return true;
     }
     // Recorded before it is sent: if the answer is lost, the Alert may be on
     // the server, and ending the Break early must still cancel it.
+    // Asked again, it keeps its id: a cancel names that one Alert, whichever
+    // request reached the server.
     const { sessionId, at } = change.schedule;
-    const asked = { sessionId, at, unconfirmed: true };
-    if (!(await setPending(device.pending, asked))) return true;
-    const response = await request(open, "/api/alerts/break-end", { sessionId, at, endsAt: clockTime(Date.parse(at)) });
+    const earlier = device.pending;
+    const same = earlier?.unconfirmed && earlier.sessionId === sessionId && earlier.at === at;
+    const id = (same && earlier.id) || crypto.randomUUID();
+    const asked = { id, sessionId, at, unconfirmed: true };
+    if (!(await setPending(earlier, asked))) return true;
+    const response = await request(open, "/api/alerts/break-end", {
+      alertId: id,
+      sessionId,
+      at,
+      endsAt: clockTime(Date.parse(at)),
+    });
     // Refused, the server has none pending: it drops the earlier one first.
     // 409: no subscription left on the server. Alerts stopped working: that
     // line and its repair come with Alert health.
@@ -295,7 +306,7 @@ export function createBreakAlerts(open: DeviceStore, flushed: () => Promise<void
       return false;
     }
     if (!response.ok) throw new Error(`Couldn't schedule the Alert: ${response.status}`);
-    await setPending(asked, { sessionId, at });
+    await setPending(asked, { id, sessionId, at });
     return true;
   }
 
