@@ -65,6 +65,7 @@ describe("parseCancel", () => {
     expect(parseCancel({ sessionId: ID, alertId: ALERT })).toEqual({ sessionId: ID, alertId: ALERT });
     expect(parseCancel({ sessionId: ID, alertId: ALERT.toUpperCase() })).toEqual({ sessionId: ID, alertId: ALERT });
     expect(parseCancel({ sessionId: ALERT.toUpperCase() })).toEqual({ sessionId: ALERT });
+    expect(parseCancel({ sessionId: ALERT.toUpperCase(), alertId: ALERT.toUpperCase() })).toEqual({ sessionId: ALERT, alertId: ALERT });
     expect(parseCancel({ sessionId: ID, alertId: "x" })).toBeNull();
     expect(parseCancel({ sessionId: ID, alertId: null })).toBeNull();
   });

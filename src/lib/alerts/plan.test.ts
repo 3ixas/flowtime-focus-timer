@@ -103,12 +103,30 @@ describe("alertChange", () => {
     expect(alertChange([corrected], pending, T0 + 6 * MIN)).toEqual({ cancel: pending });
   });
 
-  it("forgets the Alert once its Break has run out, without cancelling it", () => {
+  it("keeps a ran-out Break's Alert, uncancelled, until it can no longer be sent", () => {
+    const at = Date.parse(pending.at);
     const ranOut = session({ breakEnd: running.breakPlannedEnd });
-    expect(alertChange([ranOut], pending, T0 + 10 * MIN)).toEqual({ forget: pending });
-    expect(alertChange([running], pending, T0 + 10 * MIN)).toEqual({ forget: pending });
     const closed = session({ breakEnd: running.breakPlannedEnd, endedAt: iso(T0 + 11 * MIN) });
-    expect(alertChange([closed], pending, T0 + 11 * MIN)).toEqual({ forget: pending });
+    for (const ended of [ranOut, running, closed]) {
+      expect(alertChange([ended], pending, at)).toBeNull();
+      expect(alertChange([ended], pending, at + SENDING_MS - 1)).toBeNull();
+      expect(alertChange([ended], pending, at + SENDING_MS)).toEqual({ forget: pending });
+    }
+  });
+
+  it("cancels a ran-out Break's Alert when its Session is deleted or corrected while it can still be sent", () => {
+    const at = Date.parse(pending.at);
+    const deleted = session({ breakEnd: running.breakPlannedEnd, endedAt: iso(at + MIN), deletedAt: iso(at + 2 * MIN) });
+    expect(alertChange([deleted], pending, at + 2 * MIN)).toEqual({ cancel: pending });
+    const corrected = session({ breakPlannedEnd: iso(at - MIN), breakEnd: iso(at - MIN), endedAt: iso(at + MIN) });
+    expect(alertChange([corrected], pending, at + 2 * MIN)).toEqual({ cancel: pending });
+  });
+
+  it("forgets a ran-out Break's Alert at once when a new Break's Alert replaces it", () => {
+    const at = Date.parse(pending.at);
+    const ranOut = session({ breakEnd: running.breakPlannedEnd, endedAt: iso(at) });
+    const next = session({ id: "22222222-2222-4222-8222-222222222222", focusStart: iso(at), focusEnd: iso(at + MIN), breakStart: iso(at + MIN), breakPlannedEnd: iso(at + 3 * MIN) });
+    expect(alertChange([ranOut, next], pending, at + 2 * MIN)).toEqual({ forget: pending });
   });
 
   it("still cancels while a send can be tried again after the Alert's time, then lets it go", () => {

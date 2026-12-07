@@ -23,7 +23,7 @@ export type AlertChange =
   | { schedule: PendingAlert }
   /** The pending Alert's Break no longer ends then: cancel it. */
   | { cancel: PendingAlert }
-  /** The pending Alert's Break ran out as planned: it is the server's now. */
+  /** The pending Alert can no longer be sent, or a new Break's Alert replaces it. */
   | { forget: PendingAlert }
   | null;
 
@@ -54,18 +54,26 @@ export function alertChange(
   if (!pending) return wanted ? { schedule: wanted } : null;
   // Another Session's Alert is settled before the new one is asked for: the
   // server cancels by Session, so a record replaced first could never be.
-  if (!wanted || pending.sessionId !== wanted.sessionId) return settle(sessions, pending, now);
+  if (!wanted || pending.sessionId !== wanted.sessionId) return settle(sessions, pending, now, wanted !== null);
   const same = ms(pending.at) === ms(wanted.at);
   return same && !pending.unconfirmed ? null : { schedule: wanted };
 }
 
 /**
- * The pending Alert's Break isn't running: forget it if it ran out as planned,
- * cancel it otherwise. Once it can no longer be sent it is forgotten either
- * way: the server takes no schedule for a past time, so a cancel can't change
- * anything then and would only hold up the next Alert.
+ * The pending Alert's Break isn't running. If it ended other than as planned
+ * (Back to Focus, a delete, a Correction) the Alert is cancelled. If it ran out
+ * as planned the Alert is kept until it can no longer be sent, so a delete or
+ * Correction meanwhile still cancels it; a new Break's Alert replaces it on the
+ * server, so it is forgotten at once when one is wanted. Once it can no longer
+ * be sent it is forgotten either way: a cancel can't change anything then and
+ * would only hold up the next Alert.
  */
-function settle(sessions: readonly Session[], pending: PendingAlert, now: number): AlertChange {
+function settle(
+  sessions: readonly Session[],
+  pending: PendingAlert,
+  now: number,
+  replaced: boolean,
+): AlertChange {
   if (ms(pending.at) + SENDING_MS <= now) return { forget: pending };
   const session = sessions.find(({ id }) => id === pending.sessionId);
   const stillPlanned =
@@ -75,5 +83,6 @@ function settle(sessions: readonly Session[], pending: PendingAlert, now: number
     ms(session.breakPlannedEnd) === ms(pending.at) &&
     // Ran out (ended at its planned end), or still running with the end passed.
     (session.breakEnd === null ? ms(pending.at) <= now : ms(session.breakEnd) >= ms(pending.at));
-  return stillPlanned ? { forget: pending } : { cancel: pending };
+  if (!stillPlanned) return { cancel: pending };
+  return replaced ? { forget: pending } : null;
 }
