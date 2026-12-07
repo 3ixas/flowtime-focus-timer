@@ -40,10 +40,10 @@ export function allowedPushEndpoint(endpoint: unknown): endpoint is string {
 const BASE64URL = /^[A-Za-z0-9_-]+={0,2}$/;
 
 /**
- * Keys the send can encrypt with: a P-256 public key (65 bytes, uncompressed, a
- * point on the curve) and a 16-byte auth secret, base64url. Anything else fails
- * every time, before or after any push service is asked, so it is refused
- * rather than retried.
+ * Keys the send can encrypt with for a browser to decrypt: a P-256 public key
+ * (65 bytes, uncompressed, a point on the curve) and a 16-byte auth secret,
+ * base64url. Anything else fails every time, before or after any push service
+ * is asked, so it is refused rather than retried or silently lost.
  */
 export function validPushKeys(keys: unknown): keys is { p256dh: string; auth: string } {
   if (typeof keys !== "object" || keys === null) return false;
