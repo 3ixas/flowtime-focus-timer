@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "@/lib/session/engine";
-import { alertChange, wantedAlert } from "./plan";
+import { alertChange, SENDING_MS, wantedAlert } from "./plan";
 
 const T0 = Date.parse("2026-12-06T14:00:00Z");
 const iso = (time: number) => new Date(time).toISOString();
@@ -111,14 +111,16 @@ describe("alertChange", () => {
     expect(alertChange([closed], pending, T0 + 11 * MIN)).toEqual({ forget: pending });
   });
 
-  it("forgets an Alert whose time has passed rather than cancel it: nothing a cancel does can change it", () => {
+  it("still cancels while a send can be tried again after the Alert's time, then lets it go", () => {
+    const at = Date.parse(pending.at);
+    const deleted = session({ deletedAt: iso(T0 + 11 * MIN), endedAt: iso(T0 + 11 * MIN) });
+    // Deleted while a failed send waits to be tried again: the cancel stops it.
+    expect(alertChange([deleted], pending, at + MIN)).toEqual({ cancel: pending });
+    // Past every retry, a cancel changes nothing: it is let go, and the next Break goes ahead.
     const early = session({ breakEnd: iso(T0 + 3 * MIN), endedAt: iso(T0 + 3 * MIN) });
-    const next = session({ id: "22222222-2222-4222-8222-222222222222", focusStart: iso(T0 + 3 * MIN), focusEnd: iso(T0 + 11 * MIN), breakStart: iso(T0 + 11 * MIN), breakPlannedEnd: iso(T0 + 13 * MIN) });
-    // Still ahead, the early end is cancelled; once past, it is let go and the next Break goes ahead.
-    expect(alertChange([early, next], pending, T0 + 9 * MIN)).toEqual({ cancel: pending });
-    expect(alertChange([early, next], pending, T0 + 11 * MIN)).toEqual({ forget: pending });
-    const deleted = session({ deletedAt: iso(T0 + MIN), endedAt: iso(T0 + MIN) });
-    expect(alertChange([deleted], pending, T0 + 10 * MIN)).toEqual({ forget: pending });
+    const next = session({ id: "22222222-2222-4222-8222-222222222222", focusStart: iso(T0 + 3 * MIN), focusEnd: iso(at + SENDING_MS), breakStart: iso(at + SENDING_MS), breakPlannedEnd: iso(at + SENDING_MS + 2 * MIN) });
+    expect(alertChange([early, next], pending, at + SENDING_MS - 1)).toEqual({ cancel: pending });
+    expect(alertChange([early, next], pending, at + SENDING_MS)).toEqual({ forget: pending });
   });
 
   it("compares instants, not their spelling", () => {

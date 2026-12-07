@@ -16,7 +16,11 @@ export interface BreakEndRun {
   subscriptions: Subscription[];
 }
 
-/** The wait before each retry of a send no push service took grows by this: 20 s, 40 s, 60 s. */
+/**
+ * The wait before each retry of a send no push service took grows by this:
+ * 20 s, 40 s, 60 s. The device keeps cancelling an ended Break's Alert for
+ * SENDING_MS after its time (lib/alerts/plan.ts), so the retries stay well inside it.
+ */
 const RETRY_STEP_MS = 20_000;
 
 export async function breakEndAlert(run: BreakEndRun): Promise<Outcome> {

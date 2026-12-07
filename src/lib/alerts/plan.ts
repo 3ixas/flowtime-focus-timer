@@ -29,6 +29,13 @@ export type AlertChange =
 
 const ms = (iso: string) => Date.parse(iso);
 
+/**
+ * How long after its time an Alert can still be sent: a send no push service
+ * took is tried again for about 2 minutes (20, 40, 60 s; see
+ * workflows/break-end-alert.ts). Until then a cancel can still stop it.
+ */
+export const SENDING_MS = 5 * 60_000;
+
 /** The running Break's Alert, if one is still ahead. */
 export function wantedAlert(sessions: readonly Session[], now: number): PendingAlert | null {
   const session = currentSession(sessions);
@@ -54,20 +61,19 @@ export function alertChange(
 
 /**
  * The pending Alert's Break isn't running: forget it if it ran out as planned,
- * cancel it otherwise. Once its time has passed it is forgotten either way: it
- * was sent or never will be, and the server takes no schedule for a past time,
- * so a cancel can't change anything and would only hold up the next Alert.
+ * cancel it otherwise. Once it can no longer be sent it is forgotten either
+ * way: the server takes no schedule for a past time, so a cancel can't change
+ * anything then and would only hold up the next Alert.
  */
 function settle(sessions: readonly Session[], pending: PendingAlert, now: number): AlertChange {
-  if (ms(pending.at) <= now) return { forget: pending };
+  if (ms(pending.at) + SENDING_MS <= now) return { forget: pending };
   const session = sessions.find(({ id }) => id === pending.sessionId);
   const stillPlanned =
     session &&
     session.deletedAt === null &&
     session.breakPlannedEnd !== null &&
     ms(session.breakPlannedEnd) === ms(pending.at) &&
-    // Ran out: ended at its planned end.
-    session.breakEnd !== null &&
-    ms(session.breakEnd) >= ms(pending.at);
+    // Ran out (ended at its planned end), or still running with the end passed.
+    (session.breakEnd === null ? ms(pending.at) <= now : ms(session.breakEnd) >= ms(pending.at));
   return stillPlanned ? { forget: pending } : { cancel: pending };
 }
