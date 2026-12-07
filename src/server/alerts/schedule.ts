@@ -264,7 +264,7 @@ async function scheduleOnce(
     if (uncancelled) console.error("Couldn't cancel the Alert whose run didn't start", alert.id, uncancelled);
     return { failure: "unavailable" };
   }
-    const { data: recorded, error: unrecorded } = await db
+  const { data: recorded, error: unrecorded } = await db
     .from("alerts")
     .update({ run_id: runId })
     .eq("id", alert.id)
