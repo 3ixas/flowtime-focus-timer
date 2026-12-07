@@ -5,7 +5,7 @@ import { sendNotification, WebPushError } from "web-push";
 import { ALERT_TTL_SECONDS, type DeclarativePush } from "@/lib/alerts/push";
 import { vapid } from "./config";
 import { asService } from "./supabase";
-import { allowedPushEndpoint, MOST_SUBSCRIPTIONS } from "./push-endpoint";
+import { allowedPushEndpoint, MOST_SUBSCRIPTIONS, validPushKeys } from "./push-endpoint";
 
 export interface Subscription {
   id: string;
@@ -16,7 +16,7 @@ export interface Subscription {
 
 export interface SendResult {
   subscription: string;
-  /** The push service's HTTP status; 0 when it couldn't be reached, -1 when the endpoint was refused. */
+  /** The push service's HTTP status; 0 when it couldn't be reached, -1 when the subscription was refused (its endpoint or keys). */
   status: number;
 }
 
@@ -27,22 +27,23 @@ const SUBSCRIPTION_COLUMNS = "id, endpoint, p256dh, auth";
 /**
  * Where the Alert goes now, or null when it no longer applies: its row is no
  * longer 'scheduled' (the Break ended early, the Session was deleted or
- * corrected, a newer Break replaced it) or is gone (the identity was deleted).
+ * edited, a newer Break replaced it) or is gone (the identity was deleted).
+ * The row is read as the person's who scheduled it, so a later row under the
+ * same id (after that identity was deleted) is never taken for it.
  * If Supabase can't be read, the Alert is sent anyway to the subscriptions it
  * was scheduled with: a missed Alert is the failure that ended the first
  * version; an extra one is rare and harmless.
  */
 export async function currentRecipients(
   alertId: string,
+  personId: string | undefined,
   scheduledWith: Subscription[],
 ): Promise<Subscription[] | null> {
   try {
     const db = asService();
-    const { data: alert, error } = await db
-      .from("alerts")
-      .select("status, user_id")
-      .eq("id", alertId)
-      .maybeSingle();
+    let query = db.from("alerts").select("status, user_id").eq("id", alertId);
+    if (personId) query = query.eq("user_id", personId);
+    const { data: alert, error } = await query.maybeSingle();
     if (error) throw error;
     if (alert?.status !== "scheduled") return null;
     const { data: subscriptions, error: failed } = await db
@@ -83,9 +84,11 @@ export async function deliver(
   const payload = JSON.stringify(push);
   const results = await Promise.all(
     recipients.map(async (subscription): Promise<SendResult> => {
-      // A row written straight to the table skips the route's check: check
+      // A row written straight to the table skips the route's checks: check
       // again here. Refused for good: not a status any push service sends.
-      if (!allowedPushEndpoint(subscription.endpoint)) return { subscription: subscription.id, status: -1 };
+      if (!allowedPushEndpoint(subscription.endpoint) || !validPushKeys(subscription.p256dh, subscription.auth)) {
+        return { subscription: subscription.id, status: -1 };
+      }
       try {
         const response = await sendNotification(
           { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },

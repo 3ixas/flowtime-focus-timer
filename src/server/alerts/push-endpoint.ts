@@ -2,6 +2,7 @@
 // A subscription is data a person sends us (or writes to their own row), so an
 // endpoint anywhere else would turn the send into a request to a host of their
 // choosing.
+import { ECDH } from "node:crypto";
 
 /** Live subscriptions a person keeps, and the most one Alert is sent to: one per device, with room for a few. */
 export const MOST_SUBSCRIPTIONS = 10;
@@ -34,4 +35,24 @@ export function allowedPushEndpoint(endpoint: unknown): endpoint is string {
   if (url.port) return false;
   const host = url.hostname.toLowerCase().replace(/\.$/, "");
   return PUSH_HOSTS.some((allowed) => (allowed.startsWith(".") ? host.endsWith(allowed) : host === allowed));
+}
+
+const BASE64URL = /^[A-Za-z0-9_-]+={0,2}$/;
+
+/**
+ * Keys the send can encrypt with: a P-256 public key (65 bytes, a point on the
+ * curve) and a 16-byte auth secret, base64url. Anything else fails before any
+ * push service is asked, every time, so it is refused rather than retried.
+ */
+export function validPushKeys(p256dh: unknown, auth: unknown): boolean {
+  if (typeof p256dh !== "string" || typeof auth !== "string") return false;
+  if (p256dh.length > 256 || auth.length > 64 || !BASE64URL.test(p256dh) || !BASE64URL.test(auth)) return false;
+  const key = Buffer.from(p256dh, "base64url");
+  if (key.length !== 65 || Buffer.from(auth, "base64url").length !== 16) return false;
+  try {
+    ECDH.convertKey(key, "prime256v1");
+    return true;
+  } catch {
+    return false;
+  }
 }

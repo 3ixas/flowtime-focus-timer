@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createECDH, randomBytes } from "node:crypto";
 import { parseBreakEnd, parseCancel, parseSubscription } from "./schedule";
 
 const NOW = Date.parse("2026-12-06T14:00:00Z");
@@ -38,7 +39,10 @@ describe("parseBreakEnd", () => {
 });
 
 describe("parseSubscription", () => {
-  const keys = { p256dh: "B".repeat(87), auth: "a".repeat(22) };
+  const keys = {
+    p256dh: createECDH("prime256v1").generateKeys().toString("base64url"),
+    auth: randomBytes(16).toString("base64url"),
+  };
 
   it("takes a push subscription's JSON", () => {
     expect(parseSubscription({ endpoint: "https://web.push.apple.com/abc", keys, expirationTime: null })).toEqual({
@@ -52,6 +56,15 @@ describe("parseSubscription", () => {
     expect(parseSubscription({ endpoint: "https://example.com/x", keys })).toBeNull();
     expect(parseSubscription({ endpoint: "https://web.push.apple.com/abc" })).toBeNull();
     expect(parseSubscription({ endpoint: "https://web.push.apple.com/abc", keys: { p256dh: 1, auth: "x" } })).toBeNull();
+  });
+
+  it("refuses keys the send couldn't encrypt with", () => {
+    const endpoint = "https://web.push.apple.com/abc";
+    // 65 bytes, but not a point on the curve.
+    expect(parseSubscription({ endpoint, keys: { ...keys, p256dh: "B".repeat(87) } })).toBeNull();
+    expect(parseSubscription({ endpoint, keys: { ...keys, p256dh: keys.p256dh.slice(0, 40) } })).toBeNull();
+    expect(parseSubscription({ endpoint, keys: { ...keys, auth: "a".repeat(30) } })).toBeNull();
+    expect(parseSubscription({ endpoint, keys: { ...keys, auth: "not base64url!!!!!!!!!" } })).toBeNull();
   });
 });
 

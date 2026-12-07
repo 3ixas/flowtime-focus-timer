@@ -9,6 +9,11 @@ import { currentRecipients, deliver, type Outcome, type Subscription } from "@/s
 export interface BreakEndRun {
   /** The `alerts` row: the version token. */
   alertId: string;
+  /**
+   * Whose Alert it is: the row is only read as theirs. Absent on runs started
+   * before it was added.
+   */
+  personId?: string;
   /** The planned Break end, ISO. */
   at: string;
   push: DeclarativePush;
@@ -33,10 +38,10 @@ export async function breakEndAlert(run: BreakEndRun): Promise<Outcome> {
  * The check and the send are one step: each step costs Workflow events against
  * the monthly allowance, and a retried step checks again before it sends.
  */
-async function checkAndSend({ alertId, push, subscriptions }: BreakEndRun): Promise<Outcome> {
+async function checkAndSend({ alertId, personId, push, subscriptions }: BreakEndRun): Promise<Outcome> {
   "use step";
   const { attempt, maxAttempts } = getStepMetadata();
-  const recipients = await currentRecipients(alertId, subscriptions);
+  const recipients = await currentRecipients(alertId, personId, subscriptions);
   if (!recipients) return "cancelled";
   const { outcome, retry } = await deliver(alertId, push, recipients, { lastAttempt: attempt >= maxAttempts });
   // No push service took it, and one may yet: well inside the Alert's 30 minutes.

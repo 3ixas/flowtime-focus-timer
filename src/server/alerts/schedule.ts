@@ -6,7 +6,7 @@ import { getRun, start } from "workflow/api";
 import { breakEndPush } from "@/lib/alerts/push";
 import { breakEndAlert } from "@/workflows/break-end-alert";
 import { asService, type Db } from "./supabase";
-import { allowedPushEndpoint, MOST_SUBSCRIPTIONS } from "./push-endpoint";
+import { allowedPushEndpoint, MOST_SUBSCRIPTIONS, validPushKeys } from "./push-endpoint";
 
 export type Failure = "unauthorized" | "invalid" | "noSubscription" | "limited" | "unavailable" | "spent";
 type Result<T> = T | { failure: Failure };
@@ -41,8 +41,7 @@ export interface SubscriptionRequest {
 export function parseSubscription(body: unknown): SubscriptionRequest | null {
   const { endpoint, keys } = (body ?? {}) as Partial<SubscriptionRequest>;
   if (!allowedPushEndpoint(endpoint)) return null;
-  if (typeof keys?.p256dh !== "string" || typeof keys.auth !== "string") return null;
-  if (keys.p256dh.length > 256 || keys.auth.length > 64) return null;
+  if (!keys || !validPushKeys(keys.p256dh, keys.auth)) return null;
   return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
 }
 
@@ -253,7 +252,7 @@ async function scheduleOnce(
   let runId: string;
   try {
     const run = await start(breakEndAlert, [
-      { alertId: alert.id, at: request.at, push: breakEndPush(request.endsAt, appUrl), subscriptions },
+      { alertId: alert.id, personId, at: request.at, push: breakEndPush(request.endsAt, appUrl), subscriptions },
     ]);
     runId = run.runId;
   } catch (reason) {
@@ -311,7 +310,7 @@ export function parseCancel(body: unknown): CancelRequest | null {
 
 /**
  * Cancels the Session's pending Break-end Alert: its Break ended early, or it
- * was deleted or corrected. When the device's Alert isn't on the server yet
+ * was deleted or edited. When the device's Alert isn't on the server yet
  * (its schedule request may still be on the way), its id is recorded as
  * cancelled, so that request can't schedule it after this answers.
  */
