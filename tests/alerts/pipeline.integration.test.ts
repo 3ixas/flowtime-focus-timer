@@ -407,6 +407,23 @@ describe("Break-end Alert pipeline", () => {
     expect(data).toEqual([{ id: first.alertId, run_id: expect.stringMatching(/^wrun_/) }]);
   });
 
+  it("the same Alert asked for twice at once, under one id, starts one run", async () => {
+    const person = await personWith("ok");
+    const request = {
+      alertId: randomUUID(),
+      sessionId: randomUUID(),
+      at: new Date(Date.now() + 10 * MIN).toISOString(),
+      endsAt: "14:32",
+    };
+    const answers = await Promise.all([
+      scheduleBreakEnd(person.token, request, APP),
+      scheduleBreakEnd(person.token, request, APP),
+    ]);
+    expect(answers).toEqual([{ alertId: request.alertId }, { alertId: request.alertId }]);
+    const { data } = await asAdmin().from("alerts").select("id, status, run_id").eq("user_id", person.id);
+    expect(data).toEqual([{ id: request.alertId, status: "scheduled", run_id: expect.stringMatching(/^wrun_/) }]);
+  });
+
   it("a cancel that lands while the run is starting leaves no Alert and no run, whatever the order", async () => {
     const person = await personWith("ok");
     const sessionId = randomUUID();

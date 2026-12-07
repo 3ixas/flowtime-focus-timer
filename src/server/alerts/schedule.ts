@@ -238,9 +238,9 @@ async function scheduleOnce(
     })
     .select("id")
     .single();
-  // Its id was spent between the read and this insert.
-  if (unsaved?.code === "23505" && unsaved.message.includes("alerts_pkey")) return { failure: "spent" };
-  // Another request scheduled one between the cancel and this insert.
+  // Another request scheduled one between the cancel and this insert, or
+  // its id was taken meanwhile (spent by a cancel, or the same Alert asked
+  // for twice at once): looking again tells which.
   if (unsaved?.code === "23505") return "raced";
   if (unsaved) return failed(unsaved, "Couldn't schedule the Alert");
 
@@ -331,7 +331,11 @@ export async function cancelBreakEnd(
   // can't fill the table with them.
   const { count, error: uncounted } = await recentAlerts(db, person.id);
   if (uncounted) return failed(uncounted, "Couldn't count the recent Alerts");
-  if ((count ?? 0) >= SCHEDULES_PER_HOUR) return { ok: true };
+  if ((count ?? 0) >= SCHEDULES_PER_HOUR) {
+    // No marker past the limit; an Alert saved since the read is still cancelled.
+    const late = await cancelAlerts(db, person.id, [alertId]);
+    return late ? failed(late, "Couldn't cancel the Alert") : { ok: true };
+  }
   const { error: unmarked } = await db.from("alerts").insert({
     id: alertId,
     user_id: person.id,

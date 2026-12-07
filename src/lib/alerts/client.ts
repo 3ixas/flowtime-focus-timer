@@ -319,7 +319,10 @@ export function createBreakAlerts(open: DeviceStore, flushed: () => Promise<void
   async function setPending(was: PendingAlert | null, next: PendingAlert | null): Promise<boolean> {
     let set = false;
     await updateDevice(open, (device) => {
-      set = device.pending?.sessionId === was?.sessionId && device.pending?.at === was?.at;
+      set =
+        device.pending?.id === was?.id &&
+        device.pending?.sessionId === was?.sessionId &&
+        device.pending?.at === was?.at;
       return set ? { pending: next } : {};
     });
     return set;
