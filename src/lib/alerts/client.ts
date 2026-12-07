@@ -322,31 +322,31 @@ export function createBreakAlerts(open: DeviceStore, flushed: () => Promise<void
       try {
         do {
           again = false;
-          // This window's changes reach the store first: the store is what
-          // every window goes by. While a write is still being tried, this waits.
-          await flushed();
-          if (stopped) break;
-          if (again) continue;
-          // Each change is followed by a fresh look, since the next may depend
-          // on it; a few at most, so two windows can't keep each other going.
-          await exclusive(async () => {
-            // A change made since: wait for it to land first.
-            if (again) return;
-            for (let steps = 0; steps < 4 && !stopped && (await step()); steps++);
-          });
+          try {
+            // This window's changes reach the store first: the store is what
+            // every window goes by. While a write is still being tried, this waits.
+            await flushed();
+            if (stopped) break;
+            if (again) continue;
+            // Each change is followed by a fresh look, since the next may depend
+            // on it; a few at most, so two windows can't keep each other going.
+            // A change made meanwhile goes back to wait for it to land.
+            await exclusive(async () => {
+              for (let steps = 0; steps < 4 && !stopped && !again && (await step()); steps++);
+            });
+          } catch (error) {
+            if (stopped) break;
+            console.error("Alert change failed; trying again", error);
+            // A change made meanwhile (Back to Focus while the schedule was in
+            // flight) is tried at once by this loop; otherwise after a pause.
+            if (!again) {
+              retry = setTimeout(() => {
+                retry = null;
+                void run();
+              }, ALERT_RETRY_MS);
+            }
+          }
         } while (again && !stopped);
-      } catch (error) {
-        if (stopped) return;
-        console.error("Alert change failed; trying again", error);
-        // A change made meanwhile (Back to Focus while the schedule was in
-        // flight) is tried at once; otherwise after a pause.
-        retry = setTimeout(
-          () => {
-            retry = null;
-            void run();
-          },
-          again ? 0 : ALERT_RETRY_MS,
-        );
       } finally {
         running = null;
       }
