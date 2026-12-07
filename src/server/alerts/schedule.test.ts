@@ -49,6 +49,12 @@ describe("parseSubscription", () => {
       endpoint: "https://web.push.apple.com/abc",
       keys,
     });
+    // Padded base64url decodes the same.
+    const padded = { p256dh: `${keys.p256dh}=`, auth: `${keys.auth}==` };
+    expect(parseSubscription({ endpoint: "https://web.push.apple.com/abc", keys: padded })).toEqual({
+      endpoint: "https://web.push.apple.com/abc",
+      keys: padded,
+    });
   });
 
   it("refuses one that isn't https or lacks keys", () => {

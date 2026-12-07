@@ -43,7 +43,7 @@ async function checkAndSend({ alertId, personId, push, subscriptions }: BreakEnd
   const { attempt, maxAttempts } = getStepMetadata();
   const recipients = await currentRecipients(alertId, personId, subscriptions);
   if (!recipients) return "cancelled";
-  const { outcome, retry } = await deliver(alertId, push, recipients, { lastAttempt: attempt >= maxAttempts });
+  const { outcome, retry } = await deliver(alertId, push, recipients, { lastAttempt: attempt >= maxAttempts, personId });
   // No push service took it, and one may yet: well inside the Alert's 30 minutes.
   if (retry) throw new RetryableError("No push service took the Alert", { retryAfter: attempt * RETRY_STEP_MS });
   return outcome;

@@ -78,7 +78,7 @@ export async function deliver(
   alertId: string,
   push: DeclarativePush,
   recipients: Subscription[],
-  { lastAttempt = true }: { lastAttempt?: boolean } = {},
+  { lastAttempt = true, personId }: { lastAttempt?: boolean; personId?: string } = {},
 ): Promise<{ outcome: Outcome; results: SendResult[]; retry: boolean }> {
   const vapidDetails = vapid();
   const payload = JSON.stringify(push);
@@ -109,7 +109,7 @@ export async function deliver(
     const dead = results.filter(({ status }) => status === 404 || status === 410).map((r) => r.subscription);
     const now = new Date().toISOString();
     const [recorded, marked] = await Promise.all([
-      retry ? null : db.from("alerts").update({ status: outcome, sent_at: now, results }).eq("id", alertId),
+      retry ? null : recordSend(db, alertId, personId, { status: outcome, sent_at: now, results }),
       dead.length ? db.from("push_subscriptions").update({ dead_at: now }).in("id", dead) : null,
     ]);
     if (recorded?.error) throw recorded.error;
@@ -118,4 +118,15 @@ export async function deliver(
     console.error("Couldn't record the Alert", alertId, error);
   }
   return { outcome, results, retry };
+}
+
+/** The send's result, on the Alert's row as the person's who scheduled it (any, for runs started without one). */
+function recordSend(
+  db: ReturnType<typeof asService>,
+  alertId: string,
+  personId: string | undefined,
+  sent: { status: Outcome; sent_at: string; results: SendResult[] },
+) {
+  const query = db.from("alerts").update(sent).eq("id", alertId);
+  return personId ? query.eq("user_id", personId) : query;
 }

@@ -340,6 +340,9 @@ describe("Break-end Alert pipeline", () => {
 
     expect(await run.returnValue).toBe("cancelled");
     expect(sentTo(other.subscriptions[0].endpoint)).toHaveLength(0);
+    // Nor is its result written over the other person's row.
+    await deliver(alertId, breakEndPush("14:32", APP), [], { personId: person.id });
+    expect(await alertRow(alertId)).toMatchObject({ status: "scheduled", results: null });
     // A run started before it carried the person reads the row by id, as before.
     const recipients = await currentRecipients(alertId, undefined, []);
     expect(recipients?.map(({ endpoint }) => endpoint)).toEqual([other.subscriptions[0].endpoint]);
