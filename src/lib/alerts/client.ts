@@ -274,17 +274,28 @@ export function createBreakAlerts(open: DeviceStore, flushed: () => Promise<void
       return true;
     }
     if ("cancel" in change) {
-      const response = await request(open, "/api/alerts/cancel", { sessionId: change.cancel.sessionId });
+      const { sessionId, id: alertId } = change.cancel;
+      const response = await request(open, "/api/alerts/cancel", { sessionId, alertId });
       if (!response.ok) throw new Error(`Couldn't cancel the Alert: ${response.status}`);
       await setPending(change.cancel, null);
       return true;
     }
     // Recorded before it is sent: if the answer is lost, the Alert may be on
     // the server, and ending the Break early must still cancel it.
+    // Asked again, it keeps its id: a cancel names that one Alert, whichever
+    // request reached the server.
     const { sessionId, at } = change.schedule;
-    const asked = { sessionId, at, unconfirmed: true };
-    if (!(await setPending(device.pending, asked))) return true;
-    const response = await request(open, "/api/alerts/break-end", { sessionId, at, endsAt: clockTime(Date.parse(at)) });
+    const earlier = device.pending;
+    const same = earlier?.unconfirmed && earlier.sessionId === sessionId && earlier.at === at;
+    const id = (same && earlier.id) || crypto.randomUUID();
+    const asked = { id, sessionId, at, unconfirmed: true };
+    if (!(await setPending(earlier, asked))) return true;
+    const response = await request(open, "/api/alerts/break-end", {
+      alertId: id,
+      sessionId,
+      at,
+      endsAt: clockTime(Date.parse(at)),
+    });
     // Refused, the server has none pending: it drops the earlier one first.
     // 409: no subscription left on the server. Alerts stopped working: that
     // line and its repair come with Alert health.
@@ -294,8 +305,13 @@ export function createBreakAlerts(open: DeviceStore, flushed: () => Promise<void
       await setPending(asked, null);
       return false;
     }
+    // 410: the server has this id as cancelled (by the device, or because its
+    // run didn't start). If this Break still wants an Alert, the next step asks
+    // again under a new id; a request still on its way under this one can't
+    // schedule anything.
+    if (response.status === 410) return setPending(asked, { sessionId, at, unconfirmed: true });
     if (!response.ok) throw new Error(`Couldn't schedule the Alert: ${response.status}`);
-    await setPending(asked, { sessionId, at });
+    await setPending(asked, { id, sessionId, at });
     return true;
   }
 
@@ -303,7 +319,10 @@ export function createBreakAlerts(open: DeviceStore, flushed: () => Promise<void
   async function setPending(was: PendingAlert | null, next: PendingAlert | null): Promise<boolean> {
     let set = false;
     await updateDevice(open, (device) => {
-      set = device.pending?.sessionId === was?.sessionId && device.pending?.at === was?.at;
+      set =
+        device.pending?.id === was?.id &&
+        device.pending?.sessionId === was?.sessionId &&
+        device.pending?.at === was?.at;
       return set ? { pending: next } : {};
     });
     return set;

@@ -6,6 +6,8 @@ import { currentSession, type Session } from "@/lib/session/engine";
 
 /** The Break-end Alert this device asked the server for. */
 export interface PendingAlert {
+  /** The device's id for it, sent with the schedule and the cancel. */
+  id?: string;
   sessionId: string;
   /** The planned Break end, ISO, as stored on the Session. */
   at: string;
@@ -21,11 +23,18 @@ export type AlertChange =
   | { schedule: PendingAlert }
   /** The pending Alert's Break no longer ends then: cancel it. */
   | { cancel: PendingAlert }
-  /** The pending Alert's Break ran out as planned: it is the server's now. */
+  /** The pending Alert can no longer be sent, or its Break ran out as planned and a new Break's Alert replaces it. */
   | { forget: PendingAlert }
   | null;
 
 const ms = (iso: string) => Date.parse(iso);
+
+/**
+ * How long after its time an Alert can still be sent: a send no push service
+ * took is tried again for about 2 minutes (20, 40, 60 s; see
+ * workflows/break-end-alert.ts). Until then a cancel can still stop it.
+ */
+export const SENDING_MS = 5 * 60_000;
 
 /** The running Break's Alert, if one is still ahead. */
 export function wantedAlert(sessions: readonly Session[], now: number): PendingAlert | null {
@@ -45,13 +54,28 @@ export function alertChange(
   if (!pending) return wanted ? { schedule: wanted } : null;
   // Another Session's Alert is settled before the new one is asked for: the
   // server cancels by Session, so a record replaced first could never be.
-  if (!wanted || pending.sessionId !== wanted.sessionId) return settle(sessions, pending, now);
+  if (!wanted || pending.sessionId !== wanted.sessionId) return settle(sessions, pending, now, wanted !== null);
   const same = ms(pending.at) === ms(wanted.at);
   return same && !pending.unconfirmed ? null : { schedule: wanted };
 }
 
-/** The pending Alert's Break isn't running: forget it if it ran out as planned, cancel it otherwise. */
-function settle(sessions: readonly Session[], pending: PendingAlert, now: number): AlertChange {
+/**
+ * The pending Alert's Break isn't running. If it ended other than as planned
+ * (Back to Focus, a delete, an edit in History) the Alert is cancelled. If it
+ * ran out as planned the Alert is kept until it can no longer be sent, so a
+ * delete or edit meanwhile still cancels it. A new Break's Alert replaces it on
+ * the server, so it is forgotten at once when one is wanted (cancelled, if the
+ * server may not have it yet). Once it can no longer be sent it is forgotten
+ * either way: a cancel can't change anything then and would only hold up the
+ * next Alert.
+ */
+function settle(
+  sessions: readonly Session[],
+  pending: PendingAlert,
+  now: number,
+  replaced: boolean,
+): AlertChange {
+  if (ms(pending.at) + SENDING_MS <= now) return { forget: pending };
   const session = sessions.find(({ id }) => id === pending.sessionId);
   const stillPlanned =
     session &&
@@ -60,5 +84,9 @@ function settle(sessions: readonly Session[], pending: PendingAlert, now: number
     ms(session.breakPlannedEnd) === ms(pending.at) &&
     // Ran out (ended at its planned end), or still running with the end passed.
     (session.breakEnd === null ? ms(pending.at) <= now : ms(session.breakEnd) >= ms(pending.at));
-  return stillPlanned ? { forget: pending } : { cancel: pending };
+  if (!stillPlanned) return { cancel: pending };
+  if (!replaced) return null;
+  // An unconfirmed Alert's schedule may still be on its way, behind the new
+  // one, which would then have nothing to replace: cancel it so its id is spent.
+  return pending.unconfirmed ? { cancel: pending } : { forget: pending };
 }

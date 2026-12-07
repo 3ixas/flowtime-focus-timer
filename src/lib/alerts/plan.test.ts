@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "@/lib/session/engine";
-import { alertChange, wantedAlert } from "./plan";
+import { alertChange, SENDING_MS, wantedAlert } from "./plan";
 
 const T0 = Date.parse("2026-12-06T14:00:00Z");
 const iso = (time: number) => new Date(time).toISOString();
@@ -98,17 +98,56 @@ describe("alertChange", () => {
     expect(alertChange([], pending, T0 + MIN)).toEqual({ cancel: pending });
   });
 
-  it("cancels when a Correction ends the Break before its planned end", () => {
-    const corrected = session({ breakEnd: iso(T0 + 4 * MIN), endedAt: iso(T0 + 4 * MIN) });
-    expect(alertChange([corrected], pending, T0 + 6 * MIN)).toEqual({ cancel: pending });
+  it("cancels when an edit in History ends the Break before its planned end", () => {
+    const edited = session({ breakEnd: iso(T0 + 4 * MIN), endedAt: iso(T0 + 4 * MIN) });
+    expect(alertChange([edited], pending, T0 + 6 * MIN)).toEqual({ cancel: pending });
   });
 
-  it("forgets the Alert once its Break has run out, without cancelling it", () => {
+  it("keeps a ran-out Break's Alert, uncancelled, until it can no longer be sent", () => {
+    const at = Date.parse(pending.at);
     const ranOut = session({ breakEnd: running.breakPlannedEnd });
-    expect(alertChange([ranOut], pending, T0 + 10 * MIN)).toEqual({ forget: pending });
-    expect(alertChange([running], pending, T0 + 10 * MIN)).toEqual({ forget: pending });
     const closed = session({ breakEnd: running.breakPlannedEnd, endedAt: iso(T0 + 11 * MIN) });
-    expect(alertChange([closed], pending, T0 + 11 * MIN)).toEqual({ forget: pending });
+    for (const ended of [ranOut, running, closed]) {
+      expect(alertChange([ended], pending, at)).toBeNull();
+      expect(alertChange([ended], pending, at + SENDING_MS - 1)).toBeNull();
+      expect(alertChange([ended], pending, at + SENDING_MS)).toEqual({ forget: pending });
+    }
+  });
+
+  it("cancels a ran-out Break's Alert when its Session is deleted or edited while it can still be sent", () => {
+    const at = Date.parse(pending.at);
+    const deleted = session({ breakEnd: running.breakPlannedEnd, endedAt: iso(at + MIN), deletedAt: iso(at + 2 * MIN) });
+    expect(alertChange([deleted], pending, at + 2 * MIN)).toEqual({ cancel: pending });
+    const edited = session({ breakPlannedEnd: iso(at - MIN), breakEnd: iso(at - MIN), endedAt: iso(at + MIN) });
+    expect(alertChange([edited], pending, at + 2 * MIN)).toEqual({ cancel: pending });
+  });
+
+  it("forgets a ran-out Break's Alert at once when a new Break's Alert replaces it", () => {
+    const at = Date.parse(pending.at);
+    const ranOut = session({ breakEnd: running.breakPlannedEnd, endedAt: iso(at) });
+    const next = session({ id: "22222222-2222-4222-8222-222222222222", focusStart: iso(at), focusEnd: iso(at + MIN), breakStart: iso(at + MIN), breakPlannedEnd: iso(at + 3 * MIN) });
+    expect(alertChange([ranOut, next], pending, at + 2 * MIN)).toEqual({ forget: pending });
+  });
+
+  it("cancels an unconfirmed ran-out Alert before a new Break's, since its schedule may still be on its way", () => {
+    const at = Date.parse(pending.at);
+    const asked = { ...pending, unconfirmed: true };
+    const ranOut = session({ breakEnd: running.breakPlannedEnd, endedAt: iso(at) });
+    const next = session({ id: "22222222-2222-4222-8222-222222222222", focusStart: iso(at), focusEnd: iso(at + MIN), breakStart: iso(at + MIN), breakPlannedEnd: iso(at + SENDING_MS + 3 * MIN) });
+    expect(alertChange([ranOut, next], asked, at + 2 * MIN)).toEqual({ cancel: asked });
+    expect(alertChange([ranOut, next], asked, at + SENDING_MS)).toEqual({ forget: asked });
+  });
+
+  it("still cancels while a send can be tried again after the Alert's time, then lets it go", () => {
+    const at = Date.parse(pending.at);
+    const deleted = session({ deletedAt: iso(T0 + 11 * MIN), endedAt: iso(T0 + 11 * MIN) });
+    // Deleted while a failed send waits to be tried again: the cancel stops it.
+    expect(alertChange([deleted], pending, at + MIN)).toEqual({ cancel: pending });
+    // Past every retry, a cancel changes nothing: it is let go, and the next Break goes ahead.
+    const early = session({ breakEnd: iso(T0 + 3 * MIN), endedAt: iso(T0 + 3 * MIN) });
+    const next = session({ id: "22222222-2222-4222-8222-222222222222", focusStart: iso(T0 + 3 * MIN), focusEnd: iso(at + SENDING_MS), breakStart: iso(at + SENDING_MS), breakPlannedEnd: iso(at + SENDING_MS + 2 * MIN) });
+    expect(alertChange([early, next], pending, at + SENDING_MS - 1)).toEqual({ cancel: pending });
+    expect(alertChange([early, next], pending, at + SENDING_MS)).toEqual({ forget: pending });
   });
 
   it("compares instants, not their spelling", () => {

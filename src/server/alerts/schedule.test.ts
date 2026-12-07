@@ -3,6 +3,7 @@ import { parseBreakEnd, parseCancel, parseSubscription } from "./schedule";
 
 const NOW = Date.parse("2026-12-06T14:00:00Z");
 const ID = "11111111-1111-4111-8111-111111111111";
+const ALERT = "abcdef12-3456-4789-8abc-def012345678";
 
 describe("parseBreakEnd", () => {
   it("takes a Break ending ahead, with its time as the app shows it", () => {
@@ -21,6 +22,18 @@ describe("parseBreakEnd", () => {
     expect(parseBreakEnd({ sessionId: ID, at: "2026-12-06T14:32:00Z", endsAt: "<b>soon</b>" }, NOW)).toBeNull();
     expect(parseBreakEnd({ sessionId: ID, at: "soon", endsAt: "14:32" }, NOW)).toBeNull();
     expect(parseBreakEnd(null, NOW)).toBeNull();
+  });
+
+  it("takes the device's Alert id when it is a uuid, and nothing else in its place", () => {
+    const request = { sessionId: ID, at: "2026-12-06T14:32:00.000Z", endsAt: "14:32" };
+    expect(parseBreakEnd({ ...request, alertId: ALERT }, NOW)).toEqual({ ...request, alertId: ALERT });
+    expect(parseBreakEnd({ ...request, alertId: ALERT.toUpperCase() }, NOW)?.alertId).toBe(ALERT);
+    expect(parseBreakEnd({ ...request, sessionId: ALERT.toUpperCase() }, NOW)?.sessionId).toBe(ALERT);
+    expect(parseBreakEnd({ ...request, alertId: "nope" }, NOW)).toBeNull();
+    expect(parseBreakEnd({ ...request, alertId: null }, NOW)).toBeNull();
+    // It goes into a query filter: no filter syntax gets through.
+    expect(parseBreakEnd({ ...request, alertId: `${ALERT},status.eq.sent` }, NOW)).toBeNull();
+    expect(parseBreakEnd({ ...request, alertId: `${ALERT})` }, NOW)).toBeNull();
   });
 });
 
@@ -46,5 +59,14 @@ describe("parseCancel", () => {
   it("takes a Session id", () => {
     expect(parseCancel({ sessionId: ID })).toEqual({ sessionId: ID });
     expect(parseCancel({ sessionId: "x" })).toBeNull();
+  });
+
+  it("takes the device's Alert id when it is a uuid", () => {
+    expect(parseCancel({ sessionId: ID, alertId: ALERT })).toEqual({ sessionId: ID, alertId: ALERT });
+    expect(parseCancel({ sessionId: ID, alertId: ALERT.toUpperCase() })).toEqual({ sessionId: ID, alertId: ALERT });
+    expect(parseCancel({ sessionId: ALERT.toUpperCase() })).toEqual({ sessionId: ALERT });
+    expect(parseCancel({ sessionId: ALERT.toUpperCase(), alertId: ALERT.toUpperCase() })).toEqual({ sessionId: ALERT, alertId: ALERT });
+    expect(parseCancel({ sessionId: ID, alertId: "x" })).toBeNull();
+    expect(parseCancel({ sessionId: ID, alertId: null })).toBeNull();
   });
 });

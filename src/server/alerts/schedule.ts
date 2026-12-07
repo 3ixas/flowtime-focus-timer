@@ -8,7 +8,7 @@ import { breakEndAlert } from "@/workflows/break-end-alert";
 import { asService, type Db } from "./supabase";
 import { allowedPushEndpoint, MOST_SUBSCRIPTIONS } from "./push-endpoint";
 
-export type Failure = "unauthorized" | "invalid" | "noSubscription" | "limited" | "unavailable";
+export type Failure = "unauthorized" | "invalid" | "noSubscription" | "limited" | "unavailable" | "spent";
 type Result<T> = T | { failure: Failure };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -103,6 +103,11 @@ export async function registerSubscription(token: string, request: SubscriptionR
 }
 
 export interface BreakEndRequest {
+  /**
+   * The device's id for this Alert: the row's id. A cancel names it too, so a
+   * cancel that arrives before its schedule's insert still stops it.
+   */
+  alertId?: string;
   /** The running Session's id. */
   sessionId: string;
   /** The planned Break end, ISO. */
@@ -112,13 +117,20 @@ export interface BreakEndRequest {
 }
 
 export function parseBreakEnd(body: unknown, now: number): BreakEndRequest | null {
-  const { sessionId, at, endsAt } = (body ?? {}) as Partial<BreakEndRequest>;
+  const { alertId, sessionId, at, endsAt } = (body ?? {}) as Partial<BreakEndRequest>;
+  if (alertId !== undefined && (typeof alertId !== "string" || !UUID.test(alertId))) return null;
   if (typeof sessionId !== "string" || !UUID.test(sessionId)) return null;
   if (typeof endsAt !== "string" || !CLOCK.test(endsAt)) return null;
   const time = typeof at === "string" ? Date.parse(at) : NaN;
   // A Break that has already ended needs no Alert; one too far off isn't a Break.
   if (!(time > now && time <= now + LONGEST_BREAK_MS)) return null;
-  return { sessionId, at: new Date(time).toISOString(), endsAt };
+  // The database spells uuids in lower case: the ids are compared with what it returns.
+  return {
+    ...(alertId && { alertId: alertId.toLowerCase() }),
+    sessionId: sessionId.toLowerCase(),
+    at: new Date(time).toISOString(),
+    endsAt,
+  };
 }
 
 /**
@@ -176,13 +188,20 @@ async function scheduleOnce(
   appUrl: string,
 ): Promise<Result<{ alertId: string }> | "raced"> {
   const db = asService();
-  const { data: pending, error } = await db
+  const { data: read, error } = await db
     .from("alerts")
-    .select("id, session_id, target_at, run_id, created_at")
+    .select("id, session_id, target_at, run_id, created_at, status")
     .eq("user_id", personId)
     .eq("kind", "breakEnd")
-    .eq("status", "scheduled");
+    .or(request.alertId ? `status.eq.scheduled,id.eq.${request.alertId}` : "status.eq.scheduled");
   if (error) return failed(error, "Couldn't read the scheduled Alerts");
+  // This Alert's row is no longer scheduled: cancelled by the device before
+  // this request got here, or by the server (its run didn't start, it was left
+  // without one, or it was replaced). Its id is spent: nothing is scheduled or
+  // replaced under it, and a device that still wants the Alert asks again
+  // under a new one. So a late request can't bring back a cancelled Alert.
+  if (read.some(({ id, status }) => id === request.alertId && status !== "scheduled")) return { failure: "spent" };
+  const pending = read.filter(({ status }) => status === "scheduled");
   // The same Break: already scheduled once its run is recorded. One still
   // starting is waited for rather than replaced, so one Break starts one run.
   const same = pending.find(
@@ -200,11 +219,7 @@ async function scheduleOnce(
 
   // Each request can start a run, and runs count against the month's
   // Workflow events: a person schedules at most SCHEDULES_PER_HOUR.
-  const { count, error: uncounted } = await db
-    .from("alerts")
-    .select("id", { count: "exact", head: true })
-    .eq("user_id", personId)
-    .gte("created_at", new Date(Date.now() - HOUR_MS).toISOString());
+  const { count, error: uncounted } = await recentAlerts(db, personId);
   if (uncounted) return failed(uncounted, "Couldn't count the recent Alerts");
   if ((count ?? 0) >= SCHEDULES_PER_HOUR) return { failure: "limited" };
 
@@ -220,10 +235,18 @@ async function scheduleOnce(
 
   const { data: alert, error: unsaved } = await db
     .from("alerts")
-    .insert({ user_id: personId, kind: "breakEnd", session_id: request.sessionId, target_at: request.at })
+    .insert({
+      ...(request.alertId && { id: request.alertId }),
+      user_id: personId,
+      kind: "breakEnd",
+      session_id: request.sessionId,
+      target_at: request.at,
+    })
     .select("id")
     .single();
-  // Another request scheduled one between the cancel and this insert.
+  // Another request scheduled one between the cancel and this insert, or
+  // its id was taken meanwhile (spent by a cancel, or the same Alert asked
+  // for twice at once): looking again tells which.
   if (unsaved?.code === "23505") return "raced";
   if (unsaved) return failed(unsaved, "Couldn't schedule the Alert");
 
@@ -272,13 +295,30 @@ async function started(db: Db, alertId: string, until: number): Promise<boolean>
   }
 }
 
-export function parseCancel(body: unknown): { sessionId: string } | null {
-  const { sessionId } = (body ?? {}) as { sessionId?: unknown };
-  return typeof sessionId === "string" && UUID.test(sessionId) ? { sessionId } : null;
+export interface CancelRequest {
+  sessionId: string;
+  /** The device's id for the Alert it asked for, when it has one. */
+  alertId?: string;
 }
 
-/** Cancels the Session's pending Break-end Alert: its Break ended early, or it was deleted or corrected. */
-export async function cancelBreakEnd(token: string, sessionId: string): Promise<Result<{ ok: true }>> {
+export function parseCancel(body: unknown): CancelRequest | null {
+  const { sessionId, alertId } = (body ?? {}) as { sessionId?: unknown; alertId?: unknown };
+  if (typeof sessionId !== "string" || !UUID.test(sessionId)) return null;
+  if (alertId === undefined) return { sessionId: sessionId.toLowerCase() };
+  if (typeof alertId !== "string" || !UUID.test(alertId)) return null;
+  return { sessionId: sessionId.toLowerCase(), alertId: alertId.toLowerCase() };
+}
+
+/**
+ * Cancels the Session's pending Break-end Alert: its Break ended early, or it
+ * was deleted or corrected. When the device's Alert isn't on the server yet
+ * (its schedule request may still be on the way), its id is recorded as
+ * cancelled, so that request can't schedule it after this answers.
+ */
+export async function cancelBreakEnd(
+  token: string,
+  { sessionId, alertId }: CancelRequest,
+): Promise<Result<{ ok: true }>> {
   const person = await personOf(token);
   if ("failure" in person) return person;
   const db = asService();
@@ -291,5 +331,50 @@ export async function cancelBreakEnd(token: string, sessionId: string): Promise<
     .eq("session_id", sessionId);
   if (unread) return failed(unread, "Couldn't read the scheduled Alerts");
   const error = await cancelAlerts(db, person.id, scheduled.map(({ id }) => id));
-  return error ? failed(error, "Couldn't cancel the Alert") : { ok: true };
+  if (error) return failed(error, "Couldn't cancel the Alert");
+  if (!alertId || scheduled.some(({ id }) => id === alertId)) return { ok: true };
+
+  // The marker counts against the hourly limit like any Alert row, so a script
+  // can't fill the table with them.
+  const { count, error: uncounted } = await recentAlerts(db, person.id);
+  if (uncounted) return failed(uncounted, "Couldn't count the recent Alerts");
+  if ((count ?? 0) >= SCHEDULES_PER_HOUR) {
+    // No marker past the limit. A row under this id already spends it (one
+    // saved since the read is cancelled here); without one, the cancel isn't
+    // done, so it is refused and the device keeps asking until it can be.
+    const { data: saved, error: unread } = await db
+      .from("alerts")
+      .select("id")
+      .eq("id", alertId)
+      .eq("user_id", person.id)
+      .maybeSingle();
+    if (unread) return failed(unread, "Couldn't read the Alert");
+    if (!saved) return { failure: "limited" };
+    const late = await cancelAlerts(db, person.id, [alertId]);
+    return late ? failed(late, "Couldn't cancel the Alert") : { ok: true };
+  }
+  const { error: unmarked } = await db.from("alerts").insert({
+    id: alertId,
+    user_id: person.id,
+    kind: "breakEnd",
+    session_id: sessionId,
+    // A marker, not an Alert: it is never sent.
+    target_at: new Date().toISOString(),
+    status: "cancelled",
+  });
+  // Its schedule got here first after all (or the id is taken): cancel it, if it is this person's.
+  if (unmarked?.code === "23505") {
+    const late = await cancelAlerts(db, person.id, [alertId]);
+    return late ? failed(late, "Couldn't cancel the Alert") : { ok: true };
+  }
+  return unmarked ? failed(unmarked, "Couldn't record the cancel") : { ok: true };
+}
+
+/** The person's Alert rows created in the last hour. */
+function recentAlerts(db: Db, personId: string) {
+  return db
+    .from("alerts")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", personId)
+    .gte("created_at", new Date(Date.now() - HOUR_MS).toISOString());
 }
