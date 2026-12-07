@@ -27,6 +27,7 @@ describe("parseBreakEnd", () => {
   it("takes the device's Alert id when it is a uuid, and nothing else in its place", () => {
     const request = { sessionId: ID, at: "2026-12-06T14:32:00.000Z", endsAt: "14:32" };
     expect(parseBreakEnd({ ...request, alertId: ALERT }, NOW)).toEqual({ ...request, alertId: ALERT });
+    expect(parseBreakEnd({ ...request, alertId: ALERT.toUpperCase() }, NOW)?.alertId).toBe(ALERT);
     expect(parseBreakEnd({ ...request, alertId: "nope" }, NOW)).toBeNull();
     expect(parseBreakEnd({ ...request, alertId: null }, NOW)).toBeNull();
     // It goes into a query filter: no filter syntax gets through.
@@ -61,6 +62,7 @@ describe("parseCancel", () => {
 
   it("takes the device's Alert id when it is a uuid", () => {
     expect(parseCancel({ sessionId: ID, alertId: ALERT })).toEqual({ sessionId: ID, alertId: ALERT });
+    expect(parseCancel({ sessionId: ID, alertId: ALERT.toUpperCase() })).toEqual({ sessionId: ID, alertId: ALERT });
     expect(parseCancel({ sessionId: ID, alertId: "x" })).toBeNull();
     expect(parseCancel({ sessionId: ID, alertId: null })).toBeNull();
   });

@@ -111,6 +111,16 @@ describe("alertChange", () => {
     expect(alertChange([closed], pending, T0 + 11 * MIN)).toEqual({ forget: pending });
   });
 
+  it("forgets an Alert whose time has passed rather than cancel it: nothing a cancel does can change it", () => {
+    const early = session({ breakEnd: iso(T0 + 3 * MIN), endedAt: iso(T0 + 3 * MIN) });
+    const next = session({ id: "22222222-2222-4222-8222-222222222222", focusStart: iso(T0 + 3 * MIN), focusEnd: iso(T0 + 11 * MIN), breakStart: iso(T0 + 11 * MIN), breakPlannedEnd: iso(T0 + 13 * MIN) });
+    // Still ahead, the early end is cancelled; once past, it is let go and the next Break goes ahead.
+    expect(alertChange([early, next], pending, T0 + 9 * MIN)).toEqual({ cancel: pending });
+    expect(alertChange([early, next], pending, T0 + 11 * MIN)).toEqual({ forget: pending });
+    const deleted = session({ deletedAt: iso(T0 + MIN), endedAt: iso(T0 + MIN) });
+    expect(alertChange([deleted], pending, T0 + 10 * MIN)).toEqual({ forget: pending });
+  });
+
   it("compares instants, not their spelling", () => {
     const spelled = { sessionId: running.id, at: "2026-12-06T14:10:00Z" };
     expect(alertChange([running], spelled, T0)).toBeNull();

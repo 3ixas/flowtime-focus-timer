@@ -10,7 +10,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { alertChange, wantedAlert } from "@/lib/alerts/plan";
 import type { Session } from "@/lib/session/engine";
 import { breakEndPush } from "@/lib/alerts/push";
-import { cancelBreakEnd, parseSubscription, registerSubscription, scheduleBreakEnd } from "@/server/alerts/schedule";
+import {
+  cancelBreakEnd,
+  parseSubscription,
+  registerSubscription,
+  scheduleBreakEnd,
+  SCHEDULES_PER_HOUR,
+} from "@/server/alerts/schedule";
 import { deliver } from "@/server/alerts/deliver";
 import { startFakePush, type PushKind } from "./fake-push";
 import { MOST_SUBSCRIPTIONS } from "@/server/alerts/push-endpoint";
@@ -325,7 +331,7 @@ describe("Break-end Alert pipeline", () => {
     const { error } = await asAdmin()
       .from("alerts")
       .insert(
-        Array.from({ length: 40 }, () => ({
+        Array.from({ length: SCHEDULES_PER_HOUR }, () => ({
           user_id: person.id,
           kind: "breakEnd",
           session_id: randomUUID(),
@@ -338,6 +344,14 @@ describe("Break-end Alert pipeline", () => {
     expect(await cancelBreakEnd(person.token, { sessionId, alertId: randomUUID() })).toEqual({ failure: "limited" });
     // Without an id, there is nothing to record: the cancel is done.
     expect(await cancelBreakEnd(person.token, { sessionId })).toEqual({ ok: true });
+    // A row already under the id spends it: that one is cancelled, and the cancel is done.
+    const saved = randomUUID();
+    const { error: unsaved } = await asAdmin()
+      .from("alerts")
+      .insert({ id: saved, user_id: person.id, kind: "breakEnd", session_id: sessionId, target_at: new Date(Date.now() + 10 * MIN).toISOString() });
+    if (unsaved) throw unsaved;
+    expect(await cancelBreakEnd(person.token, { sessionId: randomUUID(), alertId: saved })).toEqual({ ok: true });
+    expect((await alertRow(saved)).status).toBe("cancelled");
   });
 
   it("sends anyway when Supabase can't be reached at the check", async () => {
