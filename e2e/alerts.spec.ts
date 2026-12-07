@@ -323,6 +323,24 @@ test("a schedule that fails is tried again while the Break runs", async ({ page 
   expect(second).toEqual(first);
 });
 
+test("an Alert whose id the server spent is asked for again at once under a new one", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  const seen = await server(page, { scheduleStatus: 410, failedSchedules: 1 });
+  await openAt(page);
+  await turnOn(page);
+  await tap(page, "Start Focus");
+  await page.clock.runFor(50 * MINUTE);
+  await tap(page, "Take a break");
+  await tap(page, "Start break");
+
+  // No wait for a retry: the next request goes straight out.
+  await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(2);
+  const [first, second] = posted(seen, "/api/alerts/break-end").map((request) => request.postDataJSON());
+  expect(second).toEqual({ ...first, alertId: expect.any(String) });
+  expect(second.alertId).not.toBe(first.alertId);
+});
+
 test("a retry goes by the stored Sessions: a Break another window ended isn't scheduled again", async ({ page }) => {
   await browser(page, { permission: "granted", installed: true });
   await loginItemOffered(page);

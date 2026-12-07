@@ -8,6 +8,8 @@ const STATUS: Record<Failure, number> = {
   noSubscription: 409,
   limited: 429,
   unavailable: 503,
+  // The Alert's id is spent: ask again under a new one.
+  spent: 410,
 };
 
 /** The bearer token, or null. */

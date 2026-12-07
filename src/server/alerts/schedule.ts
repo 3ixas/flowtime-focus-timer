@@ -8,7 +8,7 @@ import { breakEndAlert } from "@/workflows/break-end-alert";
 import { asService, type Db } from "./supabase";
 import { allowedPushEndpoint, MOST_SUBSCRIPTIONS } from "./push-endpoint";
 
-export type Failure = "unauthorized" | "invalid" | "noSubscription" | "limited" | "unavailable";
+export type Failure = "unauthorized" | "invalid" | "noSubscription" | "limited" | "unavailable" | "spent";
 type Result<T> = T | { failure: Failure };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -189,9 +189,12 @@ async function scheduleOnce(
     .eq("kind", "breakEnd")
     .or(request.alertId ? `status.eq.scheduled,id.eq.${request.alertId}` : "status.eq.scheduled");
   if (error) return failed(error, "Couldn't read the scheduled Alerts");
-  // Cancelled before this request got here (its answer was lost, and the
-  // Break ended): nothing to schedule, and nothing else to replace.
-  if (read.some(({ id, status }) => id === request.alertId && status !== "scheduled")) return { failure: "unavailable" };
+  // This Alert's row is no longer scheduled: cancelled by the device before
+  // this request got here, or by the server (its run didn't start, it was left
+  // without one, or it was replaced). Its id is spent: nothing is scheduled or
+  // replaced under it, and a device that still wants the Alert asks again
+  // under a new one. So a late request can't bring back a cancelled Alert.
+  if (read.some(({ id, status }) => id === request.alertId && status !== "scheduled")) return { failure: "spent" };
   const pending = read.filter(({ status }) => status === "scheduled");
   // The same Break: already scheduled once its run is recorded. One still
   // starting is waited for rather than replaced, so one Break starts one run.
@@ -235,8 +238,8 @@ async function scheduleOnce(
     })
     .select("id")
     .single();
-  // This Alert was cancelled between the read and this insert.
-  if (unsaved?.code === "23505" && unsaved.message.includes("alerts_pkey")) return { failure: "unavailable" };
+  // Its id was spent between the read and this insert.
+  if (unsaved?.code === "23505" && unsaved.message.includes("alerts_pkey")) return { failure: "spent" };
   // Another request scheduled one between the cancel and this insert.
   if (unsaved?.code === "23505") return "raced";
   if (unsaved) return failed(unsaved, "Couldn't schedule the Alert");

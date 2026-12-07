@@ -216,7 +216,7 @@ describe("Break-end Alert pipeline", () => {
     expect(await cancelBreakEnd(person.token, { sessionId, alertId })).toEqual({ ok: true });
     // The schedule request, still on its way, arrives after.
     expect(await scheduleBreakEnd(person.token, { alertId, sessionId, at, endsAt: "14:32" }, APP)).toEqual({
-      failure: "unavailable",
+      failure: "spent",
     });
 
     const { data: rows } = await asAdmin().from("alerts").select("id, status, run_id").eq("user_id", person.id);
@@ -226,6 +226,41 @@ describe("Break-end Alert pipeline", () => {
     // Undone, the Break runs again and its new Alert schedules.
     const again = await scheduleBreakEnd(person.token, { alertId: randomUUID(), sessionId, at, endsAt: "14:32" }, APP);
     expect(again).toEqual({ alertId: expect.any(String) });
+  });
+
+  it("an Alert the server cancelled is asked for again under a new id, not refused for good", async () => {
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const at = new Date(Date.now() + 10 * MIN).toISOString();
+    // A request that died between its insert and its run's start left this row.
+    const alertId = randomUUID();
+    const { error } = await asAdmin()
+      .from("alerts")
+      .insert({
+        id: alertId,
+        user_id: person.id,
+        kind: "breakEnd",
+        session_id: sessionId,
+        target_at: at,
+        created_at: new Date(Date.now() - MIN).toISOString(),
+      });
+    if (error) throw error;
+
+    // Asked again under that id, it is replaced, and the id is spent.
+    expect(await scheduleBreakEnd(person.token, { alertId, sessionId, at, endsAt: "14:32" }, APP)).toEqual({
+      failure: "spent",
+    });
+    expect((await alertRow(alertId)).status).toBe("cancelled");
+    // Spent stays spent: a row cancelled because its run didn't start answers the same.
+    expect(await scheduleBreakEnd(person.token, { alertId, sessionId, at, endsAt: "14:32" }, APP)).toEqual({
+      failure: "spent",
+    });
+
+    const fresh = randomUUID();
+    expect(await scheduleBreakEnd(person.token, { alertId: fresh, sessionId, at, endsAt: "14:32" }, APP)).toEqual({
+      alertId: fresh,
+    });
+    expect((await alertRow(fresh)).run_id).toMatch(/^wrun_/);
   });
 
   it("a cancel naming an Alert whose schedule got there first cancels it", async () => {

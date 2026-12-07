@@ -305,6 +305,11 @@ export function createBreakAlerts(open: DeviceStore, flushed: () => Promise<void
       await setPending(asked, null);
       return false;
     }
+    // 410: the server has this id as cancelled (by the device, or because its
+    // run didn't start). If this Break still wants an Alert, the next step asks
+    // again under a new id; a request still on its way under this one can't
+    // schedule anything.
+    if (response.status === 410) return setPending(asked, { sessionId, at, unconfirmed: true });
     if (!response.ok) throw new Error(`Couldn't schedule the Alert: ${response.status}`);
     await setPending(asked, { id, sessionId, at });
     return true;
