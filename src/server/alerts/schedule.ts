@@ -206,7 +206,7 @@ async function scheduleOnce(
     (alert) => alert.session_id === request.sessionId && Date.parse(alert.target_at) === Date.parse(request.at),
   );
   if (same?.run_id) return { alertId: same.id };
-  if (same && (await started(db, same.id, Date.parse(same.created_at) + STARTING_MS))) return { alertId: same.id };
+  if (same && (await started(db, personId, same.id, Date.parse(same.created_at) + STARTING_MS))) return { alertId: same.id };
 
   // Whatever happens next, the earlier Alert goes: a refused schedule leaves
   // nothing pending, so the device has nothing left to cancel.
@@ -256,7 +256,11 @@ async function scheduleOnce(
     runId = run.runId;
   } catch (reason) {
     console.error("Couldn't start the Alert run", reason);
-    const { error: uncancelled } = await db.from("alerts").update({ status: "cancelled" }).eq("id", alert.id);
+    const { error: uncancelled } = await db
+      .from("alerts")
+      .update({ status: "cancelled" })
+      .eq("id", alert.id)
+      .eq("user_id", personId);
     if (uncancelled) console.error("Couldn't cancel the Alert whose run didn't start", alert.id, uncancelled);
     return { failure: "unavailable" };
   }
@@ -264,14 +268,15 @@ async function scheduleOnce(
     .from("alerts")
     .update({ run_id: runId })
     .eq("id", alert.id)
+    .eq("user_id", personId)
     .select("status")
-    .single();
+    .maybeSingle();
   // Unrecorded, the run still sends only while its row is scheduled: the check stops it.
   if (unrecorded) console.error("Couldn't record the Alert run", alert.id, unrecorded);
-  // Cancelled or replaced while the run was starting: that cancel couldn't see
-  // the run, so stop it here. This request scheduled nothing, so it fails: the
-  // device asks again against its current Sessions.
-  else if (recorded.status !== "scheduled") {
+  // Cancelled or replaced while the run was starting (or gone with its
+  // identity): that cancel couldn't see the run, so stop it here. This request
+  // scheduled nothing, so it fails: the device asks again against its current Sessions.
+  else if (recorded?.status !== "scheduled") {
     await cancelRun(runId);
     return { failure: "unavailable" };
   }
@@ -283,10 +288,15 @@ async function scheduleOnce(
  * its start failed (the row is cancelled), or it never finished (the row is
  * replaced, and a run that does start for it is cancelled once recorded).
  */
-async function started(db: Db, alertId: string, until: number): Promise<boolean> {
+async function started(db: Db, personId: string, alertId: string, until: number): Promise<boolean> {
   for (;;) {
-    const { data, error } = await db.from("alerts").select("status, run_id").eq("id", alertId).single();
-    if (error || data.status !== "scheduled") return false;
+    const { data, error } = await db
+      .from("alerts")
+      .select("status, run_id")
+      .eq("id", alertId)
+      .eq("user_id", personId)
+      .maybeSingle();
+    if (error || data?.status !== "scheduled") return false;
     if (data.run_id) return true;
     if (Date.now() >= until) return false;
     await new Promise((resolve) => setTimeout(resolve, STARTING_POLL_MS));
