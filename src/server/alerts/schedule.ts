@@ -124,8 +124,13 @@ export function parseBreakEnd(body: unknown, now: number): BreakEndRequest | nul
   const time = typeof at === "string" ? Date.parse(at) : NaN;
   // A Break that has already ended needs no Alert; one too far off isn't a Break.
   if (!(time > now && time <= now + LONGEST_BREAK_MS)) return null;
-  // The database spells uuids in lower case: the id is compared with what it returns.
-  return { ...(alertId && { alertId: alertId.toLowerCase() }), sessionId, at: new Date(time).toISOString(), endsAt };
+  // The database spells uuids in lower case: the ids are compared with what it returns.
+  return {
+    ...(alertId && { alertId: alertId.toLowerCase() }),
+    sessionId: sessionId.toLowerCase(),
+    at: new Date(time).toISOString(),
+    endsAt,
+  };
 }
 
 /**
@@ -299,8 +304,9 @@ export interface CancelRequest {
 export function parseCancel(body: unknown): CancelRequest | null {
   const { sessionId, alertId } = (body ?? {}) as { sessionId?: unknown; alertId?: unknown };
   if (typeof sessionId !== "string" || !UUID.test(sessionId)) return null;
-  if (alertId === undefined) return { sessionId };
-  return typeof alertId === "string" && UUID.test(alertId) ? { sessionId, alertId: alertId.toLowerCase() } : null;
+  if (alertId === undefined) return { sessionId: sessionId.toLowerCase() };
+  if (typeof alertId !== "string" || !UUID.test(alertId)) return null;
+  return { sessionId: sessionId.toLowerCase(), alertId: alertId.toLowerCase() };
 }
 
 /**
