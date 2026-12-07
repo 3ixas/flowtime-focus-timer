@@ -16,7 +16,7 @@ export interface Subscription {
 
 export interface SendResult {
   subscription: string;
-  /** The push service's HTTP status; 0 when it couldn't be reached. */
+  /** The push service's HTTP status; 0 when it couldn't be reached, -1 when the endpoint was refused. */
   status: number;
 }
 
@@ -60,22 +60,32 @@ export async function currentRecipients(
   }
 }
 
+/** A push service that couldn't be reached, or answered busy or failing, may take it later. */
+function transient(status: number) {
+  return status === 0 || status === 429 || status >= 500;
+}
+
 /**
  * Sends the Alert to each subscription, marks those the push service has
- * dropped (404, 410) as dead, and records the send. Never throws once
- * anything was sent, so a retried step can't send twice.
+ * dropped (404, 410) as dead, and records the send. When no push service took
+ * it and one may later (unreachable, 429, 5xx), and this isn't the last
+ * attempt, the send isn't recorded and `retry` is set: the row stays
+ * 'scheduled', so the step's next attempt checks it again and sends. Never
+ * retries once anything was sent, so a retried step can't send twice.
  */
 export async function deliver(
   alertId: string,
   push: DeclarativePush,
   recipients: Subscription[],
-): Promise<{ outcome: Outcome; results: SendResult[] }> {
+  { lastAttempt = true }: { lastAttempt?: boolean } = {},
+): Promise<{ outcome: Outcome; results: SendResult[]; retry: boolean }> {
   const vapidDetails = vapid();
   const payload = JSON.stringify(push);
   const results = await Promise.all(
     recipients.map(async (subscription): Promise<SendResult> => {
-      // A row written straight to the table skips the route's check: check again here.
-      if (!allowedPushEndpoint(subscription.endpoint)) return { subscription: subscription.id, status: 0 };
+      // A row written straight to the table skips the route's check: check
+      // again here. Refused for good: not a status any push service sends.
+      if (!allowedPushEndpoint(subscription.endpoint)) return { subscription: subscription.id, status: -1 };
       try {
         const response = await sendNotification(
           { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
@@ -90,18 +100,19 @@ export async function deliver(
     }),
   );
   const outcome: Outcome = results.some(({ status }) => status >= 200 && status < 300) ? "sent" : "failed";
+  const retry = outcome === "failed" && !lastAttempt && results.some(({ status }) => transient(status));
   try {
     const db = asService();
     const dead = results.filter(({ status }) => status === 404 || status === 410).map((r) => r.subscription);
     const now = new Date().toISOString();
     const [recorded, marked] = await Promise.all([
-      db.from("alerts").update({ status: outcome, sent_at: now, results }).eq("id", alertId),
+      retry ? null : db.from("alerts").update({ status: outcome, sent_at: now, results }).eq("id", alertId),
       dead.length ? db.from("push_subscriptions").update({ dead_at: now }).in("id", dead) : null,
     ]);
-    if (recorded.error) throw recorded.error;
+    if (recorded?.error) throw recorded.error;
     if (marked?.error) throw marked.error;
   } catch (error) {
     console.error("Couldn't record the Alert", alertId, error);
   }
-  return { outcome, results };
+  return { outcome, results, retry };
 }

@@ -2,7 +2,7 @@
 // Alert is still current by its version token (the `alerts` row it was
 // started for), then send it and record the result. Cancelling the run, or the
 // row no longer being 'scheduled', means nothing is sent.
-import { sleep } from "workflow";
+import { getStepMetadata, RetryableError, sleep } from "workflow";
 import type { DeclarativePush } from "@/lib/alerts/push";
 import { currentRecipients, deliver, type Outcome, type Subscription } from "@/server/alerts/deliver";
 
@@ -16,6 +16,9 @@ export interface BreakEndRun {
   subscriptions: Subscription[];
 }
 
+/** The wait before each retry of a send no push service took grows by this: 20 s, 40 s, 60 s. */
+const RETRY_STEP_MS = 20_000;
+
 export async function breakEndAlert(run: BreakEndRun): Promise<Outcome> {
   "use workflow";
   await sleep(new Date(run.at));
@@ -28,8 +31,11 @@ export async function breakEndAlert(run: BreakEndRun): Promise<Outcome> {
  */
 async function checkAndSend({ alertId, push, subscriptions }: BreakEndRun): Promise<Outcome> {
   "use step";
+  const { attempt, maxAttempts } = getStepMetadata();
   const recipients = await currentRecipients(alertId, subscriptions);
   if (!recipients) return "cancelled";
-  const { outcome } = await deliver(alertId, push, recipients);
+  const { outcome, retry } = await deliver(alertId, push, recipients, { lastAttempt: attempt >= maxAttempts });
+  // No push service took it, and one may yet: well inside the Alert's 30 minutes.
+  if (retry) throw new RetryableError("No push service took the Alert", { retryAfter: attempt * RETRY_STEP_MS });
   return outcome;
 }

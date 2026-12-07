@@ -1,6 +1,7 @@
 // A fake push service for the Alert pipeline tests: an HTTPS server (web-push
-// only speaks HTTPS) that answers by path, /ok/… with 201 and /gone/… with
-// 410, keeps every request, and decrypts each payload (RFC 8291, aes128gcm)
+// only speaks HTTPS) that answers by path: /ok/… with 201, /gone/… with 410,
+// /down/… with 503, and /busy/… with 503 the first time, then 201. It keeps
+// every request, and decrypts each payload (RFC 8291, aes128gcm)
 // with the subscription's own keys, so a test reads what the device would.
 import { createECDH, createDecipheriv, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -8,6 +9,8 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+export type PushKind = "ok" | "gone" | "down" | "busy";
 
 export interface PushRequest {
   path: string;
@@ -62,8 +65,13 @@ export async function startFakePush() {
     request.on("end", () => {
       const path = request.url ?? "";
       const device = devices.get(path);
+      const before = requests.filter((earlier) => earlier.path === path).length;
       requests.push({ path, headers: request.headers, message: device ? decrypt(device, Buffer.concat(chunks)) : null });
-      response.statusCode = path.startsWith("/gone/") ? 410 : 201;
+      response.statusCode = path.startsWith("/gone/")
+        ? 410
+        : path.startsWith("/down/") || (path.startsWith("/busy/") && before === 0)
+          ? 503
+          : 201;
       response.end();
     });
   });
@@ -74,8 +82,8 @@ export async function startFakePush() {
 
   return {
     requests,
-    /** A browser's push subscription on this service: `gone` ones answer 410. */
-    subscription(kind: "ok" | "gone" = "ok") {
+    /** A browser's push subscription on this service, answering as its kind says. */
+    subscription(kind: PushKind = "ok") {
       const ecdh = createECDH("prime256v1");
       ecdh.generateKeys();
       const auth = randomBytes(16);
