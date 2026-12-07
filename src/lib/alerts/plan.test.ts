@@ -98,9 +98,9 @@ describe("alertChange", () => {
     expect(alertChange([], pending, T0 + MIN)).toEqual({ cancel: pending });
   });
 
-  it("cancels when a Correction ends the Break before its planned end", () => {
-    const corrected = session({ breakEnd: iso(T0 + 4 * MIN), endedAt: iso(T0 + 4 * MIN) });
-    expect(alertChange([corrected], pending, T0 + 6 * MIN)).toEqual({ cancel: pending });
+  it("cancels when an edit in History ends the Break before its planned end", () => {
+    const edited = session({ breakEnd: iso(T0 + 4 * MIN), endedAt: iso(T0 + 4 * MIN) });
+    expect(alertChange([edited], pending, T0 + 6 * MIN)).toEqual({ cancel: pending });
   });
 
   it("keeps a ran-out Break's Alert, uncancelled, until it can no longer be sent", () => {
@@ -114,12 +114,12 @@ describe("alertChange", () => {
     }
   });
 
-  it("cancels a ran-out Break's Alert when its Session is deleted or corrected while it can still be sent", () => {
+  it("cancels a ran-out Break's Alert when its Session is deleted or edited while it can still be sent", () => {
     const at = Date.parse(pending.at);
     const deleted = session({ breakEnd: running.breakPlannedEnd, endedAt: iso(at + MIN), deletedAt: iso(at + 2 * MIN) });
     expect(alertChange([deleted], pending, at + 2 * MIN)).toEqual({ cancel: pending });
-    const corrected = session({ breakPlannedEnd: iso(at - MIN), breakEnd: iso(at - MIN), endedAt: iso(at + MIN) });
-    expect(alertChange([corrected], pending, at + 2 * MIN)).toEqual({ cancel: pending });
+    const edited = session({ breakPlannedEnd: iso(at - MIN), breakEnd: iso(at - MIN), endedAt: iso(at + MIN) });
+    expect(alertChange([edited], pending, at + 2 * MIN)).toEqual({ cancel: pending });
   });
 
   it("forgets a ran-out Break's Alert at once when a new Break's Alert replaces it", () => {

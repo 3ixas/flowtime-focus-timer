@@ -23,7 +23,7 @@ export type AlertChange =
   | { schedule: PendingAlert }
   /** The pending Alert's Break no longer ends then: cancel it. */
   | { cancel: PendingAlert }
-  /** The pending Alert can no longer be sent, or a new Break's Alert replaces it. */
+  /** The pending Alert can no longer be sent, or its Break ran out as planned and a new Break's Alert replaces it. */
   | { forget: PendingAlert }
   | null;
 
@@ -61,9 +61,9 @@ export function alertChange(
 
 /**
  * The pending Alert's Break isn't running. If it ended other than as planned
- * (Back to Focus, a delete, a Correction) the Alert is cancelled. If it ran out
+ * (Back to Focus, a delete, an edit in History) the Alert is cancelled. If it ran out
  * as planned the Alert is kept until it can no longer be sent, so a delete or
- * Correction meanwhile still cancels it; a new Break's Alert replaces it on the
+ * edit meanwhile still cancels it; a new Break's Alert replaces it on the
  * server, so it is forgotten at once when one is wanted. Once it can no longer
  * be sent it is forgotten either way: a cancel can't change anything then and
  * would only hold up the next Alert.
