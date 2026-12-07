@@ -277,6 +277,69 @@ describe("Break-end Alert pipeline", () => {
     expect(rows).toHaveLength(1);
   });
 
+  it("doesn't try again once any push service took it", async () => {
+    const person = await personWith("ok", "down");
+    const { alertId } = await schedule(person.token);
+    const { data: recipients } = await asAdmin()
+      .from("push_subscriptions")
+      .select("id, endpoint, p256dh, auth")
+      .eq("user_id", person.id);
+
+    const result = await deliver(alertId, breakEndPush("14:32", APP), recipients!, { lastAttempt: false });
+
+    expect(result).toMatchObject({ outcome: "sent", retry: false });
+    expect(sentTo(person.subscriptions[0].endpoint)).toHaveLength(1);
+    expect((await alertRow(alertId)).status).toBe("sent");
+  });
+
+  it("doesn't try again when the only endpoint was refused", async () => {
+    const person = await personWith("ok");
+    const { alertId } = await schedule(person.token);
+    const refused = { id: randomUUID(), endpoint: "https://169.254.169.254/x", p256dh: "p", auth: "a" };
+
+    const result = await deliver(alertId, breakEndPush("14:32", APP), [refused], { lastAttempt: false });
+
+    expect(result).toMatchObject({ outcome: "failed", retry: false });
+    expect((await alertRow(alertId)).results).toEqual([{ subscription: refused.id, status: -1 }]);
+  });
+
+  it("a Break ended after a failed send gets no Alert from the next attempt", async () => {
+    const person = await personWith("busy");
+    const { alertId, sessionId } = await schedule(person.token);
+    const { run, sleepId } = await sleepingRun(alertId);
+    await run.wakeUp({ correlationIds: [sleepId] });
+
+    // The first send gets 503; Back to Focus lands before the next attempt.
+    await expect.poll(() => sentTo(person.subscriptions[0].endpoint).length, { timeout: 10_000 }).toBe(1);
+    expect(await cancelBreakEnd(person.token, { sessionId })).toEqual({ ok: true });
+
+    // The row stops any attempt that still runs (checked each time); the run is cancelled too.
+    expect((await alertRow(alertId)).status).toBe("cancelled");
+    await expect.poll(() => run.status).toBe("cancelled");
+    expect(sentTo(person.subscriptions[0].endpoint)).toHaveLength(1);
+  });
+
+  it("refuses a cancel it can't record past the hourly limit, so the device asks again", async () => {
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const { error } = await asAdmin()
+      .from("alerts")
+      .insert(
+        Array.from({ length: 40 }, () => ({
+          user_id: person.id,
+          kind: "breakEnd",
+          session_id: randomUUID(),
+          target_at: new Date().toISOString(),
+          status: "cancelled",
+        })),
+      );
+    if (error) throw error;
+
+    expect(await cancelBreakEnd(person.token, { sessionId, alertId: randomUUID() })).toEqual({ failure: "limited" });
+    // Without an id, there is nothing to record: the cancel is done.
+    expect(await cancelBreakEnd(person.token, { sessionId })).toEqual({ ok: true });
+  });
+
   it("sends anyway when Supabase can't be reached at the check", async () => {
     const person = await personWith("ok");
     const { alertId } = await schedule(person.token);

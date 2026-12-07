@@ -332,7 +332,17 @@ export async function cancelBreakEnd(
   const { count, error: uncounted } = await recentAlerts(db, person.id);
   if (uncounted) return failed(uncounted, "Couldn't count the recent Alerts");
   if ((count ?? 0) >= SCHEDULES_PER_HOUR) {
-    // No marker past the limit; an Alert saved since the read is still cancelled.
+    // No marker past the limit. A row under this id already spends it (one
+    // saved since the read is cancelled here); without one, the cancel isn't
+    // done, so it is refused and the device keeps asking until it can be.
+    const { data: saved, error: unread } = await db
+      .from("alerts")
+      .select("id")
+      .eq("id", alertId)
+      .eq("user_id", person.id)
+      .maybeSingle();
+    if (unread) return failed(unread, "Couldn't read the Alert");
+    if (!saved) return { failure: "limited" };
     const late = await cancelAlerts(db, person.id, [alertId]);
     return late ? failed(late, "Couldn't cancel the Alert") : { ok: true };
   }
