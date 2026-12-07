@@ -327,8 +327,7 @@ describe("Break-end Alert pipeline", () => {
     const person = await personWith("ok");
     const other = await personWith("ok");
     const { alertId, sessionId, at } = await schedule(person.token);
-    const recipients = await currentRecipients(alertId, person.id, []);
-    expect(recipients?.map(({ endpoint }) => endpoint)).toEqual([person.subscriptions[0].endpoint]);
+    const { run, sleepId } = await sleepingRun(alertId);
 
     // The identity is deleted (its Alert goes with it) and a row for someone
     // else turns up under the same id: the sleeping run sends nothing.
@@ -337,7 +336,13 @@ describe("Break-end Alert pipeline", () => {
       .from("alerts")
       .insert({ id: alertId, user_id: other.id, kind: "breakEnd", session_id: sessionId, target_at: at });
     expect(error).toBeNull();
-    expect(await currentRecipients(alertId, person.id, [])).toBeNull();
+    await run.wakeUp({ correlationIds: [sleepId] });
+
+    expect(await run.returnValue).toBe("cancelled");
+    expect(sentTo(other.subscriptions[0].endpoint)).toHaveLength(0);
+    // A run started before it carried the person reads the row by id, as before.
+    const recipients = await currentRecipients(alertId, undefined, []);
+    expect(recipients?.map(({ endpoint }) => endpoint)).toEqual([other.subscriptions[0].endpoint]);
   });
 
   it("a Break ended after a failed send gets no Alert from the next attempt", async () => {
@@ -573,7 +578,7 @@ describe("Break-end Alert pipeline", () => {
   for (const [why, ended] of [
     ["Back to Focus", { breakEnd: 3 * MIN, endedAt: 3 * MIN }],
     ["a delete", { deletedAt: 1 * MIN, endedAt: 1 * MIN }],
-    ["a Correction to an earlier end", { breakEnd: 4 * MIN, endedAt: 4 * MIN }],
+    ["an edit to an earlier end", { breakEnd: 4 * MIN, endedAt: 4 * MIN }],
   ] as const) {
     it(`cancels through to no push after ${why}`, async () => {
       const person = await personWith("ok");

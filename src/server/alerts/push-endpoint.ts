@@ -44,7 +44,9 @@ const BASE64URL = /^[A-Za-z0-9_-]+={0,2}$/;
  * curve) and a 16-byte auth secret, base64url. Anything else fails before any
  * push service is asked, every time, so it is refused rather than retried.
  */
-export function validPushKeys(p256dh: unknown, auth: unknown): boolean {
+export function validPushKeys(keys: unknown): keys is { p256dh: string; auth: string } {
+  if (typeof keys !== "object" || keys === null) return false;
+  const { p256dh, auth } = keys as { p256dh?: unknown; auth?: unknown };
   if (typeof p256dh !== "string" || typeof auth !== "string") return false;
   if (p256dh.length > 256 || auth.length > 64 || !BASE64URL.test(p256dh) || !BASE64URL.test(auth)) return false;
   const key = Buffer.from(p256dh, "base64url");

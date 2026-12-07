@@ -39,9 +39,8 @@ export interface SubscriptionRequest {
 }
 
 export function parseSubscription(body: unknown): SubscriptionRequest | null {
-  const { endpoint, keys } = (body ?? {}) as Partial<SubscriptionRequest>;
-  if (!allowedPushEndpoint(endpoint)) return null;
-  if (!keys || !validPushKeys(keys.p256dh, keys.auth)) return null;
+  const { endpoint, keys } = (body ?? {}) as { endpoint?: unknown; keys?: unknown };
+  if (!allowedPushEndpoint(endpoint) || !validPushKeys(keys)) return null;
   return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
 }
 

@@ -86,7 +86,7 @@ export async function deliver(
     recipients.map(async (subscription): Promise<SendResult> => {
       // A row written straight to the table skips the route's checks: check
       // again here. Refused for good: not a status any push service sends.
-      if (!allowedPushEndpoint(subscription.endpoint) || !validPushKeys(subscription.p256dh, subscription.auth)) {
+      if (!allowedPushEndpoint(subscription.endpoint) || !validPushKeys(subscription)) {
         return { subscription: subscription.id, status: -1 };
       }
       try {
