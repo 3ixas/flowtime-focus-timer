@@ -129,6 +129,15 @@ describe("alertChange", () => {
     expect(alertChange([ranOut, next], pending, at + 2 * MIN)).toEqual({ forget: pending });
   });
 
+  it("cancels an unconfirmed ran-out Alert before a new Break's, since its schedule may still be on its way", () => {
+    const at = Date.parse(pending.at);
+    const asked = { ...pending, unconfirmed: true };
+    const ranOut = session({ breakEnd: running.breakPlannedEnd, endedAt: iso(at) });
+    const next = session({ id: "22222222-2222-4222-8222-222222222222", focusStart: iso(at), focusEnd: iso(at + MIN), breakStart: iso(at + MIN), breakPlannedEnd: iso(at + SENDING_MS + 3 * MIN) });
+    expect(alertChange([ranOut, next], asked, at + 2 * MIN)).toEqual({ cancel: asked });
+    expect(alertChange([ranOut, next], asked, at + SENDING_MS)).toEqual({ forget: asked });
+  });
+
   it("still cancels while a send can be tried again after the Alert's time, then lets it go", () => {
     const at = Date.parse(pending.at);
     const deleted = session({ deletedAt: iso(T0 + 11 * MIN), endedAt: iso(T0 + 11 * MIN) });

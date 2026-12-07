@@ -61,12 +61,13 @@ export function alertChange(
 
 /**
  * The pending Alert's Break isn't running. If it ended other than as planned
- * (Back to Focus, a delete, an edit in History) the Alert is cancelled. If it ran out
- * as planned the Alert is kept until it can no longer be sent, so a delete or
- * edit meanwhile still cancels it; a new Break's Alert replaces it on the
- * server, so it is forgotten at once when one is wanted. Once it can no longer
- * be sent it is forgotten either way: a cancel can't change anything then and
- * would only hold up the next Alert.
+ * (Back to Focus, a delete, an edit in History) the Alert is cancelled. If it
+ * ran out as planned the Alert is kept until it can no longer be sent, so a
+ * delete or edit meanwhile still cancels it. A new Break's Alert replaces it on
+ * the server, so it is forgotten at once when one is wanted (cancelled, if the
+ * server may not have it yet). Once it can no longer be sent it is forgotten
+ * either way: a cancel can't change anything then and would only hold up the
+ * next Alert.
  */
 function settle(
   sessions: readonly Session[],
@@ -84,5 +85,8 @@ function settle(
     // Ran out (ended at its planned end), or still running with the end passed.
     (session.breakEnd === null ? ms(pending.at) <= now : ms(session.breakEnd) >= ms(pending.at));
   if (!stillPlanned) return { cancel: pending };
-  return replaced ? { forget: pending } : null;
+  if (!replaced) return null;
+  // An unconfirmed Alert's schedule may still be on its way, behind the new
+  // one, which would then have nothing to replace: cancel it so its id is spent.
+  return pending.unconfirmed ? { cancel: pending } : { forget: pending };
 }
