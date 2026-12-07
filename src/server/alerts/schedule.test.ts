@@ -69,6 +69,10 @@ describe("parseSubscription", () => {
     // 65 bytes, but not a point on the curve.
     expect(parseSubscription({ endpoint, keys: { ...keys, p256dh: "B".repeat(87) } })).toBeNull();
     expect(parseSubscription({ endpoint, keys: { ...keys, p256dh: keys.p256dh.slice(0, 40) } })).toBeNull();
+    // The same point in hybrid form (0x06 or 0x07): on the curve, but no browser decrypts with it.
+    const point = Buffer.from(keys.p256dh, "base64url");
+    const hybrid = Buffer.concat([Buffer.from([0x06 | (point[64] & 1)]), point.subarray(1)]).toString("base64url");
+    expect(parseSubscription({ endpoint, keys: { ...keys, p256dh: hybrid } })).toBeNull();
     expect(parseSubscription({ endpoint, keys: { ...keys, auth: "a".repeat(30) } })).toBeNull();
     expect(parseSubscription({ endpoint, keys: { ...keys, auth: keys.auth.slice(0, 10) } })).toBeNull();
     // These decode to valid keys, which pass every other check: Buffer
