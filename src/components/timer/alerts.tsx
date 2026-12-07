@@ -39,11 +39,12 @@ export function Alerts({ store, sessions, flushed, onStart, checkInMinutes, onOf
     void (async () => {
       try {
         if (!open) return setOffer(false);
-        const device = await readDevice(open);
-        if (!live) return;
+        // Before the read: Alerts already on keep following the Sessions even
+        // when this device's setting can't be read.
         made = createBreakAlerts(open, flushed);
         setBreakAlerts(made);
-        setOffer(offerAlerts(device));
+        const device = await readDevice(open);
+        if (live) setOffer(offerAlerts(device));
       } catch (error) {
         console.error("Couldn't read the Alerts setting", error);
         if (live) setOffer(false);

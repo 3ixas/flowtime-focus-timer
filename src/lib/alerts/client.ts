@@ -325,6 +325,8 @@ export function createBreakAlerts(open: DeviceStore, flushed: () => Promise<void
           // This window's changes reach the store first: the store is what
           // every window goes by. While a write is still being tried, this waits.
           await flushed();
+          if (stopped) break;
+          if (again) continue;
           // Each change is followed by a fresh look, since the next may depend
           // on it; a few at most, so two windows can't keep each other going.
           await exclusive(async () => {

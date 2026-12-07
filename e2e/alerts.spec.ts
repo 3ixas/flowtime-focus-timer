@@ -312,6 +312,7 @@ test("a schedule that fails is tried again while the Break runs", async ({ page 
   await tap(page, "Start break");
   await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
 
+  await alertWorkDone(page);
   await page.clock.runFor(16 * SECOND);
   await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(2);
   const [first, second] = posted(seen, "/api/alerts/break-end").map((request) => request.postDataJSON());
