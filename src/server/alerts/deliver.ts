@@ -1,0 +1,107 @@
+// The two halves of an Alert at its time, run as workflow steps: check that it
+// is still current, then send it to every subscription of the person and
+// record the result.
+import { sendNotification, WebPushError } from "web-push";
+import { ALERT_TTL_SECONDS, type DeclarativePush } from "@/lib/alerts/push";
+import { vapid } from "./config";
+import { asService } from "./supabase";
+import { allowedPushEndpoint, MOST_SUBSCRIPTIONS } from "./push-endpoint";
+
+export interface Subscription {
+  id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
+export interface SendResult {
+  subscription: string;
+  /** The push service's HTTP status; 0 when it couldn't be reached. */
+  status: number;
+}
+
+export type Outcome = "sent" | "failed" | "cancelled";
+
+const SUBSCRIPTION_COLUMNS = "id, endpoint, p256dh, auth";
+
+/**
+ * Where the Alert goes now, or null when it no longer applies: its row is no
+ * longer 'scheduled' (the Break ended early, the Session was deleted or
+ * corrected, a newer Break replaced it) or is gone (the identity was deleted).
+ * If Supabase can't be read, the Alert is sent anyway to the subscriptions it
+ * was scheduled with: a missed Alert is the failure that ended the first
+ * version; an extra one is rare and harmless.
+ */
+export async function currentRecipients(
+  alertId: string,
+  scheduledWith: Subscription[],
+): Promise<Subscription[] | null> {
+  try {
+    const db = asService();
+    const { data: alert, error } = await db
+      .from("alerts")
+      .select("status, user_id")
+      .eq("id", alertId)
+      .maybeSingle();
+    if (error) throw error;
+    if (alert?.status !== "scheduled") return null;
+    const { data: subscriptions, error: failed } = await db
+      .from("push_subscriptions")
+      .select(SUBSCRIPTION_COLUMNS)
+      .eq("user_id", alert.user_id)
+      .is("dead_at", null)
+      .order("created_at", { ascending: false })
+      .limit(MOST_SUBSCRIPTIONS);
+    if (failed) throw failed;
+    return subscriptions;
+  } catch (error) {
+    console.error("Alert check failed; sending anyway", alertId, error);
+    return scheduledWith;
+  }
+}
+
+/**
+ * Sends the Alert to each subscription, marks those the push service has
+ * dropped (404, 410) as dead, and records the send. Never throws once
+ * anything was sent, so a retried step can't send twice.
+ */
+export async function deliver(
+  alertId: string,
+  push: DeclarativePush,
+  recipients: Subscription[],
+): Promise<{ outcome: Outcome; results: SendResult[] }> {
+  const vapidDetails = vapid();
+  const payload = JSON.stringify(push);
+  const results = await Promise.all(
+    recipients.map(async (subscription): Promise<SendResult> => {
+      // A row written straight to the table skips the route's check: check again here.
+      if (!allowedPushEndpoint(subscription.endpoint)) return { subscription: subscription.id, status: 0 };
+      try {
+        const response = await sendNotification(
+          { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
+          payload,
+          { TTL: ALERT_TTL_SECONDS, urgency: "high", vapidDetails, timeout: 10_000 },
+        );
+        return { subscription: subscription.id, status: response.statusCode };
+      } catch (error) {
+        if (!(error instanceof WebPushError)) console.error("Push failed", alertId, error);
+        return { subscription: subscription.id, status: error instanceof WebPushError ? error.statusCode : 0 };
+      }
+    }),
+  );
+  const outcome: Outcome = results.some(({ status }) => status >= 200 && status < 300) ? "sent" : "failed";
+  try {
+    const db = asService();
+    const dead = results.filter(({ status }) => status === 404 || status === 410).map((r) => r.subscription);
+    const now = new Date().toISOString();
+    const [recorded, marked] = await Promise.all([
+      db.from("alerts").update({ status: outcome, sent_at: now, results }).eq("id", alertId),
+      dead.length ? db.from("push_subscriptions").update({ dead_at: now }).in("id", dead) : null,
+    ]);
+    if (recorded.error) throw recorded.error;
+    if (marked?.error) throw marked.error;
+  } catch (error) {
+    console.error("Couldn't record the Alert", alertId, error);
+  }
+  return { outcome, results };
+}

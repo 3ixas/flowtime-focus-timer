@@ -288,6 +288,38 @@
   .timer-screen[data-from][data-mac] {
     background: linear-gradient(var(--bg), color-mix(in srgb, var(--a-mac), var(--b-mac) var(--mix)));
   }
+  /*
+   * First-run alerts (DESIGN.md): a full screen on the timer's own day light,
+   * over everything until it is answered.
+   */
+  .first-run {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    color: var(--ink);
+    background-color: var(--bg);
+    background-image: inherit;
+  }
+  .first-run:not([open]) {
+    display: none;
+  }
+  .first-run::backdrop {
+    background: transparent;
+  }
+  .first-run > :first-child {
+    margin-top: env(safe-area-inset-top);
+  }
+  .first-run-dock {
+    padding-bottom: calc(max(env(safe-area-inset-bottom), 12px) + 8px);
+  }
   .timer-field {
     box-shadow: inset 0 0 0 1px var(--control);
   }
@@ -555,6 +587,36 @@
 }
 
 @media (height <= 320px) {
+  /* First-run alerts in a small window: the words and both answers, in one view. */
+  .first-run-bell {
+    display: none;
+  }
+  .first-run-content {
+    padding: 14px 16px 8px;
+  }
+  .first-run h2 {
+    font-size: 22px;
+  }
+  .first-run p {
+    margin-top: 6px;
+    max-width: none;
+    font-size: 14px;
+  }
+  /* The status takes room only when it has something to say. */
+  .first-run p[role="status"]:empty {
+    min-height: 0;
+    margin-top: 0;
+  }
+  .first-run-dock {
+    display: flex;
+    flex-direction: row-reverse;
+    gap: 12px;
+    padding: 0 16px 16px;
+  }
+  .first-run-dock > button {
+    flex: 1;
+    height: 44px;
+  }
   .glance-hidden {
     display: none;
   }
@@ -678,6 +740,14 @@
 }
 
 @media (width >= 640px) and (height > 320px) {
+  .first-run-content {
+    width: 348px;
+    max-width: 100%;
+    margin-inline: auto;
+  }
+  .first-run-dock {
+    margin-bottom: auto;
+  }
   /* Short windows scroll rather than overlap. */
   .timer-screen {
     overflow-y: auto;

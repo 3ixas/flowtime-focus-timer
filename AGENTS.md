@@ -40,7 +40,10 @@ npm run lint
 npm test             # Vitest, including the WCAG contrast test
 npm run build        # next build, then the JS budget check
 npm run test:e2e     # Playwright on WebKit against the build; run npm run build first
+npm run test:integration  # Alert pipeline and RLS against a local Supabase (supabase start)
 ```
+
+The Alert screens build only with Alert keys: CI builds with the stand-ins in `e2e/alerts.env` and runs `test:e2e` with `E2E_ALERTS=1`.
 
 The first `test:e2e` on a machine needs `npx playwright install webkit`.
 

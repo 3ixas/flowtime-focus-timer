@@ -272,9 +272,13 @@ test.describe("menu commands", () => {
 });
 
 test.describe("login item", () => {
-  /** The Dock app: Safari reports the standalone display mode. */
+  /**
+   * The Dock app: Safari reports the standalone display mode. Without push,
+   * so the first-run Alerts offer (alerts.spec.ts) stays out of the way.
+   */
   async function asDockApp(page: Page) {
     await page.addInitScript(() => {
+      delete (window as Partial<Window & typeof globalThis>).PushManager;
       const matchMedia = window.matchMedia.bind(window);
       window.matchMedia = (query: string) =>
         query === "(display-mode: standalone)"

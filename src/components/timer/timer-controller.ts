@@ -298,10 +298,14 @@ export class TimerController {
     this.settleUnsaved();
   }
 
-  /** Resolves once every write so far has reached the local store. */
-  flushed(): Promise<void> {
-    return this.saving;
-  }
+  /** Resolves once every write, including any made while waiting, has reached the local store. */
+  flushed = async (): Promise<void> => {
+    let writes: number;
+    do {
+      writes = this.writes;
+      await this.saving;
+    } while (this.writes !== writes);
+  };
 
   unlockAudio() {
     this.chime.unlock();

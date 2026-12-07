@@ -30,6 +30,9 @@ export function Timer() {
   const [sheetsFailed, setSheetsFailed] = useState(false);
   // The login-item step, offered on the start screen of the Mac's first open.
   const [loginItem, setLoginItem] = useState(false);
+  // The first-run Alerts offer is due, or not yet known (null): the
+  // login-item step waits for it.
+  const [offering, setOffering] = useState<boolean | null>(null);
   useEffect(() => {
     let retry: ReturnType<typeof setTimeout> | undefined;
     const load = () =>
@@ -250,7 +253,18 @@ export function Timer() {
         />
       )}
       {shortcutsOpen && sheets && <sheets.ShortcutsSheet onClose={() => openShortcuts(false)} />}
-      {loginItem && ready && state.kind === "start" && !sheetOpen && !historyOpen && !shortcutsOpen && sheets && (
+      {ready && sheets && (
+        <sheets.Alerts
+          store={controller.store}
+          sessions={sessions}
+          flushed={controller.flushed}
+          onStart={state.kind === "start"}
+          checkInMinutes={controller.getSettings().checkInMinutes}
+          onOffer={setOffering}
+          onClose={() => controller.holdTaps()}
+        />
+      )}
+      {loginItem && ready && state.kind === "start" && offering === false && !sheetOpen && !historyOpen && !shortcutsOpen && sheets && (
         <sheets.LoginItemSheet
           onClose={() => {
             controller.holdTaps();

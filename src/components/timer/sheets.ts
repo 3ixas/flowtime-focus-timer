@@ -3,6 +3,7 @@
 // within its budget. The service worker precaches the chunk for offline use.
 // The chime comes with them: the timer takes no tap until they have loaded.
 export { createChime } from "./chime";
+export { Alerts } from "./alerts";
 export { BreakLengthSheet } from "./break-length-sheet";
 export { CheckInSheet, CorrectionSheet } from "./check-in-sheets";
 export {
