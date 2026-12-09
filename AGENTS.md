@@ -70,6 +70,7 @@ Device proof runs on `flowtime.eliasb.dev` after merge, by Elias, at the four mi
 - **Styling:** Tailwind utilities use the `DESIGN.md` token names (`bg-bg`, `bg-surface`, `text-ink`, `text-muted`, `border-control`, `font-timer`). The shadcn/ui names map onto the same tokens, but shadcn's `muted` is a surface while ours is secondary text: adapt any added component that uses `bg-muted`. Change a token's value only in `src/app/globals.css` and `DESIGN.md` together.
 - **Fonts:** Figtree for all interface text; Newsreader (`font-timer`) for the live timer number only. Every number uses tabular lining figures, set globally.
 - **External services:** each one (a Supabase project, Resend, Turnstile, VAPID keys) needs Elias's yes before it is created.
+- **Alerts in production:** the Supabase project is `ekvejkgueptqqtvytsgw` (`eu-west-2`), with anonymous sign-ins on and Turnstile as its captcha (the secret lives there). The Turnstile widget is Managed, for `flowtime.eliasb.dev` only. The Alert keys are Vercel Production variables only, so preview builds offer no Alerts; a changed public key reaches the site on the next Git deploy.
 
 ## Lessons that still apply
 
