@@ -1,10 +1,14 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page, type Request } from "@playwright/test";
+import { expect, type Locator, test, type Page, type Request } from "@playwright/test";
 
-// The account (#42): Settings → Account signs in with a 6-digit email code
-// behind invisible Turnstile, converts the device's anonymous identity, and
-// signs out to device-only mode, warning first about changes not yet sent;
-// the privacy note opens from sign-in and from Settings. Supabase and the app's
+// The account (#42, #43): Settings → Account signs in with a passkey or a
+// 6-digit email code behind invisible Turnstile, offers a passkey after a code
+// sign-in, converts the device's anonymous identity, and signs out to
+// device-only mode, warning first about changes not yet sent; the privacy
+// note opens from sign-in and from Settings. Every test runs as the installed
+// Home Screen app, where the passkey prompt comes from the system. The passkey
+// itself is stood in for here (WebKit under Playwright has no authenticator);
+// Supabase's side of it is tested against a local Supabase. Supabase and the app's
 // routes are answered here: the server side (the sign-up limit, the join,
 // row-level security) has its own tests against a local Supabase.
 //
@@ -27,17 +31,60 @@ test.skip(!process.env.E2E_ALERTS, "Build with e2e/alerts.env and set E2E_ALERTS
 
 const primary = (page: Page) => page.locator(".timer-primary");
 const view = (page: Page, name: string) => page.getByRole("dialog", { name });
+/** The message shown, whichever place it shows in (the passkey's, or the email step's). */
+const problem = (scope: Locator) => scope.getByRole("alert").filter({ hasText: /\S/ });
 const accountRow = (page: Page) => view(page, "Settings").getByRole("button", { name: /^Account/ });
 
 /**
  * The installed app with permission granted, a push subscription and
  * Turnstile passing; the first-run offers already answered. Turnstile's calls
- * are recorded on `window.turnstileCalls`.
+ * are recorded on `window.turnstileCalls`. A passkey stands in for iCloud
+ * Keychain's: `window.passkeyAnswer` set to "cancel" makes the person cancel
+ * the prompt, and "exists" finds the passkey already on the device; each ceremony is recorded on `window.passkeyCalls`, with
+ * whether the tap's activation was still live when it started.
  */
 async function installedApp(page: Page) {
   await page.addInitScript(() => {
     const calls: string[] = [];
     Object.assign(window, { turnstileCalls: calls });
+    const passkeyCalls: { kind: string; challenge: string; activated: boolean | null }[] = [];
+    Object.assign(window, { passkeyCalls });
+    if (typeof window.PublicKeyCredential !== "function") Object.assign(window, { PublicKeyCredential: class PublicKeyCredential {} });
+    const encode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const passkey = (response: object) => {
+      const credential = Object.create(window.PublicKeyCredential.prototype);
+      const rawId = Uint8Array.of(1, 2, 3, 4).buffer;
+      for (const [name, value] of Object.entries({
+        id: "AQIDBA",
+        rawId,
+        type: "public-key",
+        authenticatorAttachment: "platform",
+        response,
+        getClientExtensionResults: () => ({}),
+      })) {
+        Object.defineProperty(credential, name, { value });
+      }
+      return credential as PublicKeyCredential;
+    };
+    const ceremony = async (kind: string, options: CredentialCreationOptions | CredentialRequestOptions) => {
+      const challenge = encode(new Uint8Array(options.publicKey!.challenge as ArrayBuffer));
+      passkeyCalls.push({ kind, challenge, activated: navigator.userActivation?.isActive ?? null });
+      const answer = (window as unknown as { passkeyAnswer?: string }).passkeyAnswer;
+      if (answer === "cancel") throw new DOMException("The operation either timed out or was not allowed.", "NotAllowedError");
+      // This device already holds the account's passkey, which the server listed to leave out.
+      if (answer === "exists" && kind === "create") throw new DOMException("The credential is already registered.", "InvalidStateError");
+      const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+      const clientDataJSON = bytes(JSON.stringify({ type: `webauthn.${kind}`, challenge, origin: location.origin }));
+      return kind === "create"
+        ? passkey({ clientDataJSON, attestationObject: bytes("attestation"), getTransports: () => ["internal", "hybrid"] })
+        : passkey({ clientDataJSON, authenticatorData: bytes("data"), signature: bytes("signature"), userHandle: bytes("owner") });
+    };
+    Object.defineProperty(navigator, "credentials", {
+      value: {
+        get: (options: CredentialRequestOptions) => ceremony("get", options),
+        create: (options: CredentialCreationOptions) => ceremony("create", options),
+      },
+    });
     localStorage.setItem("flowtime.loginItemOffered", "1");
     Object.defineProperty(Navigator.prototype, "standalone", { get: () => true });
     const matchMedia = window.matchMedia.bind(window);
@@ -72,14 +119,71 @@ interface Server {
 
 const ANONYMOUS = { access_token: "anonymous-1", refresh_token: "anonymous-refresh", expires_in: 3600, user: { id: "visitor", is_anonymous: true } };
 const ACCOUNT = { access_token: "account-1", refresh_token: "account-refresh", expires_in: 3600, user: { id: "owner", email: EMAIL, is_anonymous: false } };
+/** A passkey challenge, each one new: valid for 5 minutes of the page's clock. */
+const challenges = { count: 0 };
+const challenge = () => {
+  challenges.count += 1;
+  return { challenge_id: `challenge-${challenges.count}`, expires_at: T0.getTime() / 1000 + 300 };
+};
+const challengeBytes = (count: number) => Buffer.from([count]).toString("base64url");
 
-/** Supabase and the app's routes, answering as they would. */
-async function server(page: Page, { otp = 200, verify = 200, join = 200 } = {}): Promise<Server> {
+/**
+ * Supabase and the app's routes, answering as they would. `passkeys` is the
+ * account's list of passkeys (null: the list can't be read), and grows when
+ * one is added; `passkeyVerify` answers a passkey sign-in.
+ */
+async function server(
+  page: Page,
+  {
+    otp = 200,
+    verify = 200,
+    join = 200,
+    passkeys = null as { id: string; friendly_name: string }[] | null,
+    passkeyVerify = 200,
+    failedChallenges = 0,
+    challengeRefusal = 500,
+  } = {},
+): Promise<Server> {
   const seen: Server = { requests: [] };
   await page.route(`${SUPABASE}/**`, async (route) => {
     seen.requests.push(route.request());
     const path = new URL(route.request().url()).pathname;
     if (path === "/auth/v1/signup") return route.fulfill({ json: ANONYMOUS });
+    if (path === "/auth/v1/passkeys/authentication/options") {
+      if (failedChallenges-- > 0) return route.fulfill({ status: challengeRefusal, json: {} });
+      const issued = challenge();
+      return route.fulfill({
+        json: { ...issued, options: { challenge: challengeBytes(challenges.count), rpId: "flowtime.eliasb.dev", timeout: 300000, userVerification: "preferred" } },
+      });
+    }
+    if (path === "/auth/v1/passkeys/authentication/verify") {
+      if (passkeyVerify !== 200) return route.fulfill({ status: passkeyVerify, json: { error_code: "webauthn_verification_failed" } });
+      return route.fulfill({ json: ACCOUNT });
+    }
+    if (path === "/auth/v1/passkeys/registration/options") {
+      const issued = challenge();
+      return route.fulfill({
+        json: {
+          ...issued,
+          options: {
+            challenge: challengeBytes(challenges.count),
+            rp: { id: "flowtime.eliasb.dev", name: "Flowtime" },
+            user: { id: "b3duZXI", name: EMAIL, displayName: EMAIL },
+            pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+            excludeCredentials: (passkeys ?? []).map(() => ({ id: "AQIDBA", type: "public-key" })),
+            authenticatorSelection: { residentKey: "required", userVerification: "preferred" },
+          },
+        },
+      });
+    }
+    if (path === "/auth/v1/passkeys/registration/verify") {
+      passkeys?.push({ id: "passkey-1", friendly_name: "iCloud Keychain" });
+      return route.fulfill({ json: { id: "passkey-1", friendly_name: "iCloud Keychain", created_at: T0.toISOString() } });
+    }
+    if (path === "/auth/v1/passkeys") {
+      if (!passkeys) return route.fulfill({ status: 404, json: {} });
+      return route.fulfill({ json: passkeys });
+    }
     if (path === "/auth/v1/otp") {
       if (otp === 403) return route.fulfill({ status: 403, json: { code: 403, msg: "Flowtime isn’t open for new accounts yet." } });
       return route.fulfill({ status: otp, json: {} });
@@ -209,7 +313,13 @@ for (const scheme of ["light", "dark"] as const) {
     // Return sends, as the button does.
     await account.getByRole("textbox", { name: "Email" }).press("Enter");
     await expect(account.getByText(`Enter the code sent to ${EMAIL}.`)).toBeVisible();
-    expect(await page.evaluate(() => (window as unknown as { turnstileCalls: string[] }).turnstileCalls)).toEqual(["turnstile", "turnstile removed"]);
+    // Once for the passkey's challenge, fetched on opening, and once for the code; each inside the dialog.
+    expect(await page.evaluate(() => (window as unknown as { turnstileCalls: string[] }).turnstileCalls)).toEqual([
+      "turnstile",
+      "turnstile removed",
+      "turnstile",
+      "turnstile removed",
+    ]);
     const [otp] = requested(seen, "/auth/v1/otp");
     expect(otp.postDataJSON()).toEqual({ email: EMAIL, create_user: true, data: {}, gotrue_meta_security: { captcha_token: "turnstile-token" } });
     const code = account.getByRole("textbox", { name: "Code" });
@@ -285,7 +395,7 @@ test("a join that fails leaves the device as it was, and the running Break's Ale
   await account.getByRole("button", { name: "Send code" }).click();
   await account.getByRole("textbox", { name: "Code" }).fill("123456");
   await account.getByRole("button", { name: "Sign in" }).click();
-  await expect(account.getByRole("alert")).toHaveText("Couldn’t sign in. Try again.");
+  await expect(problem(account)).toHaveText("Couldn’t sign in. Try again.");
   // The session the code started is ended; the device keeps its anonymous identity.
   expect(await bearer(requested(seen, "/auth/v1/logout")[0])).toBe("Bearer account-1");
   expect((await storedDevice(page))?.identity).toMatchObject({ accessToken: "anonymous-1" });
@@ -306,7 +416,9 @@ for (const scheme of ["light", "dark"] as const) {
     const account = view(page, "Account");
     await account.getByRole("textbox", { name: "Email" }).fill("someone@example.com");
     await account.getByRole("button", { name: "Send code" }).click();
-    await expect(account.getByRole("alert")).toHaveText("Flowtime isn’t open for new accounts yet.");
+    await expect(problem(account)).toHaveText("Flowtime isn’t open for new accounts yet.");
+    // Under the field, not under the passkey's button.
+    expect((await problem(account).boundingBox())!.y).toBeGreaterThan((await account.getByRole("textbox", { name: "Email" }).boundingBox())!.y);
     await expect(account.getByRole("textbox", { name: "Code" })).toHaveCount(0);
     await expectNoAxeViolations(page, "sign in, refused");
   });
@@ -324,7 +436,7 @@ for (const scheme of ["light", "dark"] as const) {
     await account.getByRole("button", { name: "Send code" }).click();
     await account.getByRole("textbox", { name: "Code" }).fill("654321");
     await account.getByRole("button", { name: "Sign in" }).click();
-    await expect(account.getByRole("alert")).toHaveText("That code didn’t work. Check it, or send a new one.");
+    await expect(problem(account)).toHaveText("That code didn’t work. Check it, or send a new one.");
     await expectNoAxeViolations(page, "code step, wrong code");
     await account.getByRole("button", { name: "Send a new code" }).click();
     await expect(account.getByRole("status")).toHaveText("New code sent.");
@@ -430,7 +542,7 @@ for (const scheme of ["light", "dark"] as const) {
     expect(await page.evaluate(() => navigator.locks.request("x", async () => {}).then(() => "held", () => "failed"))).toBe("failed");
     const account = view(page, "Account");
     await account.getByRole("button", { name: "Sign out" }).click();
-    await expect(account.getByRole("alert")).toHaveText("Couldn’t sign out. Try again.");
+    await expect(problem(account)).toHaveText("Couldn’t sign out. Try again.");
     expect(requested(seen, "/auth/v1/logout")).toEqual([]);
     expect((await storedDevice(page))?.identity).toMatchObject({ email: EMAIL });
     await expectNoAxeViolations(page, "sign out failed");
@@ -465,3 +577,290 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(view(page, "Account").getByRole("textbox", { name: "Email" })).toBeVisible();
   });
 }
+
+// --- Passkeys (#43) ------------------------------------------------------------------
+
+interface PasskeyCall {
+  kind: "get" | "create";
+  challenge: string;
+  activated: boolean | null;
+}
+
+const passkeyCalls = (page: Page) => page.evaluate(() => (window as unknown as { passkeyCalls: PasskeyCall[] }).passkeyCalls);
+
+/** Opens Settings → Account, signed out, with no first-run offer in the way. */
+async function openAccount(page: Page) {
+  await openAt(page);
+  await page.getByRole("dialog", { name: "Know when time is up" }).getByRole("button", { name: "Not now" }).click();
+  await openSettings(page);
+  await accountRow(page).click();
+  return view(page, "Account");
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`signs in with a passkey: no email, and the device joins the account, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await installedApp(page);
+    const seen = await server(page);
+    const account = await openAccount(page);
+    const passkeyButton = account.getByRole("button", { name: "Sign in with passkey" });
+    await expect(passkeyButton).toBeVisible();
+    // The challenge is fetched on opening, behind Turnstile, ready for the tap.
+    await expect.poll(() => requested(seen, "/auth/v1/passkeys/authentication/options").length).toBe(1);
+    const [options] = requested(seen, "/auth/v1/passkeys/authentication/options");
+    expect(options.postDataJSON()).toEqual({ gotrue_meta_security: { captcha_token: "turnstile-token" } });
+    await expectNoAxeViolations(page, "sign in, passkey and email");
+
+    await passkeyButton.click();
+    await expect(view(page, "Settings")).toBeVisible();
+    await expect(accountRow(page)).toHaveAccessibleName(new RegExp(`Account\\s*${EMAIL}`));
+    const [call] = await passkeyCalls(page);
+    // Started in the tap's own turn (the activation still live), with the challenge fetched on opening.
+    expect(call.kind).toBe("get");
+    expect(call.activated).toBe(true);
+    expect(requested(seen, "/auth/v1/passkeys/authentication/options")).toHaveLength(1);
+    const [verify] = requested(seen, "/auth/v1/passkeys/authentication/verify");
+    const body = verify.postDataJSON();
+    expect(body.challenge_id).toBe(`challenge-${Buffer.from(call.challenge, "base64url")[0]}`);
+    expect(body.credential).toMatchObject({
+      id: "AQIDBA",
+      rawId: "AQIDBA",
+      type: "public-key",
+      authenticatorAttachment: "platform",
+      response: { authenticatorData: "ZGF0YQ", signature: "c2lnbmF0dXJl", userHandle: "b3duZXI" },
+    });
+    expect(requested(seen, "/auth/v1/otp")).toEqual([]);
+    expect((await storedDevice(page))?.identity).toMatchObject({ email: EMAIL, accessToken: "account-1" });
+  });
+}
+
+test("a passkey sign-in converts the device's anonymous identity, as the email code does", async ({ page }) => {
+  await installedApp(page);
+  const seen = await server(page);
+  await openAt(page);
+  await page.getByRole("dialog", { name: "Know when time is up" }).getByRole("button", { name: "Turn on alerts" }).click();
+  await page.getByRole("dialog", { name: "Allow Flowtime in your Focus modes" }).getByRole("button", { name: "Done" }).click();
+  await page.clock.runFor(GUARD);
+  await openSettings(page);
+  await accountRow(page).click();
+  await expect.poll(() => requested(seen, "/auth/v1/passkeys/authentication/options").length).toBe(1);
+  await view(page, "Account").getByRole("button", { name: "Sign in with passkey" }).click();
+  await expect(accountRow(page)).toHaveAccessibleName(new RegExp(EMAIL));
+  const [join] = requested(seen, "/api/account/join");
+  expect(await bearer(join)).toBe("Bearer account-1");
+  expect(join.postDataJSON()).toEqual({ anonymous: "anonymous-1" });
+  expect(await bearer(requested(seen, "/api/alerts/subscription").at(-1)!)).toBe("Bearer account-1");
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`a cancelled passkey falls back to the email code with a plain message, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await installedApp(page);
+    const seen = await server(page);
+    const account = await openAccount(page);
+    await expect.poll(() => requested(seen, "/auth/v1/passkeys/authentication/options").length).toBe(1);
+    await page.evaluate(() => Object.assign(window, { passkeyAnswer: "cancel" }));
+    await account.getByRole("button", { name: "Sign in with passkey" }).click();
+    await expect(problem(account)).toHaveText("No passkey used. Sign in with an email code instead.");
+    // Under the passkey's button, above the email step.
+    const message = (await problem(account).boundingBox())!;
+    expect(message.y).toBeGreaterThan((await account.getByRole("button", { name: "Sign in with passkey" }).boundingBox())!.y);
+    expect(message.y).toBeLessThan((await account.getByRole("textbox", { name: "Email" }).boundingBox())!.y);
+    expect(requested(seen, "/auth/v1/passkeys/authentication/verify")).toEqual([]);
+    expect((await storedDevice(page))?.identity ?? null).toBeNull();
+    // A new challenge for trying again: the last one is spent.
+    await expect.poll(() => requested(seen, "/auth/v1/passkeys/authentication/options").length).toBe(2);
+    await expectNoAxeViolations(page, "passkey cancelled");
+
+    // The email code still works from here.
+    await account.getByRole("textbox", { name: "Email" }).fill(EMAIL);
+    await account.getByRole("button", { name: "Send code" }).click();
+    await account.getByRole("textbox", { name: "Code" }).fill("123456");
+    await account.getByRole("button", { name: "Sign in" }).click();
+    await expect(accountRow(page)).toHaveAccessibleName(new RegExp(EMAIL));
+  });
+
+  test(`a passkey the server refuses says so, and the email code is offered, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await installedApp(page);
+    const seen = await server(page, { passkeyVerify: 400 });
+    const account = await openAccount(page);
+    await expect.poll(() => requested(seen, "/auth/v1/passkeys/authentication/options").length).toBe(1);
+    await account.getByRole("button", { name: "Sign in with passkey" }).click();
+    await expect(problem(account)).toHaveText("Couldn’t sign in with a passkey. Try again, or use an email code.");
+    await expect(account.getByRole("textbox", { name: "Email" })).toBeVisible();
+    expect((await storedDevice(page))?.identity ?? null).toBeNull();
+    await expectNoAxeViolations(page, "passkey refused");
+  });
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`after creating the account with a code, offers a passkey; adding it returns to Settings, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await installedApp(page);
+    const seen = await server(page, { passkeys: [] });
+    const account = await openAccount(page);
+    await account.getByRole("textbox", { name: "Email" }).fill(EMAIL);
+    await account.getByRole("button", { name: "Send code" }).click();
+    await account.getByRole("textbox", { name: "Code" }).fill("123456");
+    await account.getByRole("button", { name: "Sign in" }).click();
+
+    await expect(account.getByText("Sign in with a passkey next time, instead of a code.")).toBeVisible();
+    expect(await bearer(requested(seen, "/auth/v1/passkeys").at(-1)!)).toBe("Bearer account-1");
+    await expect.poll(() => requested(seen, "/auth/v1/passkeys/registration/options").length).toBe(1);
+    expect(await bearer(requested(seen, "/auth/v1/passkeys/registration/options")[0])).toBe("Bearer account-1");
+    await expectNoAxeViolations(page, "passkey offer");
+
+    await account.getByRole("button", { name: "Add passkey" }).click();
+    await expect(view(page, "Settings")).toBeVisible();
+    const [call] = await passkeyCalls(page);
+    expect(call.kind).toBe("create");
+    expect(call.activated).toBe(true);
+    const [verify] = requested(seen, "/auth/v1/passkeys/registration/verify");
+    expect(await bearer(verify)).toBe("Bearer account-1");
+    expect(verify.postDataJSON()).toMatchObject({
+      challenge_id: expect.stringMatching(/^challenge-/),
+      credential: { id: "AQIDBA", type: "public-key", response: { attestationObject: "YXR0ZXN0YXRpb24", transports: ["internal", "hybrid"] } },
+    });
+
+    await accountRow(page).click();
+    await expect(view(page, "Account").getByText("iCloud Keychain")).toBeVisible();
+    await expectNoAxeViolations(page, "account, with a passkey");
+  });
+}
+
+test("Not now returns to Settings; Account offers the passkey again, and a cancelled one says so", async ({ page }) => {
+  await installedApp(page);
+  const seen = await server(page, { passkeys: [] });
+  const account = await openAccount(page);
+  await account.getByRole("textbox", { name: "Email" }).fill(EMAIL);
+  await account.getByRole("button", { name: "Send code" }).click();
+  await account.getByRole("textbox", { name: "Code" }).fill("123456");
+  await account.getByRole("button", { name: "Sign in" }).click();
+  await account.getByRole("button", { name: "Not now" }).click();
+  await expect(view(page, "Settings")).toBeVisible();
+  expect(requested(seen, "/auth/v1/passkeys/registration/verify")).toEqual([]);
+
+  await accountRow(page).click();
+  await view(page, "Account").getByRole("button", { name: "Add a passkey" }).click();
+  await expect.poll(() => requested(seen, "/auth/v1/passkeys/registration/options").length).toBe(2);
+  await page.evaluate(() => Object.assign(window, { passkeyAnswer: "cancel" }));
+  await view(page, "Account").getByRole("button", { name: "Add passkey" }).click();
+  await expect(problem(view(page, "Account"))).toHaveText("No passkey added.");
+  await view(page, "Account").getByRole("button", { name: "Cancel" }).click();
+  await expect(view(page, "Account").getByRole("button", { name: "Add a passkey" })).toBeVisible();
+});
+
+test("a challenge that couldn't be fetched on opening is fetched on the tap", async ({ page }) => {
+  await installedApp(page);
+  const seen = await server(page, { failedChallenges: 1 });
+  const account = await openAccount(page);
+  await expect.poll(() => requested(seen, "/auth/v1/passkeys/authentication/options").length).toBe(1);
+  await account.getByRole("button", { name: "Sign in with passkey" }).click();
+  await expect(view(page, "Settings")).toBeVisible();
+  expect(requested(seen, "/auth/v1/passkeys/authentication/options")).toHaveLength(2);
+  expect(requested(seen, "/auth/v1/passkeys/authentication/verify")).toHaveLength(1);
+});
+
+test("a challenge refused for too many tries says so", async ({ page }) => {
+  await installedApp(page);
+  const seen = await server(page, { failedChallenges: 2, challengeRefusal: 429 });
+  const account = await openAccount(page);
+  await expect.poll(() => requested(seen, "/auth/v1/passkeys/authentication/options").length).toBe(1);
+  await account.getByRole("button", { name: "Sign in with passkey" }).click();
+  await expect(problem(account)).toHaveText("Too many tries. Try again in a few minutes, or use an email code.");
+  expect(await passkeyCalls(page)).toEqual([]);
+  // The email code is still the way in.
+  await expect(account.getByRole("textbox", { name: "Email" })).toBeVisible();
+  await expect(account.getByRole("button", { name: "Send code" })).toBeEnabled();
+  // Not asked again at once: the limit holds for a while.
+  await page.clock.runFor(5 * SECOND);
+  expect(requested(seen, "/auth/v1/passkeys/authentication/options")).toHaveLength(2);
+  // A minute on, the next challenge is ready, so the next tap starts in its own turn.
+  await page.clock.runFor(60 * SECOND);
+  await expect.poll(() => requested(seen, "/auth/v1/passkeys/authentication/options").length).toBe(3);
+  await account.getByRole("button", { name: "Sign in with passkey" }).click();
+  await expect(view(page, "Settings")).toBeVisible();
+  expect(await passkeyCalls(page)).toEqual([expect.objectContaining({ activated: true })]);
+});
+
+test("a challenge refused on opening is asked for again a minute on", async ({ page }) => {
+  await installedApp(page);
+  const seen = await server(page, { failedChallenges: 1, challengeRefusal: 429 });
+  const account = await openAccount(page);
+  await expect.poll(() => requested(seen, "/auth/v1/passkeys/authentication/options").length).toBe(1);
+  await page.clock.runFor(60 * SECOND);
+  await expect.poll(() => requested(seen, "/auth/v1/passkeys/authentication/options").length).toBe(2);
+  await account.getByRole("button", { name: "Sign in with passkey" }).click();
+  await expect(view(page, "Settings")).toBeVisible();
+  expect(await passkeyCalls(page)).toEqual([expect.objectContaining({ activated: true })]);
+});
+
+test("a sign-in refused for too many tries has the next challenge ready", async ({ page }) => {
+  await installedApp(page);
+  const seen = await server(page, { passkeyVerify: 429 });
+  const account = await openAccount(page);
+  await expect.poll(() => requested(seen, "/auth/v1/passkeys/authentication/options").length).toBe(1);
+  await account.getByRole("button", { name: "Sign in with passkey" }).click();
+  await expect(problem(account)).toHaveText("Too many tries. Try again in a few minutes, or use an email code.");
+  // The challenge itself wasn't refused: the next one is fetched at once, so the next tap starts in its own turn.
+  await expect.poll(() => requested(seen, "/auth/v1/passkeys/authentication/options").length).toBe(2);
+  await expect(account.getByRole("button", { name: "Send code" })).toBeEnabled();
+  await account.getByRole("button", { name: "Sign in with passkey" }).click();
+  await expect.poll(async () => (await passkeyCalls(page)).length).toBe(2);
+  expect((await passkeyCalls(page))[1]).toEqual(expect.objectContaining({ activated: true }));
+});
+
+test("signed in, Account offers a passkey when the list can't be read, and one already on the device counts", async ({ page }) => {
+  await installedApp(page);
+  // The list of passkeys can't be read (404).
+  const seen = await server(page);
+  const account = await openAccount(page);
+  await account.getByRole("textbox", { name: "Email" }).fill(EMAIL);
+  await account.getByRole("button", { name: "Send code" }).click();
+  await account.getByRole("textbox", { name: "Code" }).fill("123456");
+  await account.getByRole("button", { name: "Sign in" }).click();
+  // No offer when the list can't be read: straight to Settings.
+  await expect(view(page, "Settings")).toBeVisible();
+  await accountRow(page).click();
+  await view(page, "Account").getByRole("button", { name: "Add a passkey" }).click();
+  await expect.poll(() => requested(seen, "/auth/v1/passkeys/registration/options").length).toBe(1);
+  await page.evaluate(() => Object.assign(window, { passkeyAnswer: "exists" }));
+  await view(page, "Account").getByRole("button", { name: "Add passkey" }).click();
+  // Back to the signed-in view: there is a passkey, as asked; nothing new was sent.
+  await expect(view(page, "Account").getByRole("button", { name: "Sign out" })).toBeVisible();
+  expect(requested(seen, "/auth/v1/passkeys/registration/verify")).toEqual([]);
+});
+
+test("an account with two passkeys says so", async ({ page }) => {
+  await installedApp(page);
+  await server(page, {
+    passkeys: [
+      { id: "passkey-1", friendly_name: "iCloud Keychain" },
+      { id: "passkey-2", friendly_name: "1Password" },
+    ],
+  });
+  const account = await openAccount(page);
+  await account.getByRole("button", { name: "Sign in with passkey" }).click();
+  await accountRow(page).click();
+  await expect(view(page, "Account").getByText("2 passkeys")).toBeVisible();
+});
+
+test("a passkey with no name shows as On", async ({ page }) => {
+  await installedApp(page);
+  await server(page, { passkeys: [{ id: "passkey-1", friendly_name: "" }] });
+  const account = await openAccount(page);
+  await account.getByRole("button", { name: "Sign in with passkey" }).click();
+  await accountRow(page).click();
+  await expect(view(page, "Account").getByText("On", { exact: true })).toBeVisible();
+});
+
+test("a sign-in with a passkey doesn't offer one", async ({ page }) => {
+  await installedApp(page);
+  const seen = await server(page, { passkeys: [{ id: "passkey-1", friendly_name: "iCloud Keychain" }] });
+  const account = await openAccount(page);
+  await expect.poll(() => requested(seen, "/auth/v1/passkeys/authentication/options").length).toBe(1);
+  await account.getByRole("button", { name: "Sign in with passkey" }).click();
+  await expect(view(page, "Settings")).toBeVisible();
+  expect(requested(seen, "/auth/v1/passkeys/registration/options")).toEqual([]);
+});
