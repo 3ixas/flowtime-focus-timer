@@ -272,6 +272,7 @@ export async function turnOnAlerts(open: DeviceStore, challengeHost?: HTMLElemen
         broken: false,
         turnedOff: false,
         identity: next,
+        endpoint: subscription.endpoint,
         // Sends from now on are looked at for one that didn't arrive.
         sendsSeen: device.sendsSeen ?? new Date().toISOString(),
       }));
@@ -302,20 +303,27 @@ export async function checkAlerts(open: DeviceStore): Promise<void> {
   const changed = await exclusive(async () => {
     const device = await readDevice(open);
     if (!device.on) return false;
-    let broken = alertsPermission() !== "granted";
+    const subscription = alertsPermission() === "granted" ? await currentSubscription() : null;
+    let broken = !subscription;
     let failed: (MissedAlert & { sentAt: string }) | null = null;
-    if (!broken) {
-      const subscription = await currentSubscription();
-      if (!subscription) broken = true;
-      else {
+    // Asked even when this device can't take Alerts any more (permission
+    // withdrawn, the browser's subscription gone): a send that failed before
+    // is still said, from the endpoint it registered.
+    const endpoint = subscription?.endpoint ?? device.endpoint;
+    if (endpoint) {
+      try {
         const response = await request(open, "/api/alerts/health", {
-          endpoint: subscription.endpoint,
+          endpoint,
           ...(device.sendsSeen && { since: device.sendsSeen }),
         });
         if (!response.ok) throw new Error(`Couldn't check Alerts: ${response.status}`);
         const health = (await response.json()) as { subscription: string; failed: (MissedAlert & { sentAt: string }) | null };
-        broken = health.subscription !== "live";
+        broken ||= health.subscription !== "live";
         failed = health.failed;
+      } catch (error) {
+        // Broken here whatever the server says: said so, offline too.
+        if (!broken) throw error;
+        console.error("Couldn't look for failed sends", error);
       }
     }
     const checkedAt = new Date().toISOString();

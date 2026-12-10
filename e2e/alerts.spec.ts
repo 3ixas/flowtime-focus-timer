@@ -889,6 +889,27 @@ test("the launch check finds permission withdrawn or the subscription gone", asy
   await expect(help(page)).toBeVisible();
 });
 
+test("with the subscription gone, a send that failed before is still said", async ({ page }) => {
+  const failedAt = new Date("2026-12-05T13:32:00.000Z").toISOString();
+  const sentAt = new Date("2026-12-05T13:32:05.000Z").toISOString();
+  const seen = await alertsOnBefore(page, () =>
+    server(page, {
+      health: () => {
+        const since = posted(seen, "/api/alerts/health").at(-1)?.postDataJSON().since;
+        return { subscription: "dead", failed: since && since < sentAt ? { kind: "breakEnd", at: failedAt, sentAt } : null };
+      },
+    }),
+  );
+  const { endpoint } = posted(seen, "/api/alerts/subscription")[0].postDataJSON();
+  // The browser has lost it too.
+  await page.evaluate(() => localStorage.removeItem("e2e.subscription"));
+  await page.reload();
+  await expect(notice(page, "Alerts stopped working · Turn back on")).toBeVisible();
+  await expect(notice(page, "Your Break alert at 13:32 couldn’t be delivered.")).toBeVisible();
+  // Asked about the endpoint this device registered.
+  expect(posted(seen, "/api/alerts/health").at(-1)!.postDataJSON().endpoint).toBe(endpoint);
+});
+
 test("a schedule refused for want of a subscription says Alerts stopped working", async ({ page }) => {
   const seen = await alertsOnBefore(page, () => server(page, { scheduleStatus: 409 }));
   await tap(page, "Start Focus");

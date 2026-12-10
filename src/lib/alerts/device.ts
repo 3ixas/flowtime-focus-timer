@@ -26,6 +26,8 @@ export interface AlertsDevice {
   turnedOff: boolean;
   /** The anonymous identity holding this device's push subscription. */
   identity: Identity | null;
+  /** That subscription's endpoint: its sends can be looked up after the browser has lost it. */
+  endpoint: string | null;
   /** The Break-end Alert this device last asked the server for. */
   pending: PendingAlert | null;
   /** The Check-in this device last asked the server for. */
@@ -49,6 +51,7 @@ export const NO_ALERTS: AlertsDevice = {
   on: false,
   turnedOff: false,
   identity: null,
+  endpoint: null,
   pending: null,
   checkIn: null,
   broken: false,
