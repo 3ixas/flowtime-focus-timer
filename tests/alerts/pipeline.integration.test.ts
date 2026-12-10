@@ -416,7 +416,7 @@ describe("Break-end Alert pipeline", () => {
     expect(sentTo(person.subscriptions[0].endpoint)).toHaveLength(1);
   });
 
-  it("refuses a cancel it can't record past the hourly limit, so the device asks again", async () => {
+  it("refuses a cancel it can't record past the records' hourly limit, so the device asks again", async () => {
     const person = await personWith("ok");
     const sessionId = randomUUID();
     const { error } = await asAdmin()
@@ -428,6 +428,7 @@ describe("Break-end Alert pipeline", () => {
           session_id: randomUUID(),
           target_at: new Date().toISOString(),
           status: "cancelled",
+          record: true,
         })),
       );
     if (error) throw error;

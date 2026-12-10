@@ -7,7 +7,7 @@
 // steps for adding Flowtime to the Home Screen, once. Loaded with the timer's sheets.
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { alertsConfigured, alertsPermission, alertsSupported, checkAlerts, createAlerts, installedApp, type MissedAlert, offerAlerts, safariTab, skipAlerts, TURN_ON_FAILED, turnOnAlerts } from "@/lib/alerts/client";
+import { alertsConfigured, alertsPaused, alertsPermission, alertsSupported, checkAlerts, createAlerts, installedApp, type MissedAlert, offerAlerts, pausedLine, safariTab, skipAlerts, TURN_ON_FAILED, turnOnAlerts } from "@/lib/alerts/client";
 import { ALERTS_CHANGED, type AlertsChange, type AlertsDevice, type DeviceStore, readDevice, updateDevice } from "@/lib/alerts/device";
 import { heldAlert, type PendingAlert } from "@/lib/alerts/plan";
 import type { CheckInMinutes, Session, TimerState } from "@/lib/session/engine";
@@ -320,6 +320,8 @@ function Notices({
       : !device.on && device.offered && !device.turnedOff && alertsSupported() && installedApp()
         ? ["Alerts off", "Turn on"]
         : null;
+  // Past the month's ceiling: nothing to tap, the date says when they return.
+  const paused = !line && device.on && alertsPaused(device) ? device.paused : null;
   const turnOn = async () => {
     if (busy) return;
     // Denied, the browser won't ask again: the steps say where to allow it.
@@ -346,6 +348,7 @@ function Notices({
           </button>
         </p>
       )}
+      {paused && <p className={NOTICE}>{pausedLine(paused)}</p>}
       <p role="status" className="text-center text-[14.5px] empty:hidden">
         {failed ? TURN_ON_FAILED : ""}
       </p>
