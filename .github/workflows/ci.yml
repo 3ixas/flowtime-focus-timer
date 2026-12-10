@@ -50,7 +50,7 @@ jobs:
           version: 2.122.1
       - run: npm ci
       - name: Start local Supabase (database, auth, API and the mail catcher for email codes)
-        run: supabase start -x studio,imgproxy,logflare,vector,supavisor,edge-runtime,realtime,storage-api,postgres-meta
+        run: supabase start -x studio,imgproxy,logflare,vector,supavisor,edge-runtime,storage-api,postgres-meta
       - name: Integration tests (Alerts, email codes, passkeys, sign-up limit, account join, RLS)
         run: npm run test:integration
 

@@ -177,8 +177,8 @@ How the loop feels in the hand: start Focus, take a Break, return, end the Sessi
 
 ### Sheets
 
-- **Sheets are only for questions that interrupt and for options.** These are the Check-in, "When did you stop?", the Forgotten Focus Correction and Break length.
-- **Check-in and Correction sheets can't be dismissed.**
+- **Sheets are only for questions that interrupt and for options.** These are the Check-in, "When did you stop?", the Forgotten Focus Correction, the choice between two running Focuses ([Live Session](#live-session)) and Break length.
+- **Check-in, Correction and the two-Focus choice can't be dismissed.**
   - They have no grab handle, and neither pulling down nor tapping the scrim closes them.
   - A dismissal would be a silent answer, and #9 rule 1 forbids silent time changes.
 - **History and Break length can be dismissed** by the chevron or Done, a tap on the scrim, or pulling down.
@@ -294,6 +294,16 @@ Signing in with a passkey or an email code, signing out and the privacy note, be
 - **Signed in:** signing in returns to Settings, whose row now shows the email. The device's History joins the account without asking; once it is on the server, a line under the Account row, in `muted`, says "Added 12 Sessions from this device." ("Added 1 Session…"), until Account opens again. Nothing shows when nothing was added or it couldn't be sent yet (it goes on the next sync). The Account view shows the email (and the passkey) on a `surface` card, then "Sign out" and "Delete account" (disabled until account deletion, #46).
 - **Sign out** returns to Settings showing "Sign in". The device is back in device-only mode: no identity and Alerts off, so the start screen offers "Alerts off · Turn on". The account keeps the History; the device's copy of its Sessions and tags goes, apart from a Session still running and anything the account doesn't hold yet, which stay with the device, with the tags they use, and join the account at the next sign-in (a device signed in before sync that never synced keeps all of it). A sign-out the page didn't live to finish is finished the next time the app opens, and one the server made by ending the account's session, once the device is anonymous again. Settings stay as they are. Changes are sent first; if some still can't be, it asks first, in the card: "3 changes haven't synced. Sign out anyway?" ("1 change hasn't synced."), with "Sign out" filled in `ink` and "Cancel" outlined. If the device itself fails, "Couldn't sign out. Try again." shows under the card.
 - **Privacy:** a note in five short parts under semibold headings: On this device, On the server, Services, Where, and who can see it, Deleting it. It opens from Settings → Privacy and from the email step, and goes back to where it was opened. Its text scrolls as a focusable region.
+
+## Live Session
+
+One Session runs per account, and every signed-in device shows it. Built in [#45](https://github.com/3ixas/flowtime-focus-timer/issues/45). Renders: [`live-session-iphone.png`](docs/design/screens/live-session-iphone.png) and [`live-session-mac.png`](docs/design/screens/live-session-mac.png), light then dark: the two-Focus choice.
+
+- **Live:** while the app is open, a Session started, ended or changed on one device shows on the others within 2 seconds, with no notice of its own: the timer simply moves to the Session's current state. Undo stays on the device that was tapped. A device that was closed or in the background catches up when it opens, comes back on screen or takes focus.
+- **Starting:** a tap on Start Focus (or Back to Focus after a Break) first asks the account whether a Session is already running, for up to 1.5 seconds; taps wait meanwhile. If one is, the device shows it instead of starting another. Offline, or if the account doesn't answer in time, the Focus starts as before, at the time of the tap.
+- **Two Focuses started offline:** the device that syncs second asks once, on a sheet over its timer: "A Focus was already running on your iPhone from 09:14" ("your iPad", "your Mac"; "another device" when the other app didn't say), then "This one started at 09:21." Two buttons: "Keep that one" and "Keep this one", the earlier start's filled (`ink`) and first, the other outlined. The one not kept is discarded, as a discarded Focus is. Like the Check-in, the sheet can't be dismissed and holds taps for 450 ms when it appears. Until it's answered, this device's Focus stays on this device only and its Alerts are not scheduled.
+- **Device names:** iPhone, iPad or Mac, from the browser. "MacBook" can't be told from an iMac, so it says "your Mac".
+- **Alerts:** a Break-end or Check-in Alert goes to every device with Alerts on, and each one checks the account's current state when it's due: a Break ended early, a Check-in answered or a Session deleted on any device stops it everywhere, even when that device has Alerts off.
 
 ## Mac
 

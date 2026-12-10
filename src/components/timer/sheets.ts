@@ -8,6 +8,7 @@ export { keepInSync } from "./sync";
 export { BreakLengthSheet } from "./break-length-sheet";
 export { glanceOf, Phase, Stage } from "./stage";
 export { CheckInSheet, CorrectionSheet } from "./check-in-sheets";
+export { ConflictSheet } from "./conflict-sheet";
 export {
   FloatButton,
   Floating,

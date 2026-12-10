@@ -30,10 +30,15 @@ export function mark(outbox: { put(entry: OutboxEntry): Promise<unknown> }, keys
   return Promise.all(keys.map((id) => outbox.put({ id, madeAt, version: crypto.randomUUID() })));
 }
 
-export function outboxChanged() {
+/** What the hint says: `now` for a tap on the timer, which other devices should show at once. */
+export interface OutboxChange {
+  now: boolean;
+}
+
+export function outboxChanged({ now = false } = {}) {
   // Only a hint to send soon (sync also runs on its own): it must never fail
   // the write that made it, wherever the store runs.
   try {
-    window.dispatchEvent(new Event(OUTBOX_CHANGED));
+    window.dispatchEvent(new CustomEvent<OutboxChange>(OUTBOX_CHANGED, { detail: { now } }));
   } catch {}
 }

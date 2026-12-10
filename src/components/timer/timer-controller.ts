@@ -16,6 +16,7 @@ import {
   type Action,
   type Answer,
   type CheckInFloor,
+  type DeviceKind,
   type Session,
   type Settings,
   type TimerKind,
@@ -77,7 +78,21 @@ export interface TimerDeps {
   /** Runs after the browser has painted the current frame. */
   afterPaint?: (callback: () => void) => void;
   isVisible?: () => boolean;
+  /** This device, recorded on each Focus it starts. */
+  device?: DeviceKind | null;
 }
+
+/** The kind of device this is, from the browser (an iPad's Safari says it's a Mac, but has touch). */
+function deviceKind(): DeviceKind | null {
+  if (typeof navigator === "undefined") return null;
+  const agent = navigator.userAgent;
+  if (/iPhone/.test(agent)) return "iPhone";
+  if (/iPad/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1)) return "iPad";
+  return /Macintosh/.test(agent) ? "Mac" : null;
+}
+
+/** The actions that start a Focus: each checks first for one running on another device. */
+const STARTS_FOCUS: ReadonlySet<Action> = new Set<Action>(["startFocus", "backToFocus"]);
 
 const START: TimerState = { kind: "start", todayMs: null, breakRatio: DEFAULT_SETTINGS.breakRatio };
 
@@ -201,6 +216,14 @@ export class TimerController {
   private readonly newId: () => string;
   private readonly afterPaint: (callback: () => void) => void;
   private readonly pageVisible: () => boolean;
+  private readonly device: DeviceKind | null;
+  /**
+   * Set once History sync has loaded (signed in or not): asks the server,
+   * before a Focus starts, whether one is running on another device.
+   */
+  private beforeFocus: (() => Promise<void>) | null = null;
+  /** A Focus start is waiting on that check: taps wait too. */
+  private checking = false;
   /** The Float window, while the timer shows there. */
   private float: Window | null = null;
   private stopFloatListening: (() => void) | null = null;
@@ -220,6 +243,12 @@ export class TimerController {
         view.requestAnimationFrame(() => view.requestAnimationFrame(callback));
       });
     this.pageVisible = deps.isVisible ?? (() => document.visibilityState === "visible");
+    this.device = deps.device === undefined ? deviceKind() : deps.device;
+  }
+
+  /** The check a Focus start waits on (null: none). */
+  setBeforeFocus(check: (() => Promise<void>) | null) {
+    this.beforeFocus = check;
   }
 
   /** The timer is on screen in this page or in the Float window (the chime plays then). */
@@ -331,7 +360,7 @@ export class TimerController {
    * and a repeat finds the state already moved on.
    */
   command(name: "startFocus" | "endFocus"): boolean {
-    if (!this.snapshot.ready) return false;
+    if (!this.snapshot.ready || this.checking) return false;
     const action = actionsFor(this.derive(this.now())).primary;
     const wanted = name === "startFocus" ? ["startFocus", "backToFocus"] : ["takeBreak"];
     if (!action || !wanted.includes(action)) return false;
@@ -371,7 +400,7 @@ export class TimerController {
 
   /** Whether a tap would be taken now: false during the tap guard. */
   tapsOpen(): boolean {
-    return this.snapshot.ready && this.monotonic() >= this.guardUntil;
+    return this.snapshot.ready && !this.checking && this.monotonic() >= this.guardUntil;
   }
 
   /** Adds, edits or clears the running Focus's Intention. */
@@ -441,10 +470,29 @@ export class TimerController {
     this.guardUntil = Math.max(this.guardUntil, this.monotonic() + TAP_GUARD_MS);
   }
 
-  private perform(action: Action, options: { intention?: string } = {}): boolean {
-    const writes = applyAction(action, this.sessions, this.settings, this.now(), this.newId, {
+  private perform(action: Action, options: { intention?: string } = {}, at = this.now(), checked = false): boolean {
+    const check = this.beforeFocus;
+    if (check && !checked && STARTS_FOCUS.has(action)) {
+      // A Focus may be running on another device already: ask the server
+      // first, then start (at the tap's time) only if none showed up.
+      this.checking = true;
+      const generation = this.generation;
+      void (async () => {
+        try {
+          await check();
+        } catch (error) {
+          console.error("Couldn't check for a running Session", error);
+        }
+        if (generation === this.generation) await this.reload();
+        this.checking = false;
+        if (generation === this.generation) this.perform(action, options, at, true);
+      })();
+      return true;
+    }
+    const writes = applyAction(action, this.sessions, this.settings, at, this.newId, {
       ...options,
       checkInFloor: this.checkInFloor(),
+      startedOn: this.device,
     });
     if (!writes) return false;
     // A Take a break tapped here is a new offer with its own 5 seconds, even

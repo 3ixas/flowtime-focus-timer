@@ -22,6 +22,9 @@ export type CheckInMinutes = 60 | 90 | 120 | 180;
 
 export const DEFAULT_SETTINGS: Settings = { breakRatio: 5, checkInMinutes: 120, chime: true };
 
+/** The kind of device a Focus started on, named when asking which of two to keep. */
+export type DeviceKind = "iPhone" | "iPad" | "Mac";
+
 /** A stored Session: timestamps only (the spec's Session shape). */
 export interface Session {
   /** Client-generated UUID. */
@@ -48,6 +51,8 @@ export interface Session {
   deletedAt: string | null;
   /** When this device last observed the Session running. */
   lastSeenAt: string;
+  /** Where its Focus started (#45): absent on Sessions from before, null on an unknown device. */
+  startedOn?: DeviceKind | null;
 }
 
 export type SessionField = Exclude<keyof Session, "id" | "updatedAt">;
@@ -448,7 +453,9 @@ export function deriveState(
     const focusEnd = ms(session.focusEnd!);
     // Undo runs from the moment Take a break was tapped: the edit time, which
     // a clock set back before the start doesn't clamp the way the end is.
-    const ended = ms(session.updatedAt.focusEnd ?? session.focusEnd!);
+    // An edit made after a later one (a clock behind) is stamped after it,
+    // so the tap's own time is the moment this device last edited it.
+    const ended = Math.min(ms(session.updatedAt.focusEnd ?? session.focusEnd!), ms(session.lastSeenAt));
     const undoUntil = ended + UNDO_MS;
     // A tap that ends the Focus (Take a break, "I stopped at…") fixes its
     // Break ratio in the same moment. An end moved in History doesn't: no
@@ -482,20 +489,18 @@ export function deriveState(
 
 /** A change to a Session made at `now`, each changed field stamped for last-write-wins. */
 export function edit(session: Session, changes: Partial<Pick<Session, SessionField>>, now: number): Session {
-  const at = iso(now);
+  const fields = Object.keys(changes) as SessionField[];
+  // An edit is always later than what it replaces, even when this device's
+  // clock is behind the one that made it (set back, or another device's: a
+  // Session started elsewhere carries that device's clock, #45): merging
+  // and sync keep whichever side edited last, and must not keep the older
+  // value. One moment for the whole edit, so fields changed together stay
+  // together. `lastSeenAt` keeps the tap's own time.
+  const after = Math.max(...fields.map((field) => ms(session.updatedAt[field] ?? "") + 1).filter(Number.isFinite));
+  const at = iso(Math.max(now, after));
   const updatedAt = { ...session.updatedAt };
-  for (const field of Object.keys(changes) as SessionField[]) {
-    // An edit to the Intention or the Note is always later than the one it
-    // replaces, even when a clock set back says otherwise: `mergeSession`
-    // keeps whichever side edited last, and must not keep the older text.
-    // Phase fields keep the tap's own time; the store checks their order.
-    const previous = updatedAt[field];
-    updatedAt[field] =
-      PHASE_FIELDS.has(field) || previous === undefined || now > ms(previous)
-        ? at
-        : iso(ms(previous) + 1);
-  }
-  return { ...session, ...changes, updatedAt, lastSeenAt: at };
+  for (const field of fields) updatedAt[field] = at;
+  return { ...session, ...changes, updatedAt, lastSeenAt: iso(now) };
 }
 
 /** An Intention or a Note as stored: one line, trimmed and capped, or null when empty. */
@@ -504,7 +509,13 @@ export function cleanIntention(text: string | null | undefined): string | null {
   return trimmed === "" ? null : trimmed;
 }
 
-function newSession(id: string, settings: Settings, now: number, intention: string | null = null): Session {
+function newSession(
+  id: string,
+  settings: Settings,
+  now: number,
+  intention: string | null = null,
+  startedOn: DeviceKind | null = null,
+): Session {
   const at = iso(now);
   const fields: Pick<Session, SessionField> = {
     focusStart: at,
@@ -521,6 +532,7 @@ function newSession(id: string, settings: Settings, now: number, intention: stri
     origin: "timer",
     deletedAt: null,
     lastSeenAt: at,
+    startedOn,
   };
   const updatedAt: Session["updatedAt"] = {};
   for (const field of Object.keys(fields) as SessionField[]) updatedAt[field] = at;
@@ -550,6 +562,8 @@ export function applyAction(
     /** The Intention typed on the start screen, for Start Focus there. */
     intention?: string | null;
     checkInFloor?: CheckInFloor;
+    /** This device, for a Focus that starts. */
+    startedOn?: DeviceKind | null;
   } = {},
 ): Session[] | null {
   const state = deriveState(sessions, settings, now, options.checkInFloor);
@@ -560,7 +574,7 @@ export function applyAction(
 
   switch (state.kind) {
     case "start":
-      return [newSession(newId(), settings, now, cleanIntention(options.intention))];
+      return [newSession(newId(), settings, now, cleanIntention(options.intention), options.startedOn)];
     case "focus":
       // A clock set back before the start can't make a negative Focus.
       return [
@@ -591,11 +605,11 @@ export function applyAction(
       // back before the Break started can't make a negative Break.
       const end = iso(Math.max(now, ms(state.session.breakStart!)));
       const ended = edit(state.session, { breakEnd: end, endedAt: end }, now);
-      return [ended, newSession(newId(), settings, now)];
+      return [ended, newSession(newId(), settings, now, null, options.startedOn)];
     }
     case "breakEnded": {
       const ended = close(state.session, now);
-      return action === "endSession" ? [ended] : [ended, newSession(newId(), settings, now)];
+      return action === "endSession" ? [ended] : [ended, newSession(newId(), settings, now, null, options.startedOn)];
     }
   }
 }

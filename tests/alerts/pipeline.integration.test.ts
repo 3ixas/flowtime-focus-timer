@@ -82,6 +82,15 @@ async function breakEnds(alertId: string) {
 
 const sentTo = (endpoint: string) => push.requests.filter((request) => endpoint.endsWith(request.path));
 
+/** The account's synced record of a Session, as another device left it (#45). */
+async function synced(personId: string, sessionId: string, fields: Record<string, unknown>, at = new Date().toISOString()) {
+  const stamps = Object.fromEntries(Object.keys(fields).map((field) => [field, at]));
+  const { error } = await asAdmin()
+    .from("records")
+    .upsert({ user_id: personId, kind: "session", id: sessionId, fields, stamps, seq: Date.now() });
+  expect(error).toBeNull();
+}
+
 describe("Break-end Alert pipeline", () => {
   it("sleeps until the planned Break end, then sends to every subscription and records it", async () => {
     const person = await personWith("ok", "ok");
@@ -352,6 +361,43 @@ describe("Break-end Alert pipeline", () => {
     // A run started before it carried the person reads the row by id, as before.
     const recipients = await currentRecipients(alertId, undefined, []);
     expect(recipients?.map(({ endpoint }) => endpoint)).toEqual([other.subscriptions[0].endpoint]);
+  });
+
+  it("the account's current state wins: a Break another device ended early stops the Alert on every device", async () => {
+    const person = await personWith("ok", "ok");
+    const { alertId, sessionId, at } = await schedule(person.token);
+    const { run, sleepId } = await sleepingRun(alertId);
+    // The other device (Alerts off, so it cancels nothing) ended the Break early; sync carried it.
+    await synced(person.id, sessionId, { breakPlannedEnd: at, breakEnd: new Date(Date.parse(at) - 2 * MIN).toISOString(), deletedAt: null });
+
+    await run.wakeUp({ correlationIds: [sleepId] });
+
+    expect(await run.returnValue).toBe("cancelled");
+    expect((await alertRow(alertId)).status).toBe("cancelled");
+    for (const subscription of person.subscriptions) expect(sentTo(subscription.endpoint)).toHaveLength(0);
+  });
+
+  it("a record that hasn't caught up with the Break (its push failed) doesn't stop the Alert", async () => {
+    const person = await personWith("ok");
+    const { alertId, sessionId } = await schedule(person.token);
+    // Still the Focus, edited before the Break began.
+    await synced(person.id, sessionId, { focusEnd: null, breakPlannedEnd: null, breakEnd: null, deletedAt: null }, new Date(Date.now() - 20 * MIN).toISOString());
+
+    const { outcome } = await breakEnds(alertId);
+
+    expect(outcome).toBe("sent");
+    expect(sentTo(person.subscriptions[0].endpoint)).toHaveLength(1);
+  });
+
+  it("a Break still running to its planned end, as synced, gets its Alert on every subscription", async () => {
+    const person = await personWith("ok", "ok");
+    const { alertId, sessionId, at } = await schedule(person.token);
+    await synced(person.id, sessionId, { breakPlannedEnd: at, breakEnd: null, deletedAt: null });
+
+    const { outcome } = await breakEnds(alertId);
+
+    expect(outcome).toBe("sent");
+    for (const subscription of person.subscriptions) expect(sentTo(subscription.endpoint)).toHaveLength(1);
   });
 
   it("a Break ended after a failed send gets no Alert from the next attempt", async () => {
@@ -714,6 +760,19 @@ describe("Check-in Alert pipeline", () => {
     const { outcome } = await breakEnds(alertId);
 
     expect(outcome).toBe("cancelled");
+    expect(sentTo(person.subscriptions[0].endpoint)).toHaveLength(0);
+  });
+
+  it("a Check-in answered on another device, as synced, sends nothing", async () => {
+    const person = await personWith("ok");
+    const { alertId, sessionId } = await scheduleCheckInFor(person.token);
+    await sleepingRun(alertId);
+    await synced(person.id, sessionId, { focusEnd: null, endedAt: null, checkInAnsweredAt: new Date().toISOString(), deletedAt: null });
+
+    const { outcome } = await breakEnds(alertId);
+
+    expect(outcome).toBe("cancelled");
+    expect((await alertRow(alertId)).status).toBe("cancelled");
     expect(sentTo(person.subscriptions[0].endpoint)).toHaveLength(0);
   });
 
