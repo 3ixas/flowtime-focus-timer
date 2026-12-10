@@ -2,6 +2,7 @@
 // timer: the timer's store only creates their object store.
 
 import type { LocalStore } from "./local-store";
+import { mark, outboxChanged, outboxKey } from "./outbox";
 import { deleteTag, type Tag, type TagField, withoutTag } from "@/lib/session/tags";
 
 const database = (store: LocalStore) => {
@@ -40,9 +41,10 @@ export async function loadTags(store: LocalStore): Promise<Tag[]> {
  * false, writing nothing, when a live tag already has the name (ignoring case).
  */
 export async function saveTag(store: LocalStore, write: Tag): Promise<boolean> {
-  const tx = (await database(store)).transaction("tags", "readwrite");
+  const tx = (await database(store)).transaction(["tags", "outbox"], "readwrite");
+  const tags = tx.objectStore("tags");
   const writing = (async () => {
-    const stored = await tx.store.getAll();
+    const stored = await tags.getAll();
     const merged = mergeTag(
       stored.find((tag) => tag.id === write.id),
       write,
@@ -52,10 +54,11 @@ export async function saveTag(store: LocalStore, write: Tag): Promise<boolean> {
       merged.deletedAt === null &&
       stored.some((tag) => tag.id !== merged.id && tag.deletedAt === null && tag.name.toLocaleLowerCase() === name);
     if (taken) return false;
-    await tx.store.put(merged);
+    await Promise.all([tags.put(merged), mark(tx.objectStore("outbox"), [outboxKey.tag(merged.id)])]);
     return true;
   })();
   const [written] = await Promise.all([writing, tx.done]);
+  if (written) outboxChanged();
   return written;
 }
 
@@ -65,16 +68,24 @@ export async function saveTag(store: LocalStore, write: Tag): Promise<boolean> {
  * transaction: another window's edit to their tags can't be overwritten.
  */
 export async function removeTag(store: LocalStore, id: string, now: number): Promise<void> {
-  const tx = (await database(store)).transaction(["tags", "sessions"], "readwrite");
+  const tx = (await database(store)).transaction(["tags", "sessions", "outbox"], "readwrite");
   const writing = (async () => {
     const tags = tx.objectStore("tags");
     const sessions = tx.objectStore("sessions");
     const [stored, all] = await Promise.all([tags.get(id), sessions.getAll()]);
     const tombstone = stored && deleteTag([stored], id, now);
     if (tombstone) await tags.put(tombstone);
-    await Promise.all(withoutTag(all, id, now).map((session) => sessions.put(session)));
+    const untagged = withoutTag(all, id, now);
+    await Promise.all([
+      ...untagged.map((session) => sessions.put(session)),
+      mark(tx.objectStore("outbox"), [
+        ...(tombstone ? [outboxKey.tag(id)] : []),
+        ...untagged.map((session) => outboxKey.session(session.id)),
+      ]),
+    ]);
   })();
   await Promise.all([writing, tx.done]);
+  outboxChanged();
 }
 
 /** How long a failed tag write waits before it is tried again. */

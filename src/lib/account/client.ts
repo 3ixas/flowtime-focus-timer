@@ -1,7 +1,9 @@
 // The account in the browser (#42, #43): a 6-digit email code creates it and
 // recovers it, a passkey signs in to it every day; either converts the
 // device's anonymous identity (Alerts without an account) to the account.
-// Signing out returns the device to device-only mode. Loaded with History,
+// Signing in adds the device's History to the account, which syncs it
+// (#44); signing out sends what is unsent, then returns the device to
+// device-only mode, clearing the History the account holds. Loaded with History,
 // never on the timer route's first load. Supabase is reached with plain
 // requests, as for Alerts.
 import {
@@ -23,7 +25,7 @@ import {
   turnstileToken,
   usableIdentity,
 } from "@/lib/alerts/client";
-import { clearOutbox, flushOutbox, unsentChanges } from "@/lib/store/outbox";
+import { flushOutbox, signedOut, unsentChanges } from "@/lib/sync/client";
 import {
   cancelled,
   type CreationOptionsJSON,
@@ -35,6 +37,7 @@ import {
 } from "./webauthn";
 
 export { passkeysSupported } from "./webauthn";
+export { joinHistory } from "@/lib/sync/client";
 
 /** This build can sign in: Turnstile's key included, since no code is sent without the bot check. */
 export const accountsConfigured = () =>
@@ -355,11 +358,12 @@ export type SignOutResult = "signedOut" | { unsent: number };
  * many unless `anyway`. Then, as far as the server can be reached, cancels
  * this device's pending Alerts, removes its push subscription from the
  * account and ends the session; offline, the device signs out all the same.
- * The device returns to device-only mode: no identity, Alerts off. History
- * stays on the device until History sync (#44) holds it on the account.
+ * The device returns to device-only mode: no identity, Alerts off, and none
+ * of the History the account holds (a Session still open, and anything not
+ * yet sent, stay).
  */
 export async function signOut(open: DeviceStore, { anyway = false } = {}): Promise<SignOutResult> {
-  await flushOutbox().catch((error: unknown) => console.error("Couldn't send the outbox", error));
+  await flushOutbox(open).catch((error: unknown) => console.error("Couldn't send the outbox", error));
   const unsent = await unsentChanges(open);
   if (unsent > 0 && !anyway) return { unsent };
   await exclusive(async () => {
@@ -382,8 +386,9 @@ export async function signOut(open: DeviceStore, { anyway = false } = {}): Promi
       sendsSeen: null,
       missed: null,
     }));
-    await clearOutbox(open);
   });
+  // After the identity: a sync starting now finds the device signed out.
+  await signedOut(open);
   alertsChanged();
   return "signedOut";
 }

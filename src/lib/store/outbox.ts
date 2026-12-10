@@ -1,26 +1,39 @@
-// The outbox: changes made on this device that the server hasn't taken yet,
-// sent in order when online. History sync (#44) puts every change here and
-// sends it; until then nothing does, so it stays empty. Signing out reads it
-// first: whatever it still holds would be lost.
-import type { DeviceStore } from "@/lib/alerts/device";
+// The outbox: the records changed on this device that the server hasn't
+// taken yet. Every write to a Session, a tag or the settings marks its record
+// here, in the same transaction, so no change can be missed; History sync
+// (`src/lib/sync`) sends each marked record whole, and the server merges it
+// field by field, so sending one twice is harmless. Kept small: it loads with
+// the timer.
 
-/** One change waiting to be sent. The sync slice adds what it changes. */
+/** One record waiting to be sent, keyed by `outboxKey`. */
 export interface OutboxEntry {
-  /** Client-generated: sending it twice is harmless. */
+  /** `session:<id>`, `tag:<id>` or `settings`. */
   id: string;
-  /** When the change was made, ISO. */
+  /** When it was last changed, ISO. */
   madeAt: string;
+  /** Changes with each mark: a send clears the entry only if nothing changed the record since it was read. */
+  version: string;
 }
 
-/** Sends what the outbox holds, as far as the server takes it. Nothing sends until History sync (#44). */
-export async function flushOutbox(): Promise<void> {}
+export const outboxKey = {
+  session: (id: string) => `session:${id}`,
+  tag: (id: string) => `tag:${id}`,
+  settings: "settings",
+} as const;
 
-/** How many changes the server hasn't taken yet. */
-export async function unsentChanges(open: DeviceStore): Promise<number> {
-  return (await open()).count("outbox");
+/** Announced in this window after a write marked the outbox, so sync can send it. */
+export const OUTBOX_CHANGED = "flowtime-outbox";
+
+/** Marks records as changed, in the caller's transaction. */
+export function mark(outbox: { put(entry: OutboxEntry): Promise<unknown> }, keys: readonly string[]) {
+  const madeAt = new Date().toISOString();
+  return Promise.all(keys.map((id) => outbox.put({ id, madeAt, version: crypto.randomUUID() })));
 }
 
-/** Drops every change still waiting: signing out anyway. */
-export async function clearOutbox(open: DeviceStore): Promise<void> {
-  await (await open()).clear("outbox");
+export function outboxChanged() {
+  // Only a hint to send soon (sync also runs on its own): it must never fail
+  // the write that made it, wherever the store runs.
+  try {
+    window.dispatchEvent(new Event(OUTBOX_CHANGED));
+  } catch {}
 }

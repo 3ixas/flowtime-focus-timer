@@ -427,10 +427,10 @@ export class TimerController {
    */
   setSettings(change: Partial<Settings>) {
     if (!this.snapshot.ready) return;
-    const settings = { ...this.settings, ...change };
-    this.settings = settings;
+    this.settings = { ...this.settings, ...change };
+    const now = this.now();
     this.enqueue(async () => {
-      await this.store.saveSettings(settings);
+      await this.store.saveSettings(change, now);
       return true;
     });
     this.refresh();

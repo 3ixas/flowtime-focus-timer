@@ -38,3 +38,6 @@ _Avoid_: Stale session, abandoned session
 **Correction**:
 How the person settles a Forgotten Focus: keeping it all, trimming it to a chosen end time, or discarding it. Changing a past Session in History is an edit, not a Correction.
 _Avoid_: Recovery
+
+**Record** (in code only):
+What History sync sends and the server holds: one Session, one tag or the settings, as its fields with each field's edit time. Never a name for a Session, and never in the interface.
