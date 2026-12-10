@@ -282,7 +282,8 @@ function AlertsGroup({ controller }: { controller: TimerController }) {
       <p role="status" className="pb-3 text-[14.5px] text-muted empty:hidden">
         {status}
       </p>
-      <div ref={challenge} />
+      {/* Empty until Cloudflare asks for a tap: no hairline for nothing. */}
+      <div ref={challenge} className="empty:hidden" />
     </div>
   );
 }
