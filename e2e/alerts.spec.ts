@@ -153,6 +153,8 @@ async function server(
     firstCheckIn = undefined as Promise<number> | undefined,
     health = (): HealthAnswer => ({ subscription: "live", failed: null }),
     testAnswer = (): { status: number; json: object } => ({ status: 200, json: { at: "" } }),
+    /** How many deletions of the anonymous identity fail before one goes through. */
+    failedDeletions = 0,
   } = {},
 ): Promise<Server> {
   let schedules = 0;
@@ -166,6 +168,13 @@ async function server(
     await route.fulfill({
       json: { access_token: "access-1", refresh_token: "refresh-1", expires_in: 3600, user: { id: "person" } },
     });
+  });
+  // Turning Alerts off without an account deletes the anonymous identity (#46).
+  let deletions = 0;
+  await page.route("**/api/account", async (route) => {
+    seen.requests.push(route.request());
+    if (deletions++ < failedDeletions) return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    await route.fulfill({ json: { deleted: true } });
   });
   await page.route("**/api/alerts/**", async (route) => {
     seen.requests.push(route.request());
@@ -228,7 +237,7 @@ async function alertWorkDone(page: Page) {
 }
 
 /** This device's Alerts record, as stored. */
-async function storedDevice(page: Page): Promise<{ missed?: unknown } | undefined> {
+async function storedDevice(page: Page): Promise<{ missed?: unknown; identity?: unknown; pending?: unknown; endpoint?: unknown } | undefined> {
   return page.evaluate(
     () =>
       new Promise((resolve, reject) => {
@@ -1065,19 +1074,25 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("turned off in Settings, the running Break's Alert is cancelled", async ({ page }) => {
+test("turned off in Settings without an account, the anonymous identity is deleted, and the running Break's Alert with it", async ({ page }) => {
   const seen = await alertsOnBefore(page);
   await tap(page, "Start Focus");
   await page.clock.runFor(50 * MINUTE);
   await tap(page, "Take a break");
   await tap(page, "Start break");
   await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
-  const { alertId, sessionId } = posted(seen, "/api/alerts/break-end")[0].postDataJSON();
 
   await openSettings(page);
   await page.getByRole("switch", { name: /Alerts/ }).click();
-  await expect.poll(() => cancels(seen, "breakEnd").length).toBe(1);
-  expect(cancels(seen, "breakEnd")[0].postDataJSON()).toEqual({ kind: "breakEnd", sessionId, alertId });
+  // One request, as the anonymous identity: the server deletes it, its subscription and its Alerts.
+  await expect.poll(() => posted(seen, "/api/account").length).toBe(1);
+  const [deletion] = posted(seen, "/api/account");
+  expect(deletion.method()).toBe("DELETE");
+  expect(await deletion.headerValue("authorization")).toBe("Bearer access-1");
+  expect(cancels(seen, "breakEnd")).toEqual([]);
+  // The device forgets it: turning Alerts on again starts a new one.
+  await expect.poll(async () => (await storedDevice(page))?.identity).toBeNull();
+  expect(await storedDevice(page)).toMatchObject({ pending: null, endpoint: null });
 
   // Turned off is a choice: Break ended doesn't offer Alerts back. The
   // setting was read when Alerts were on, so the notices are rendering.
@@ -1085,6 +1100,17 @@ test("turned off in Settings, the running Break's Alert is cancelled", async ({ 
   await expect(primary(page)).toHaveText("Start Focus");
   await expect(page.locator(".alert-slot")).toBeAttached();
   await expect(notice(page, /Alerts/)).toHaveCount(0);
+});
+
+test("a deletion that can't reach the server is tried again, and the device keeps the identity until it goes", async ({ page }) => {
+  const seen = await alertsOnBefore(page, () => server(page, { failedDeletions: 1 }));
+  await openSettings(page);
+  await page.getByRole("switch", { name: /Alerts/ }).click();
+  await expect.poll(() => posted(seen, "/api/account").length).toBe(1);
+  expect((await storedDevice(page))?.identity).not.toBeNull();
+  await page.clock.runFor(16 * SECOND);
+  await expect.poll(() => posted(seen, "/api/account").length).toBe(2);
+  await expect.poll(async () => (await storedDevice(page))?.identity).toBeNull();
 });
 
 test("in a Safari tab, Settings says alerts are only in the installed app", async ({ page }) => {

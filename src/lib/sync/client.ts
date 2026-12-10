@@ -5,7 +5,7 @@
 // every few minutes while open. Loaded with the timer's sheets, not on the
 // timer route's first load.
 import { exclusive, usableIdentity } from "@/lib/alerts/client";
-import { type DeviceStore, readDevice, updateDevice } from "@/lib/alerts/device";
+import { alertsChanged, type DeviceStore, readDevice, SIGNED_OUT, updateDevice } from "@/lib/alerts/device";
 import { fromBase64Url } from "@/lib/base64url";
 import { OUTBOX_CHANGED, type OutboxChange, outboxChanged } from "@/lib/store/outbox";
 import { type Live, watchAccount } from "./live";
@@ -69,13 +69,22 @@ export function accountId(token: string): string {
   return sub;
 }
 
-/** The signed-in account's token (refreshed, and kept, near expiry) and id; null when signed out. */
-async function signedIn(open: DeviceStore): Promise<{ token: string; account: string } | null> {
+/**
+ * The signed-in account's token (refreshed, and kept, near expiry) and id;
+ * null when signed out. `check` asks the server whether the account is still
+ * there, whatever the token's expiry. An account the server no longer has
+ * (deleted on another device, or its session ended) signs this device out.
+ */
+async function signedIn(open: DeviceStore, { check = false } = {}): Promise<{ token: string; account: string } | null> {
   return exclusive(async () => {
     const { identity } = await readDevice(open);
     if (!identity?.email) return null;
-    const usable = await usableIdentity(identity);
-    if (!usable) return null;
+    const usable = await usableIdentity(identity, { check });
+    if (!usable) {
+      await updateDevice(open, () => SIGNED_OUT);
+      alertsChanged();
+      return null;
+    }
     if (usable !== identity) await updateDevice(open, () => ({ identity: usable }));
     return { token: usable.accessToken, account: accountId(usable.accessToken) };
   });
@@ -84,8 +93,8 @@ async function signedIn(open: DeviceStore): Promise<{ token: string; account: st
 /**
  * A sign-out the page didn't live to finish (closed, or suspended, between
  * dropping the identity and clearing History) is finished on the next sync:
- * no account, yet the device still holds the account's History. So is an
- * account session the server ended, once the device is anonymous again.
+ * no account, yet the device still holds the account's History. So is one
+ * the server made, by deleting the account or ending its session.
  */
 async function finishSigningOut(open: DeviceStore) {
   if ((await readDevice(open)).identity?.email) return;
@@ -109,10 +118,10 @@ export type SyncResult = "synced" | "signedOut" | "failed";
 /** The last sync's outcome in this window, and the account it synced. */
 let last: { result: SyncResult; account?: string } | null = null;
 
-async function syncAccount(open: DeviceStore): Promise<{ result: SyncResult; account?: string }> {
+async function syncAccount(open: DeviceStore, check: boolean): Promise<{ result: SyncResult; account?: string }> {
   try {
     return await alone(async () => {
-      const account = await signedIn(open);
+      const account = await signedIn(open, { check });
       if (!account) {
         await finishSigningOut(open);
         return { result: "signedOut" as const };
@@ -126,9 +135,9 @@ async function syncAccount(open: DeviceStore): Promise<{ result: SyncResult; acc
   }
 }
 
-/** Sends this device's changes and takes the account's. */
-export async function syncNow(open: DeviceStore): Promise<SyncResult> {
-  last = await syncAccount(open);
+/** Sends this device's changes and takes the account's; `check` first asks whether the account is still there. */
+export async function syncNow(open: DeviceStore, { check = false } = {}): Promise<SyncResult> {
+  last = await syncAccount(open, check);
   return last.result;
 }
 
@@ -191,6 +200,10 @@ export function startSync(open: DeviceStore): () => void {
   let soon: ReturnType<typeof setTimeout> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let live: Live | null = null;
+  // The next sync asks the server whether the account is still there: on
+  // opening, on coming back on screen, after a failed sync, and when another
+  // device deleted it.
+  let check = true;
   /** Watches the account signed in now (none: stops watching). */
   const follow = (account: string | null) => {
     if (stopped || live?.account === account) return;
@@ -203,6 +216,10 @@ export function startSync(open: DeviceStore): () => void {
         account,
         token: async () => (await signedIn(open))?.token ?? null,
         onChange: () => run(),
+        onDeleted: () => {
+          check = true;
+          run();
+        },
       });
     }
   };
@@ -217,8 +234,13 @@ export function startSync(open: DeviceStore): () => void {
       do {
         again = false;
         clearTimeout(retry);
-        const result = await syncNow(open);
-        if (result === "failed" && !stopped) retry = setTimeout(run, RETRY_MS);
+        const checking = check;
+        check = false;
+        const result = await syncNow(open, { check: checking });
+        if (result === "failed" && !stopped) {
+          check = true;
+          retry = setTimeout(run, RETRY_MS);
+        }
         if (result !== "failed") follow(last?.account ?? null);
       } while (again && !stopped);
     })().finally(() => (running = null));
@@ -232,6 +254,7 @@ export function startSync(open: DeviceStore): () => void {
   const shown = () => {
     if (document.visibilityState !== "visible") return;
     live?.wake();
+    check = true;
     run();
   };
   const every = setInterval(shown, PULL_EVERY_MS);

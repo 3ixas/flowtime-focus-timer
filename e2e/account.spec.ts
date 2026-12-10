@@ -128,6 +128,8 @@ interface Server {
   requests: Request[];
   /** The account's synced records: what History sync pushed, and any the test put there. */
   records: Held[];
+  /** The account was deleted (#46): Supabase Auth no longer knows it. */
+  deleted: boolean;
 }
 
 const ANONYMOUS = { access_token: "anonymous-1", refresh_token: "anonymous-refresh", expires_in: 3600, user: { id: "visitor", is_anonymous: true } };
@@ -161,9 +163,12 @@ async function server(
     challengeRefusal = 500,
     push = 200,
     records = [] as Held[],
+    /** What `DELETE /api/account` answers, in turn; the last answer repeats. */
+    deletion = [200] as number[],
+    refresh = 200,
   } = {},
 ): Promise<Server> {
-  const seen: Server = { requests: [], records };
+  const seen: Server = { requests: [], records, deleted: false };
   await page.route(`${SUPABASE}/**`, async (route) => {
     seen.requests.push(route.request());
     const path = new URL(route.request().url()).pathname;
@@ -212,6 +217,15 @@ async function server(
       return route.fulfill({ json: ACCOUNT });
     }
     if (path === "/auth/v1/logout") return route.fulfill({ status: 204 });
+    if (path === "/auth/v1/token") {
+      if (refresh !== 200) return route.fulfill({ status: refresh, json: { error_code: "refresh_token_not_found" } });
+      return route.fulfill({ json: ACCOUNT });
+    }
+    // Whether the account is still there (#46): deleted, it's gone.
+    if (path === "/auth/v1/user") {
+      if (seen.deleted) return route.fulfill({ status: 403, json: { code: 403, error_code: "user_not_found" } });
+      return route.fulfill({ json: ACCOUNT.user });
+    }
     // History sync: the records, merged by the server (here, the later push replaces).
     if (path === "/rest/v1/rpc/push_records") {
       if (push !== 200) return route.fulfill({ status: push, json: {} });
@@ -234,6 +248,13 @@ async function server(
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/health")) return route.fulfill({ json: { subscription: "live", failed: null } });
     if (path.endsWith("/join")) return route.fulfill({ status: join, json: join === 200 ? { joined: true } : { error: "unavailable" } });
+    if (path === "/api/account") {
+      const status = deletion.length > 1 ? deletion.shift()! : deletion[0];
+      if (status !== 200) return route.fulfill({ status, json: { error: "unavailable" } });
+      seen.deleted = true;
+      records.splice(0);
+      return route.fulfill({ json: { deleted: true } });
+    }
     const schedule = path.endsWith("break-end") || path.endsWith("check-in");
     await route.fulfill({ json: schedule ? { alertId: route.request().postDataJSON().alertId } : { ok: true } });
   });
@@ -346,8 +367,8 @@ const storedDevice = (page: Page) =>
     key: "alerts",
   });
 
-/** Signs in from Settings → Account with the email code. */
-async function signIn(page: Page) {
+/** Signs in from Settings → Account with the email code; `stays: false` when the device may be signed out again at once. */
+async function signIn(page: Page, { stays = true } = {}) {
   await accountRow(page).click();
   const account = view(page, "Account");
   await account.getByRole("textbox", { name: "Email" }).fill(` ${EMAIL.toUpperCase()} `);
@@ -356,7 +377,7 @@ async function signIn(page: Page) {
   await account.getByRole("textbox", { name: "Code" }).fill("123456");
   await account.getByRole("button", { name: "Sign in" }).click();
   await expect(view(page, "Settings")).toBeVisible();
-  await expect(accountRow(page)).toHaveAccessibleName(new RegExp(EMAIL));
+  if (stays) await expect(accountRow(page)).toHaveAccessibleName(new RegExp(EMAIL));
 }
 
 for (const scheme of ["light", "dark"] as const) {
@@ -408,7 +429,7 @@ for (const scheme of ["light", "dark"] as const) {
 
     await accountRow(page).click();
     await expect(view(page, "Account").getByText(EMAIL)).toBeVisible();
-    await expect(view(page, "Account").getByRole("button", { name: "Delete account" })).toBeDisabled();
+    await expect(view(page, "Account").getByRole("button", { name: "Delete account" })).toBeEnabled();
     await expectNoAxeViolations(page, "account, signed in");
   });
 }
@@ -674,6 +695,9 @@ for (const scheme of ["light", "dark"] as const) {
     // Synced History is on the server, and signing out takes this device's copy.
     await expect(privacy).toContainText("your Sessions, Notes, tags and settings, so your devices share them");
     await expect(privacy).toContainText("Signing out removes this device’s subscription and the History it has synced; the account keeps it.");
+    await expect(privacy).toContainText("Delete account removes everything the server holds about you at once, and signs out every device.");
+    await expect(privacy).toContainText("Without an account, turning Alerts off removes this device’s subscription and Alerts from the server.");
+    await expect(privacy).not.toContainText("coming soon");
     await expect(privacy).toContainText("Flowtime’s owner can technically see what is stored there.");
     for (const service of ["Supabase", "Vercel", "Apple Push", "Resend", "Cloudflare"]) await expect(privacy).toContainText(service);
     await expectNoAxeViolations(page, "privacy note");
@@ -687,6 +711,272 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(view(page, "Account").getByRole("textbox", { name: "Email" })).toBeVisible();
   });
 }
+
+// --- Delete account (#46) -------------------------------------------------------------
+
+/**
+ * The share sheet, the iPhone's way to save a file: what it was given is
+ * recorded on `window.shared`; `window.shareAnswer` set to "cancel" closes it
+ * unsaved. A Mac downloads instead.
+ */
+async function shareSheet(page: Page) {
+  await page.addInitScript(() => {
+    const shared: string[] = [];
+    Object.assign(window, { shared });
+    Object.assign(navigator, {
+      canShare: (data: ShareData) => Boolean(data.files?.length),
+      share: async (data: ShareData) => {
+        if ((window as unknown as { shareAnswer?: string }).shareAnswer === "cancel") throw new DOMException("Share canceled", "AbortError");
+        for (const file of data.files ?? []) shared.push(file.name);
+      },
+    });
+  });
+}
+
+/** Exports from the offer before deleting: shared on an iPhone, downloaded on a Mac. The file's name. */
+async function exportFromOffer(page: Page, offer: Locator): Promise<string> {
+  const button = offer.getByRole("button", { name: "Export CSV" });
+  if (!test.info().project.use.isMobile) {
+    const [download] = await Promise.all([page.waitForEvent("download"), button.click()]);
+    return download.suggestedFilename();
+  }
+  await button.click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { shared: string[] }).shared.length)).toBe(1);
+  return page.evaluate(() => (window as unknown as { shared: string[] }).shared[0]);
+}
+
+const deletions = (seen: Server) => requested(seen, "/api/account").filter((request) => request.method() === "DELETE");
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`Delete account offers the export first, then asks; deleting signs this device out and says so, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await installedApp(page);
+    await shareSheet(page);
+    const seen = await server(page);
+    await openAt(page);
+    await page.getByRole("dialog", { name: "Know when time is up" }).getByRole("button", { name: "Not now" }).click();
+    await sessionsOnDevice(page, [CLOSED[0], CLOSED[1]]);
+    await openSettings(page);
+    await signIn(page);
+    expect(seen.records).toHaveLength(2);
+
+    await accountRow(page).click();
+    const account = view(page, "Account");
+    await account.getByRole("button", { name: "Delete account" }).click();
+    const offer = account.getByRole("alertdialog", { name: /^Deleting the account removes your History from the server and signs out every device\. Export it first\?$/ });
+    await expect(offer).toBeVisible();
+    await expect(offer.getByRole("button", { name: "Export CSV" })).toBeFocused();
+    await expect(account.getByRole("button", { name: "Sign out" })).toHaveCount(0);
+    await expectNoAxeViolations(page, "Delete account: export offered");
+
+    expect(await exportFromOffer(page, offer)).toBe("flowtime-2026-12-05.csv");
+    const confirm = account.getByRole("alertdialog", { name: "Delete the account? This can’t be undone." });
+    await expect(confirm).toBeVisible();
+    await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+    expect(deletions(seen)).toEqual([]);
+    await expectNoAxeViolations(page, "Delete account: confirm");
+
+    await confirm.getByRole("button", { name: "Delete account" }).click();
+    await expect(view(page, "Settings")).toBeVisible();
+    await expect(accountRow(page)).toHaveAccessibleName(/Account\s*Sign in/);
+    await expect(view(page, "Settings").getByRole("status").first()).toHaveText("Account deleted.");
+    // One request, as the account: the server deletes everything it holds and signs out every device.
+    expect(deletions(seen)).toHaveLength(1);
+    expect(await bearer(deletions(seen)[0])).toBe(`Bearer ${ACCOUNT_TOKEN}`);
+    expect(seen.records).toEqual([]);
+    // This device is signed out, as a sign-out leaves it: the account's History gone from it.
+    expect(await storedDevice(page)).toMatchObject({ identity: null, on: false, pending: null });
+    expect(await local<number>(page, { store: "sessions", op: "count" })).toBe(0);
+    expect(await local<number>(page, { store: "outbox", op: "count" })).toBe(0);
+    await expectNoAxeViolations(page, "Settings, account deleted");
+
+    // Nothing more is sent as the account.
+    const after = seen.requests.length;
+    await page.clock.runFor(10 * MINUTE);
+    expect(seen.requests.slice(after).filter((request) => request.headers().authorization === `Bearer ${ACCOUNT_TOKEN}`)).toEqual([]);
+  });
+}
+
+test("Continue skips the export; Cancel keeps the account", async ({ page }) => {
+  await installedApp(page);
+  await shareSheet(page);
+  const seen = await server(page);
+  await openAt(page);
+  await page.getByRole("dialog", { name: "Know when time is up" }).getByRole("button", { name: "Not now" }).click();
+  await openSettings(page);
+  await signIn(page);
+  await accountRow(page).click();
+  const account = view(page, "Account");
+  await account.getByRole("button", { name: "Delete account" }).click();
+  await account.getByRole("alertdialog").getByRole("button", { name: "Continue" }).click();
+  const confirm = account.getByRole("alertdialog", { name: "Delete the account? This can’t be undone." });
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(account.getByRole("button", { name: "Sign out" })).toBeVisible();
+  // Focus returns to the row that asked.
+  await expect(account.getByRole("button", { name: "Delete account" })).toBeFocused();
+  expect(deletions(seen)).toEqual([]);
+  expect((await storedDevice(page))?.identity).toMatchObject({ email: EMAIL });
+});
+
+test("a share sheet closed without saving keeps the export offered", async ({ page }) => {
+  test.skip(!test.info().project.use.isMobile, "The iPhone shares the file; a Mac downloads it");
+  await installedApp(page);
+  await shareSheet(page);
+  await server(page);
+  await openAt(page);
+  await page.getByRole("dialog", { name: "Know when time is up" }).getByRole("button", { name: "Not now" }).click();
+  await openSettings(page);
+  await signIn(page);
+  await accountRow(page).click();
+  const account = view(page, "Account");
+  await account.getByRole("button", { name: "Delete account" }).click();
+  await page.evaluate(() => Object.assign(window, { shareAnswer: "cancel" }));
+  await account.getByRole("alertdialog").getByRole("button", { name: "Export CSV" }).click();
+  await expect(account.getByRole("alertdialog", { name: /Export it first\?$/ })).toBeVisible();
+  await expect(account.getByRole("alertdialog", { name: /can’t be undone/ })).toHaveCount(0);
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`a deletion the server can't take says so, and keeps the account, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await installedApp(page);
+    await shareSheet(page);
+    const seen = await server(page, { deletion: [503] });
+    await openAt(page);
+    await page.getByRole("dialog", { name: "Know when time is up" }).getByRole("button", { name: "Not now" }).click();
+    await openSettings(page);
+    await signIn(page);
+    await accountRow(page).click();
+    const account = view(page, "Account");
+    await account.getByRole("button", { name: "Delete account" }).click();
+    await account.getByRole("alertdialog").getByRole("button", { name: "Continue" }).click();
+    await account.getByRole("alertdialog").getByRole("button", { name: "Delete account" }).click();
+    await expect(problem(account)).toHaveText("Couldn’t delete the account. Try again.");
+    expect(deletions(seen)).toHaveLength(1);
+    expect((await storedDevice(page))?.identity).toMatchObject({ email: EMAIL });
+    await expect(account.getByRole("alertdialog", { name: /can’t be undone/ })).toBeVisible();
+    await expectNoAxeViolations(page, "Delete account failed");
+  });
+}
+
+test("a session already ended can't ask for the deletion: the device signs out instead", async ({ page }) => {
+  await installedApp(page);
+  const seen = await server(page, { refresh: 400 });
+  await openAt(page);
+  await page.getByRole("dialog", { name: "Know when time is up" }).getByRole("button", { name: "Not now" }).click();
+  await openSettings(page);
+  await signIn(page);
+  // The access token needs refreshing, and the server refuses the refresh.
+  const device = await storedDevice(page);
+  await local(page, { store: "device", op: "put", key: "alerts", value: { ...device, identity: { ...device!.identity, expiresAt: 0 } } });
+  await accountRow(page).click();
+  const account = view(page, "Account");
+  await account.getByRole("button", { name: "Delete account" }).click();
+  await account.getByRole("alertdialog").getByRole("button", { name: "Continue" }).click();
+  await account.getByRole("alertdialog").getByRole("button", { name: "Delete account" }).click();
+  await expect(accountRow(page)).toHaveAccessibleName(/Account\s*Sign in/);
+  await expect(view(page, "Settings").getByRole("status").first()).toHaveText("Signed out. Sign in again to delete the account.");
+  expect(deletions(seen)).toEqual([]);
+  expect((await storedDevice(page))?.identity).toBeNull();
+});
+
+test("a token the server refuses is refreshed once: the deletion goes through on the retry", async ({ page }) => {
+  await installedApp(page);
+  const seen = await server(page, { deletion: [401, 200] });
+  // The refresh hands out a new access token: the retry carries it.
+  let refreshes = 0;
+  await page.route(`${SUPABASE}/auth/v1/token*`, (route) => {
+    refreshes++;
+    return route.fulfill({ json: { ...ACCOUNT, access_token: "account-2", refresh_token: "account-refresh-2" } });
+  });
+  await openAt(page);
+  await page.getByRole("dialog", { name: "Know when time is up" }).getByRole("button", { name: "Not now" }).click();
+  await openSettings(page);
+  await signIn(page);
+  await accountRow(page).click();
+  const account = view(page, "Account");
+  await account.getByRole("button", { name: "Delete account" }).click();
+  await account.getByRole("alertdialog").getByRole("button", { name: "Continue" }).click();
+  await account.getByRole("alertdialog").getByRole("button", { name: "Delete account" }).click();
+  await expect(view(page, "Settings").getByRole("status").first()).toHaveText("Account deleted.");
+  expect(deletions(seen)).toHaveLength(2);
+  expect(await bearer(deletions(seen)[0])).toBe(`Bearer ${ACCOUNT_TOKEN}`);
+  expect(await bearer(deletions(seen)[1])).toBe("Bearer account-2");
+  expect(refreshes).toBe(1);
+});
+
+test("an Alert asked for by an account whose session has ended signs the device out, never swapping in an anonymous identity", async ({ page }) => {
+  await installedApp(page);
+  const seen = await server(page);
+  await openAt(page);
+  await page.getByRole("dialog", { name: "Know when time is up" }).getByRole("button", { name: "Turn on alerts" }).click();
+  await page.getByRole("dialog", { name: "Allow Flowtime in your Focus modes" }).getByRole("button", { name: "Done" }).click();
+  await page.clock.runFor(GUARD);
+  await tap(page, "Start Focus");
+  await page.clock.runFor(50 * MINUTE);
+  await tap(page, "Take a break");
+  await tap(page, "Start break");
+  await expect.poll(() => requested(seen, "/api/alerts/break-end").length).toBe(1);
+  // From here the account's session has ended elsewhere: its token in date is refused, and so is the refresh.
+  let refused = 0;
+  await page.route("**/api/alerts/break-end", (route) => {
+    refused++;
+    return route.fulfill({ status: 401, json: { error: "unauthorized" } });
+  });
+  await page.route(`${SUPABASE}/auth/v1/token*`, (route) => route.fulfill({ status: 400, json: { error_code: "refresh_token_not_found" } }));
+  await openSettings(page);
+  const signups = requested(seen, "/auth/v1/signup").length;
+  await signIn(page, { stays: false });
+  expect(requested(seen, "/api/account/join")).toHaveLength(1);
+  // The join asks for the running Break's Alert again, as the account: refused, the device signs out.
+  await expect.poll(() => refused).toBe(1);
+  await expect.poll(async () => (await storedDevice(page))?.identity).toBeNull();
+  await expect(accountRow(page)).toHaveAccessibleName(/Account\s*Sign in/);
+  expect((await storedDevice(page))?.on).toBe(false);
+  expect(requested(seen, "/auth/v1/signup")).toHaveLength(signups);
+  // Asked once: signed out, nothing more is asked.
+  expect(refused).toBe(1);
+});
+
+test("a token refused whose refresh is refused too: the session had ended, so the device signs out", async ({ page }) => {
+  await installedApp(page);
+  const seen = await server(page, { deletion: [401], refresh: 400 });
+  await openAt(page);
+  await page.getByRole("dialog", { name: "Know when time is up" }).getByRole("button", { name: "Not now" }).click();
+  await openSettings(page);
+  await signIn(page);
+  await accountRow(page).click();
+  const account = view(page, "Account");
+  await account.getByRole("button", { name: "Delete account" }).click();
+  await account.getByRole("alertdialog").getByRole("button", { name: "Continue" }).click();
+  await account.getByRole("alertdialog").getByRole("button", { name: "Delete account" }).click();
+  await expect(view(page, "Settings").getByRole("status").first()).toHaveText("Signed out. Sign in again to delete the account.");
+  expect(deletions(seen)).toHaveLength(1);
+  expect((await storedDevice(page))?.identity).toBeNull();
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expectNoAxeViolations(page, `signed out instead of deleting, ${scheme}`);
+  }
+});
+
+test("an account deleted on another device signs this one out when it comes back on screen", async ({ page }) => {
+  await installedApp(page);
+  const seen = await server(page);
+  await openAt(page);
+  await page.getByRole("dialog", { name: "Know when time is up" }).getByRole("button", { name: "Not now" }).click();
+  await sessionsOnDevice(page, [CLOSED[0]]);
+  await openSettings(page);
+  await signIn(page);
+  expect(seen.records).toHaveLength(1);
+
+  // Deleted elsewhere; this device's access token hasn't expired.
+  seen.deleted = true;
+  seen.records.splice(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(accountRow(page)).toHaveAccessibleName(/Account\s*Sign in/);
+  expect(await storedDevice(page)).toMatchObject({ identity: null, on: false });
+  await expect.poll(() => local<number>(page, { store: "sessions", op: "count" })).toBe(0);
+});
 
 // --- Passkeys (#43) ------------------------------------------------------------------
 

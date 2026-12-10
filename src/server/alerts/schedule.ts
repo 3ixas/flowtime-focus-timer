@@ -59,11 +59,19 @@ export function parseSubscription(body: unknown): SubscriptionRequest | null {
   return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
 }
 
-/** The person the access token belongs to, as Supabase Auth checks it, and whether it is an anonymous identity. */
-export async function personOf(token: string): Promise<Result<{ id: string; anonymous: boolean }>> {
+/**
+ * The person the access token belongs to, as Supabase Auth checks it, and
+ * whether it is an anonymous identity. Refused, `gone` when Supabase Auth
+ * signed the token for a user it no longer has (deleted, #46).
+ */
+export async function personOf(
+  token: string,
+): Promise<Result<{ id: string; anonymous: boolean }> | { failure: "unauthorized"; gone: true }> {
   const { data, error } = await asService().auth.getUser(token);
   if (data.user) return { id: data.user.id, anonymous: data.user.is_anonymous === true };
-  if (error?.status === 401 || error?.status === 403) return { failure: "unauthorized" };
+  if (error?.code === "user_not_found") return { failure: "unauthorized", gone: true };
+  // An ended session: auth-js reports Supabase Auth's 403 session_not_found this way.
+  if (error?.status === 401 || error?.status === 403 || error?.name === "AuthSessionMissingError") return { failure: "unauthorized" };
   console.error("Couldn't check the access token", error);
   return { failure: "unavailable" };
 }
