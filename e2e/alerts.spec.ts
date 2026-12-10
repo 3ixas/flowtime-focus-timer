@@ -2,9 +2,11 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { expectUnclipped } from "./layout-checks";
 
-// Alerts on the timer (#38, #39): the installed app's first open offers them
-// before the first Focus, a running Break's Alert is scheduled and cancelled
-// with it, and so is a running Focus's Check-in. The browser's push, permission and Turnstile are stand-ins, and the
+// Alerts on the timer (#38, #39, #40): the installed app's first open offers
+// them before the first Focus, then the Focus-mode step; a running Break's
+// Alert is scheduled and cancelled with it, and so is a running Focus's
+// Check-in; each launch checks they still work, and Settings turns them on and
+// off and sends a test. The browser's push, permission and Turnstile are stand-ins, and the
 // Supabase and Alert requests are answered here: the pipeline behind them has
 // its own tests against a local Supabase and a fake push service.
 //
@@ -34,18 +36,30 @@ const loginItem = (page: Page) => page.getByRole("dialog", { name: "Open Flowtim
 interface Browser {
   permission: NotificationPermission;
   installed: boolean;
+  /** An iPhone's Safari, in a tab (`navigator.standalone` false). */
+  safariTab?: boolean;
 }
 
 /**
  * The browser's side: the installed app (or a Safari tab), notification
  * permission answered with `permission`, a push manager that subscribes, and
- * Turnstile passing. Calls are recorded on `window.alertCalls`.
+ * Turnstile passing. Calls are recorded on `window.alertCalls`. The
+ * permission and the subscription last across reloads, as a browser keeps
+ * them: tests change them in `localStorage` ("e2e.permission", "e2e.subscription").
  */
-async function browser(page: Page, { permission, installed }: Browser) {
+async function browser(page: Page, { permission, installed, safariTab = false }: Browser) {
   await page.addInitScript(
-    ({ permission, installed }) => {
+    ({ permission, installed, safariTab }) => {
       const calls: string[] = [];
       Object.assign(window, { alertCalls: calls });
+      // The Add to Home Screen steps, not yet shown on this first visit (the
+      // config counts them shown); a reload is a later visit.
+      if (safariTab && !sessionStorage.getItem("e2e.visited")) localStorage.removeItem("flowtime.homeScreenOffered");
+      // An iPhone's touch screen, which WebKit's emulation doesn't report.
+      if (safariTab) Object.defineProperty(Navigator.prototype, "maxTouchPoints", { get: () => 5 });
+      // Only Apple's WebKit has `standalone` (CI's Linux WebKit doesn't): false in a tab, true installed.
+      if (safariTab || installed) Object.defineProperty(Navigator.prototype, "standalone", { get: () => installed });
+      sessionStorage.setItem("e2e.visited", "1");
       if (installed) {
         const matchMedia = window.matchMedia.bind(window);
         window.matchMedia = (query: string) =>
@@ -56,20 +70,41 @@ async function browser(page: Page, { permission, installed }: Browser) {
       // Not every emulated WebKit exposes these; the installed app on iPhone does.
       Object.assign(window, { PushManager: class {} });
       if (!("Notification" in window)) Object.assign(window, { Notification: class {} });
+      // Asked once, a browser keeps the answer.
+      const answered = () => (localStorage.getItem("e2e.permission") ?? "default") as NotificationPermission;
+      Object.defineProperty(Notification, "permission", { get: answered });
       Object.defineProperty(Notification, "requestPermission", {
         value: async () => {
           calls.push("permission");
-          return permission;
+          if (answered() === "default") localStorage.setItem("e2e.permission", permission);
+          return answered();
         },
       });
-      let subscription: object | null = null;
+      const subscribed = (endpoint: string) => {
+        const json = { endpoint, keys: { p256dh: "p".repeat(87), auth: "a".repeat(22) } };
+        return {
+          ...json,
+          toJSON: () => json,
+          unsubscribe: async () => {
+            calls.push("unsubscribe");
+            localStorage.removeItem("e2e.subscription");
+            return true;
+          },
+        };
+      };
       const pushManager = {
-        getSubscription: async () => subscription,
+        getSubscription: async () => {
+          const endpoint = localStorage.getItem("e2e.subscription");
+          return endpoint ? subscribed(endpoint) : null;
+        },
         subscribe: async ({ applicationServerKey }: { applicationServerKey: Uint8Array }) => {
           calls.push(`subscribe ${applicationServerKey.byteLength}`);
-          const json = { endpoint: "https://web.push.apple.com/device", keys: { p256dh: "p".repeat(87), auth: "a".repeat(22) } };
-          subscription = { ...json, toJSON: () => json };
-          return subscription;
+          // A new subscription each time: a new endpoint.
+          const count = Number(localStorage.getItem("e2e.subscriptions") ?? 0) + 1;
+          localStorage.setItem("e2e.subscriptions", String(count));
+          const endpoint = `https://web.push.apple.com/device${count > 1 ? count : ""}`;
+          localStorage.setItem("e2e.subscription", endpoint);
+          return subscribed(endpoint);
         },
       };
       Object.defineProperty(ServiceWorkerContainer.prototype, "ready", {
@@ -90,13 +125,19 @@ async function browser(page: Page, { permission, installed }: Browser) {
         },
       });
     },
-    { permission, installed },
+    { permission, installed, safariTab },
   );
 }
 
 interface Server {
   requests: Request[];
   signups: number;
+}
+
+/** The launch check's answer: the subscription as the server holds it, and an Alert that didn't arrive. */
+interface HealthAnswer {
+  subscription: "live" | "dead" | "missing";
+  failed: { kind: string; at: string; sentAt: string } | null;
 }
 
 /** Supabase Auth and the Alert routes, answering as they would. */
@@ -110,6 +151,8 @@ async function server(
     failedCancels = 0,
     heldId = undefined as string | undefined,
     firstCheckIn = undefined as Promise<number> | undefined,
+    health = (): HealthAnswer => ({ subscription: "live", failed: null }),
+    testAnswer = (): { status: number; json: object } => ({ status: 200, json: { at: "" } }),
   } = {},
 ): Promise<Server> {
   let schedules = 0;
@@ -138,6 +181,8 @@ async function server(
       const status = await firstCheckIn;
       if (status !== 200) return route.fulfill({ status, json: {} });
     }
+    if (path.endsWith("/health")) return route.fulfill({ json: health() });
+    if (path.endsWith("/test")) return route.fulfill(testAnswer());
     // The first `failedCancels` cancels fail.
     if (path.endsWith("cancel") && cancelled++ < failedCancels) return route.fulfill({ status: 503, json: {} });
     // The server holds the Alert under the device's id, or under `heldId`: the
@@ -182,17 +227,46 @@ async function alertWorkDone(page: Page) {
   await page.evaluate(() => navigator.locks.request("flowtime-alerts", () => undefined));
 }
 
+/** This device's Alerts record, as stored. */
+async function storedDevice(page: Page): Promise<{ missed?: unknown } | undefined> {
+  return page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const opening = indexedDB.open("flowtime");
+        opening.onerror = () => reject(opening.error);
+        opening.onsuccess = () => {
+          const db = opening.result;
+          const read = db.transaction("device").objectStore("device").get("alerts");
+          read.onsuccess = () => {
+            db.close();
+            resolve(read.result);
+          };
+          read.onerror = () => reject(read.error);
+        };
+      }),
+  );
+}
+
 /** The Mac's login-item step, already offered: it follows the first-run offer otherwise. */
 async function loginItemOffered(page: Page) {
   await page.addInitScript(() => localStorage.setItem("flowtime.loginItemOffered", "1"));
 }
 
-/** Turns Alerts on from the first-run offer. */
+const focusStep = (page: Page) => page.getByRole("dialog", { name: "Allow Flowtime in your Focus modes" });
+
+/** Turns Alerts on from the first-run offer, then passes the Focus-mode step. */
 async function turnOn(page: Page) {
   await expect(firstRun(page)).toBeVisible();
   await firstRun(page).getByRole("button", { name: "Turn on alerts" }).click();
   await expect(firstRun(page)).toBeHidden();
-  // Start Focus sits where Turn on alerts was: it waits out the tap guard.
+  await focusStepDone(page);
+}
+
+async function focusStepDone(page: Page) {
+  await expect(focusStep(page)).toBeVisible();
+  await focusStep(page).getByRole("button", { name: "Done" }).click();
+  await expect(focusStep(page)).toBeHidden();
+  // Start Focus sits where Done was: it waits out the tap guard.
   await page.clock.runFor(GUARD);
 }
 
@@ -250,9 +324,12 @@ test("Not now skips the offer, and it isn't offered again", async ({ page }) => 
 
 test("a denied permission ends the offer without a subscription", async ({ page }) => {
   await browser(page, { permission: "denied", installed: true });
+  await loginItemOffered(page);
   const seen = await server(page);
   await openAt(page);
-  await turnOn(page);
+  await firstRun(page).getByRole("button", { name: "Turn on alerts" }).click();
+  await expect(firstRun(page)).toBeHidden();
+  await expect(focusStep(page)).toBeHidden();
   expect(await alertCalls(page)).toEqual(["permission"]);
   expect(seen.requests).toEqual([]);
 });
@@ -612,4 +689,403 @@ test("without Alerts the running Focus's line names the Check-in, and none is sc
   await expect(focusLine(page, "No alert on this device · Check-in at 15:00")).toBeVisible();
   await alertWorkDone(page);
   expect(posted(seen, "/api/alerts/check-in")).toEqual([]);
+});
+
+// --- Alert health and onboarding (#40) ----------------------------------------
+
+/** Settings, behind the gear in History. History loads on first open; Suspense retries run on timers. */
+async function openSettings(page: Page) {
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  const history = page.getByRole("dialog", { name: "History" });
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(100);
+      return history.isVisible();
+    })
+    .toBe(true);
+  await page.clock.runFor(GUARD);
+  await history.getByRole("button", { name: "Settings" }).click();
+  await page.clock.runFor(GUARD);
+}
+
+const notice = (page: Page, text: string | RegExp) => page.locator(".alert-notice").filter({ hasText: text });
+const help = (page: Page) => page.getByRole("dialog", { name: "Turn on notifications" });
+const homeScreen = (page: Page) => page.getByRole("dialog", { name: "Add Flowtime to your Home Screen" });
+
+/** Alerts already on, answered in an earlier visit: the app opens on the start screen. */
+async function alertsOnBefore(page: Page, seen?: () => Promise<Server>) {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  const server = await (seen ?? (() => serverFor(page)))();
+  await openAt(page);
+  await turnOn(page);
+  return server;
+}
+const serverFor = (page: Page) => server(page);
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`after Turn on alerts, the Focus-mode step, once, ${scheme}`, async ({ page, isMobile }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await browser(page, { permission: "granted", installed: true });
+    await loginItemOffered(page);
+    await server(page);
+    await openAt(page);
+    await firstRun(page).getByRole("button", { name: "Turn on alerts" }).click();
+    await expect(focusStep(page)).toBeVisible();
+    await expect(focusStep(page).getByRole("heading", { name: "Allow Flowtime in your Focus modes" })).toBeFocused();
+    await expect(focusStep(page).getByRole("listitem")).toHaveText(
+      isMobile
+        ? ["Open Settings, then Focus.", "Choose a Focus, then Apps.", "Add Flowtime. Do the same for each Focus you use."]
+        : [
+            "Open System Settings, then Focus.",
+            "Choose a Focus, then Allowed Notifications.",
+            "Add Flowtime. Do the same for each Focus you use.",
+          ],
+    );
+    await expectNoAxeViolations(page, "Focus-mode step");
+    await focusStepDone(page);
+    // A tap landing under where Done was is ignored, then Start Focus works.
+    await expect(primary(page)).toHaveText("Start Focus");
+
+    await page.reload();
+    await expect(primary(page)).toBeVisible();
+    await page.clock.runFor(GUARD);
+    await expect(focusStep(page)).toBeHidden();
+  });
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`after Not now, the start screen says "Alerts off · Turn on", and one tap turns them on, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await browser(page, { permission: "granted", installed: true });
+    await loginItemOffered(page);
+    const seen = await server(page);
+    await openAt(page);
+    await firstRun(page).getByRole("button", { name: "Not now" }).click();
+    await page.clock.runFor(GUARD);
+
+    await expect(notice(page, "Alerts off · Turn on")).toBeVisible();
+    await expectNoAxeViolations(page, "start screen, alerts off");
+    await notice(page, "Alerts off").getByRole("button", { name: "Turn on" }).click();
+    await focusStepDone(page);
+    await expect(notice(page, /Alerts/)).toHaveCount(0);
+    expect(posted(seen, "/api/alerts/subscription")).toHaveLength(1);
+
+    // On: the running Break's line is "Until", not the no-alert line.
+    await tap(page, "Start Focus");
+    await expect(focusLine(page, "Since 13:00")).toBeVisible();
+  });
+}
+
+test("without a working Alert the running Break's line names its end", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  await server(page);
+  await openAt(page);
+  await firstRun(page).getByRole("button", { name: "Not now" }).click();
+  await page.clock.runFor(GUARD);
+  await tap(page, "Start Focus");
+  await page.clock.runFor(50 * MINUTE);
+  await tap(page, "Take a break");
+  await tap(page, "Start break");
+  await expect(page.locator(".timer-main").getByText(/^No alert on this device · Break ends 14:0\d$/)).toBeVisible();
+  // Not a link: notifications weren't denied.
+  await expect(page.locator(".timer-main").getByRole("button", { name: "No alert on this device" })).toHaveCount(0);
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`after a denial, "No alert on this device" links to the steps in Settings, ${scheme}`, async ({ page, isMobile }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await browser(page, { permission: "denied", installed: true });
+    await loginItemOffered(page);
+    await server(page);
+    await openAt(page);
+    await firstRun(page).getByRole("button", { name: "Turn on alerts" }).click();
+    await page.clock.runFor(GUARD);
+    await expect(focusStep(page)).toBeHidden();
+
+    // The start screen's Turn on can't ask again: it opens the steps.
+    await notice(page, "Alerts off").getByRole("button", { name: "Turn on" }).click();
+    await expect(help(page)).toBeVisible();
+    await expect(help(page).getByRole("listitem")).toHaveText(
+      isMobile
+        ? [
+            "Open Settings, then Notifications.",
+            "Choose Flowtime.",
+            "Turn on Allow Notifications.",
+            "Come back to Flowtime and turn alerts on.",
+          ]
+        : [
+            "Open System Settings, then Notifications.",
+            "Choose Flowtime.",
+            "Turn on Allow notifications.",
+            "Come back to Flowtime and turn alerts on.",
+          ],
+    );
+    await expectNoAxeViolations(page, "Turn on notifications");
+    await help(page).getByRole("button", { name: "Done" }).click();
+    await page.clock.runFor(GUARD);
+    await expect(help(page)).toBeHidden();
+    // Start Focus waits out the tap guard the closed sheet left.
+    await page.clock.runFor(GUARD);
+
+    await tap(page, "Start Focus");
+    const link = page.locator(".timer-main").getByRole("button", { name: "No alert on this device" });
+    await expect(page.locator(".timer-main").getByText("No alert on this device · Check-in at 15:00")).toBeVisible();
+    await expectNoAxeViolations(page, "Focus, notifications denied");
+    await link.click();
+    await expect(help(page)).toBeVisible();
+  });
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`the launch check finds a dead subscription: "Alerts stopped working · Turn back on" subscribes anew, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    let subscription: HealthAnswer["subscription"] = "live";
+    const seen = await alertsOnBefore(page, () => server(page, { health: () => ({ subscription, failed: null }) }));
+    await expect(notice(page, /Alerts/)).toHaveCount(0);
+
+    // The push service dropped this device's subscription (a send got 410).
+    subscription = "dead";
+    await page.reload();
+    await expect(notice(page, "Alerts stopped working · Turn back on")).toBeVisible();
+    const [check] = posted(seen, "/api/alerts/health").slice(-1);
+    expect(check.postDataJSON()).toEqual({ endpoint: "https://web.push.apple.com/device", since: expect.any(String) });
+    expect(await check.headerValue("authorization")).toBe("Bearer access-1");
+    await expectNoAxeViolations(page, "start screen, alerts stopped");
+    // Not working: the running Focus warns.
+    await tap(page, "Start Focus");
+    await expect(focusLine(page, "No alert on this device · Check-in at 15:00")).toBeVisible();
+    await tap(page, "Take a break");
+    await page.locator(".timer-quiet").click();
+    await page.clock.runFor(GUARD);
+
+    subscription = "live";
+    const calls = (await alertCalls(page)).length;
+    await notice(page, "Alerts stopped working").getByRole("button", { name: "Turn back on" }).click();
+    await expect(notice(page, /Alerts/)).toHaveCount(0);
+    // The old subscription goes, a new one is registered.
+    expect((await alertCalls(page)).slice(calls)).toEqual(["permission", "unsubscribe", "subscribe 65"]);
+    expect(posted(seen, "/api/alerts/subscription").at(-1)!.postDataJSON()).toMatchObject({
+      endpoint: "https://web.push.apple.com/device2",
+    });
+  });
+}
+
+test("the launch check finds permission withdrawn or the subscription gone", async ({ page }) => {
+  await alertsOnBefore(page);
+  await page.evaluate(() => localStorage.removeItem("e2e.subscription"));
+  await page.reload();
+  await expect(notice(page, "Alerts stopped working · Turn back on")).toBeVisible();
+
+  await notice(page, "Alerts stopped working").getByRole("button", { name: "Turn back on" }).click();
+  await expect(notice(page, /Alerts/)).toHaveCount(0);
+
+  // Turned off in the iPhone's Settings: the browser won't ask again.
+  await page.evaluate(() => localStorage.setItem("e2e.permission", "denied"));
+  await page.reload();
+  await expect(notice(page, "Alerts stopped working · Turn back on")).toBeVisible();
+  await notice(page, "Alerts stopped working").getByRole("button", { name: "Turn back on" }).click();
+  await expect(help(page)).toBeVisible();
+});
+
+test("a schedule refused for want of a subscription says Alerts stopped working", async ({ page }) => {
+  const seen = await alertsOnBefore(page, () => server(page, { scheduleStatus: 409 }));
+  await tap(page, "Start Focus");
+  await page.clock.runFor(50 * MINUTE);
+  await tap(page, "Take a break");
+  await tap(page, "Start break");
+  await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
+  await expect(page.locator(".timer-main").getByText(/^No alert on this device · Break ends /)).toBeVisible();
+  // Break ended says so, with the one-tap fix.
+  await page.clock.runFor(11 * MINUTE);
+  await expect(primary(page)).toHaveText("Start Focus");
+  await expect(notice(page, "Alerts stopped working · Turn back on")).toBeVisible();
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`after a failed send, the next launch says which Alert couldn't be delivered, once, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    const failedAt = new Date("2026-12-05T13:32:00.000Z").toISOString();
+    const sentAt = new Date("2026-12-05T13:32:05.000Z").toISOString();
+    const seen = await alertsOnBefore(page, () =>
+      server(page, {
+        // As the server answers: only a failure after the time the device sends.
+        health: () => {
+          const since = posted(seen, "/api/alerts/health").at(-1)?.postDataJSON().since;
+          return { subscription: "live", failed: since && since < sentAt ? { kind: "breakEnd", at: failedAt, sentAt } : null };
+        },
+      }),
+    );
+    await page.reload();
+    await expect(notice(page, "Your Break alert at 13:32 couldn’t be delivered.")).toBeVisible();
+    await expectNoAxeViolations(page, "start screen, failed send");
+
+    // Told once.
+    await page.reload();
+    await expect(primary(page)).toHaveText("Start Focus");
+    await alertWorkDone(page);
+    await expect.poll(() => posted(seen, "/api/alerts/health").at(-1)?.postDataJSON().since).toBe(sentAt);
+    await expect(notice(page, /couldn’t be delivered/)).toHaveCount(0);
+  });
+}
+
+test("a failed send found on a launch into a running Focus waits for Break ended, then is said once", async ({ page }) => {
+  const failedAt = new Date("2026-12-05T13:32:00.000Z").toISOString();
+  const sentAt = new Date("2026-12-05T13:32:05.000Z").toISOString();
+  const seen = await alertsOnBefore(page, () =>
+    server(page, {
+      health: () => {
+        const since = posted(seen, "/api/alerts/health").at(-1)?.postDataJSON().since;
+        return { subscription: "live", failed: since && since < sentAt ? { kind: "checkIn", at: failedAt, sentAt } : null };
+      },
+    }),
+  );
+  await tap(page, "Start Focus");
+  // Launched into the running Focus: found, kept, not said yet.
+  await page.reload();
+  await expect.poll(() => posted(seen, "/api/alerts/health").length).toBe(1);
+  await alertWorkDone(page);
+  await expect(primary(page)).toHaveText("Take a break");
+  expect((await storedDevice(page))?.missed).toEqual({ kind: "checkIn", at: failedAt });
+  // Killed and opened again, still in the Focus.
+  await page.reload();
+  await expect(primary(page)).toHaveText("Take a break");
+  await expect.poll(() => posted(seen, "/api/alerts/health").length).toBe(2);
+  await alertWorkDone(page);
+
+  await page.clock.runFor(50 * MINUTE);
+  await tap(page, "Take a break");
+  await tap(page, "Start break");
+  await page.clock.runFor(11 * MINUTE);
+  await expect(primary(page)).toHaveText("Start Focus");
+  await expect(notice(page, "Your Check-in alert at 13:32 couldn’t be delivered.")).toBeVisible();
+  await expect.poll(async () => (await storedDevice(page))?.missed).toBeNull();
+
+  // Said once: the next launch checks again and says nothing.
+  await page.reload();
+  await expect(primary(page)).toHaveText("Start Focus");
+  await expect.poll(() => posted(seen, "/api/alerts/health").length).toBe(3);
+  await alertWorkDone(page);
+  await expect(notice(page, /couldn’t be delivered/)).toHaveCount(0);
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`Settings turns alerts on and off and sends a test alert, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await browser(page, { permission: "granted", installed: true });
+    await loginItemOffered(page);
+    let testAnswer = { status: 200, json: { at: "" } as object };
+    const seen = await server(page, { testAnswer: () => testAnswer });
+    await openAt(page);
+    await firstRun(page).getByRole("button", { name: "Not now" }).click();
+    await page.clock.runFor(GUARD);
+
+    await openSettings(page);
+    const alerts = page.getByRole("switch", { name: /Alerts/ });
+    const test = page.getByRole("button", { name: "Send test alert" });
+    await expect(alerts).not.toBeChecked();
+    await expect(test).toBeDisabled();
+    await alerts.click();
+    // Turned on here too, the Focus-mode step follows.
+    await focusStepDone(page);
+    await expect(alerts).toBeChecked();
+    await expect(test).toBeEnabled();
+    expect(posted(seen, "/api/alerts/subscription")).toHaveLength(1);
+
+    await test.click();
+    await expect(page.getByRole("status").filter({ hasText: "test alert" })).toHaveText(
+      "A test alert arrives in about 10 seconds.",
+    );
+    expect(await posted(seen, "/api/alerts/test")[0].headerValue("authorization")).toBe("Bearer access-1");
+    await expectNoAxeViolations(page, "Settings, test alert sent");
+
+    testAnswer = { status: 429, json: { error: "limited" } };
+    await test.click();
+    await expect(page.getByText("One test alert a minute. Try again shortly.")).toBeVisible();
+    testAnswer = { status: 429, json: { error: "limitedToday" } };
+    await test.click();
+    await expect(page.getByText("That’s 10 test alerts in 24 hours. Try again later.")).toBeVisible();
+
+    await alerts.click();
+    await expect(alerts).not.toBeChecked();
+    await expect(test).toBeDisabled();
+  });
+}
+
+test("turned off in Settings, the running Break's Alert is cancelled", async ({ page }) => {
+  const seen = await alertsOnBefore(page);
+  await tap(page, "Start Focus");
+  await page.clock.runFor(50 * MINUTE);
+  await tap(page, "Take a break");
+  await tap(page, "Start break");
+  await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
+  const { alertId, sessionId } = posted(seen, "/api/alerts/break-end")[0].postDataJSON();
+
+  await openSettings(page);
+  await page.getByRole("switch", { name: /Alerts/ }).click();
+  await expect.poll(() => cancels(seen, "breakEnd").length).toBe(1);
+  expect(cancels(seen, "breakEnd")[0].postDataJSON()).toEqual({ kind: "breakEnd", sessionId, alertId });
+
+  // Turned off is a choice: Break ended doesn't offer Alerts back. The
+  // setting was read when Alerts were on, so the notices are rendering.
+  await page.clock.runFor(11 * MINUTE);
+  await expect(primary(page)).toHaveText("Start Focus");
+  await expect(page.locator(".alert-slot")).toBeAttached();
+  await expect(notice(page, /Alerts/)).toHaveCount(0);
+});
+
+test("in a Safari tab, Settings says alerts are only in the installed app", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: false });
+  await server(page);
+  await openAt(page);
+  await openSettings(page);
+  await expect(page.getByRole("switch", { name: /Alerts/ })).toBeDisabled();
+  await expect(page.getByText("Only in the installed app")).toBeVisible();
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`a Safari tab on an iPhone shows the Add to Home Screen steps once, and the timer still works, ${scheme}`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, "An iPhone's Safari");
+    await page.emulateMedia({ colorScheme: scheme });
+    await browser(page, { permission: "granted", installed: false, safariTab: true });
+    await server(page);
+    await openAt(page);
+    await expect(homeScreen(page)).toBeVisible();
+    await expect(homeScreen(page).getByRole("listitem")).toHaveText([
+      "Tap Share in Safari.",
+      "Choose Add to Home Screen.",
+      "Open Flowtime from your Home Screen.",
+    ]);
+    await expectNoAxeViolations(page, "Add to Home Screen");
+    await homeScreen(page).getByRole("button", { name: "Continue in Safari" }).click();
+    await page.clock.runFor(GUARD);
+    await expect(homeScreen(page)).toBeHidden();
+    await tap(page, "Start Focus");
+    await expect(focusLine(page, "No alert on this device · Check-in at 15:00")).toBeVisible();
+
+    await page.reload();
+    await expect(primary(page)).toBeVisible();
+    await page.clock.runFor(GUARD);
+    await expect(homeScreen(page)).toBeHidden();
+  });
+}
+
+test("the glance names the missing Alert beside the phase", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Mac window sizes");
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  await server(page);
+  await page.setViewportSize({ width: 336, height: 186 });
+  await openAt(page);
+  await firstRun(page).getByRole("button", { name: "Not now" }).click();
+  await page.clock.runFor(GUARD);
+  await tap(page, "Start Focus");
+  await expect(page.getByText("No alert · Check-in at 15:00", { exact: true })).toBeVisible();
+  await expectUnclipped(page, "glance, Focus without an alert");
+  await page.clock.runFor(50 * MINUTE);
+  await tap(page, "Take a break");
+  await tap(page, "Start break");
+  await expect(page.getByText(/^No alert · Break ends 14:0\d$/)).toBeVisible();
+  await expectUnclipped(page, "glance, Break without an alert");
 });

@@ -11,20 +11,55 @@ export interface Identity {
   expiresAt: number;
 }
 
+/** An Alert that didn't reach this device: its kind and its time. */
+export interface MissedAlert {
+  kind: "breakEnd" | "checkIn" | "test";
+  at: string;
+}
+
 export interface AlertsDevice {
   /** The first-run offer was answered here: turned on, skipped or denied. */
   offered: boolean;
   /** Alerts are on for this device. */
   on: boolean;
+  /** Turned off in Settings: a choice, so the start screen doesn't offer them back. */
+  turnedOff: boolean;
   /** The anonymous identity holding this device's push subscription. */
   identity: Identity | null;
   /** The Break-end Alert this device last asked the server for. */
   pending: PendingAlert | null;
   /** The Check-in this device last asked the server for. */
   checkIn: PendingAlert | null;
+  /**
+   * Alerts are on but can't reach this device: permission withdrawn, or the
+   * subscription gone or dead. Found by the launch check or a refused
+   * schedule; cleared by turning Alerts back on.
+   */
+  broken: boolean;
+  /** Sends up to this time, ISO, were looked at for one that didn't arrive. */
+  sendsSeen: string | null;
+  /** The newest of those that didn't, until the next Focus starts from where it is said. */
+  missed: MissedAlert | null;
+  /** The "Allow Flowtime in your Focus modes" step was shown. */
+  focusStep: boolean;
 }
 
-export const NO_ALERTS: AlertsDevice = { offered: false, on: false, identity: null, pending: null, checkIn: null };
+export const NO_ALERTS: AlertsDevice = {
+  offered: false,
+  on: false,
+  turnedOff: false,
+  identity: null,
+  pending: null,
+  checkIn: null,
+  broken: false,
+  sendsSeen: null,
+  missed: null,
+  focusStep: false,
+};
+
+/** Alerts changed for this device in this window (Settings, the launch check): read them again. */
+export const ALERTS_CHANGED = "flowtime-alerts";
+export const alertsChanged = () => window.dispatchEvent(new Event(ALERTS_CHANGED));
 
 export type Database = IDBPDatabase<FlowtimeDB>;
 /**

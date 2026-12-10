@@ -1,7 +1,9 @@
 // Settings, behind the gear in History's header (DESIGN.md, Settings). Every
 // option is here, so none crowds the timer. Rows a later slice wires (the
-// Account, Alerts and the privacy note) show disabled until then.
-import { useReducer, useState, type ReactNode } from "react";
+// Account and the privacy note) show disabled until then.
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { alertsSupported, installedApp, sendTestAlert, type TestResult, TURN_ON_FAILED, turnOffAlerts, turnOnAlerts } from "@/lib/alerts/client";
+import { ALERTS_CHANGED, type AlertsDevice, type DeviceStore, readDevice } from "@/lib/alerts/device";
 import {
   BREAK_RATIOS,
   breakLengthMs,
@@ -90,12 +92,7 @@ export function Settings({
         {isMac() && <ShortcutsRow />}
       </div>
 
-      <div className={group}>
-        <Switch label="Alerts" detail="Break end and Check-in" checked={false} disabled />
-        <button type="button" className={`settings-row ${row}`} disabled>
-          <span className="text-base">Send test alert</span>
-        </button>
-      </div>
+      <AlertsGroup controller={controller} />
 
       <div className={group}>
         <button type="button" className={row} onClick={onTags}>
@@ -196,6 +193,97 @@ function Switch({
         onChange={(event) => onChange?.(event.target.checked)}
       />
     </label>
+  );
+}
+
+const TESTED: Record<TestResult, string> = {
+  sent: "A test alert arrives in about 10 seconds.",
+  minute: "One test alert a minute. Try again shortly.",
+  day: "That’s 10 test alerts in 24 hours. Try again later.",
+  broken: "Alerts stopped working. Turn them off and on again.",
+  failed: "Couldn’t send a test alert. Try again.",
+};
+
+/** Alerts on or off for this device, and a test Alert (DESIGN.md, Settings). */
+function AlertsGroup({ controller }: { controller: TimerController }) {
+  const store = controller.store;
+  const open = useMemo<DeviceStore | null>(() => (store.database ? () => store.database!() : null), [store]);
+  const [device, setDevice] = useState<AlertsDevice | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  // Where Turnstile shows a challenge, if Cloudflare asks for a tap: inside
+  // History, since a modal sheet leaves the rest of the page inert.
+  const challenge = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    const read = () =>
+      readDevice(open).then(
+        (next) => live && setDevice(next),
+        (error: unknown) => console.error("Couldn't read the Alerts setting", error),
+      );
+    void read();
+    window.addEventListener(ALERTS_CHANGED, read);
+    return () => {
+      live = false;
+      window.removeEventListener(ALERTS_CHANGED, read);
+    };
+  }, [open]);
+
+  const installed = installedApp();
+  const usable = !!open && !!device && installed && alertsSupported();
+  const on = !!device?.on;
+  const run = async (work: (open: DeviceStore) => Promise<string>) => {
+    if (!open || busy) return;
+    setBusy(true);
+    setStatus("");
+    try {
+      setStatus(await work(open));
+    } catch (error) {
+      console.error("Couldn't change Alerts", error);
+      setStatus("Couldn’t change alerts. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const toggle = (next: boolean) =>
+    run(async (open) => {
+      if (!next) {
+        await turnOffAlerts(open);
+        return "";
+      }
+      const result = await turnOnAlerts(open, challenge.current ?? undefined);
+      if (result === "denied") {
+        return isMac()
+          ? "Notifications are off for Flowtime. Allow them in System Settings → Notifications → Flowtime, then try again."
+          : "Notifications are off for Flowtime. Allow them in Settings → Notifications → Flowtime, then try again.";
+      }
+      return result === "failed" ? TURN_ON_FAILED : "";
+    });
+
+  return (
+    <div className={group}>
+      <Switch
+        label="Alerts"
+        detail={!installed ? "Only in the installed app" : usable || !device ? "Break end and Check-in" : "Not available here"}
+        checked={on}
+        disabled={!usable}
+        onChange={(next) => void toggle(next)}
+      />
+      <button
+        type="button"
+        className={`settings-row ${row}`}
+        disabled={!usable || !on}
+        aria-disabled={busy || undefined}
+        onClick={() => void run(async (open) => TESTED[await sendTestAlert(open)])}
+      >
+        <span className="text-base">Send test alert</span>
+      </button>
+      <p role="status" className="pb-3 text-[14.5px] text-muted empty:hidden">
+        {status}
+      </p>
+      <div ref={challenge} />
+    </div>
   );
 }
 

@@ -5,6 +5,7 @@
 export { createChime } from "./chime";
 export { Alerts } from "./alerts";
 export { BreakLengthSheet } from "./break-length-sheet";
+export { glanceOf, Phase, Stage } from "./stage";
 export { CheckInSheet, CorrectionSheet } from "./check-in-sheets";
 export {
   FloatButton,

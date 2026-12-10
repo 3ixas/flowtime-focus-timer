@@ -24,7 +24,7 @@ _Avoid_: Task name, goal
 What the person writes about a Focus after it ends.
 
 **Alert**:
-A message Flowtime sends to a device. There are two: one when a Break ends, and the Check-in. Push is how an Alert is delivered, not another name for it.
+A message Flowtime sends to a device. There are two: one when a Break ends, and the Check-in. A test Alert, sent from Settings on request, checks that they arrive. Push is how an Alert is delivered, not another name for it.
 _Avoid_: Notification, reminder
 
 **Check-in**:

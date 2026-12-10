@@ -7,6 +7,7 @@ const STATUS: Record<Failure, number> = {
   invalid: 400,
   noSubscription: 409,
   limited: 429,
+  limitedToday: 429,
   unavailable: 503,
   // The Alert's id is spent: ask again under a new one.
   spent: 410,

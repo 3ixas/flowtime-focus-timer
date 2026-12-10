@@ -91,7 +91,7 @@ test("runs the core loop: Focus, Break offer, Break, Break ended, End session", 
   await tap(page, "Start break");
   await expect(onScreen(page).getByText("Break", { exact: true })).toBeVisible();
   await expect(liveNumber(page)).toHaveText("10:00");
-  await expect(onScreen(page).getByText("Until 13:57")).toBeVisible();
+  await expect(onScreen(page).getByText("No alert on this device · Break ends 13:57")).toBeVisible();
   await expect(quiet(page)).toBeHidden();
   await page.clock.runFor(4 * MINUTE);
   await expect(liveNumber(page)).toHaveText("6:00");

@@ -9,15 +9,23 @@ import { checkInAlert } from "@/workflows/check-in-alert";
 import { asService, type Db } from "./supabase";
 import { allowedPushEndpoint, MOST_SUBSCRIPTIONS, validPushKeys } from "./push-endpoint";
 
-export type Failure = "unauthorized" | "invalid" | "noSubscription" | "limited" | "unavailable" | "spent";
-type Result<T> = T | { failure: Failure };
+export type Failure =
+  | "unauthorized"
+  | "invalid"
+  | "noSubscription"
+  | "limited"
+  /** A test Alert past the day's allowance. */
+  | "limitedToday"
+  | "unavailable"
+  | "spent";
+export type Result<T> = T | { failure: Failure };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A clock time as the app shows it: "14:32", or "2:32 PM" in a 12-hour locale. */
 const CLOCK = /^\d{1,2}[:.]\d{2}(\s?[AaPp]\.?[Mm]\.?)?$/;
 /** A Break is at most a third of a Focus; anything planned further ahead isn't one. */
 const LONGEST_BREAK_MS = 24 * 60 * 60 * 1000;
-const HOUR_MS = 60 * 60 * 1000;
+export const HOUR_MS = 60 * 60 * 1000;
 /** A Check-in is at most the longest mark after its Focus starts, with room for a device clock a little ahead. */
 const LONGEST_CHECK_IN_MS = 3 * HOUR_MS + 10 * 60 * 1000;
 
@@ -35,7 +43,7 @@ const STARTING_POLL_MS = 250;
 export const SCHEDULES_PER_HOUR = 40;
 
 /** The token was checked already: anything Supabase refuses after that is ours to fix. */
-function failed(error: { code?: string; message?: string }, what: string): { failure: Failure } {
+export function failed(error: { code?: string; message?: string }, what: string): { failure: Failure } {
   console.error(what, error);
   return { failure: "unavailable" };
 }
@@ -52,7 +60,7 @@ export function parseSubscription(body: unknown): SubscriptionRequest | null {
 }
 
 /** The person the access token belongs to, as Supabase Auth checks it. */
-async function personOf(token: string): Promise<Result<{ id: string }>> {
+export async function personOf(token: string): Promise<Result<{ id: string }>> {
   const { data, error } = await asService().auth.getUser(token);
   if (data.user) return { id: data.user.id };
   if (error?.status === 401 || error?.status === 403) return { failure: "unauthorized" };
@@ -169,7 +177,7 @@ export function parseCheckIn(body: unknown, now: number): CheckInRequest | null 
  * request inserted meanwhile is that request's, and stays. A cancel of one
  * kind never touches the other, whatever ids it names.
  */
-async function cancelAlerts(db: Db, personId: string, kind: AlertKind, ids: string[]) {
+export async function cancelAlerts(db: Db, personId: string, kind: AlertKind | "test", ids: string[]) {
   if (!ids.length) return null;
   const { data: cancelled, error } = await db
     .from("alerts")
@@ -501,10 +509,10 @@ async function cancelThrough(
 }
 
 /** The person's Alert rows created in the last hour. */
-function recentAlerts(db: Db, personId: string) {
+export function recentAlerts(db: Db, personId: string, now = Date.now()) {
   return db
     .from("alerts")
     .select("id", { count: "exact", head: true })
     .eq("user_id", personId)
-    .gte("created_at", new Date(Date.now() - HOUR_MS).toISOString());
+    .gte("created_at", new Date(now - HOUR_MS).toISOString());
 }

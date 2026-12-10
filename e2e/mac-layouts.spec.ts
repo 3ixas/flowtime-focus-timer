@@ -104,7 +104,7 @@ for (const scheme of ["light", "dark"] as const) {
     await tap(page, "Start Focus");
     await page.clock.runFor(47 * MINUTE);
     await expect(seen(page, "Focus")).toBeVisible();
-    await expect(seen(page, "Since 13:00")).toBeVisible();
+    await expect(seen(page, "No alert · Check-in at 15:00")).toBeVisible();
     await expect(live(page)).toHaveText("47:00");
     expect(await fontSize(live(page))).toBe("58px");
     await expect(primary(page)).toHaveText("Take a break");
@@ -130,7 +130,7 @@ for (const scheme of ["light", "dark"] as const) {
     await tap(page, "Start break");
     await page.clock.runFor(3 * MINUTE);
     await expect(seen(page, "Break")).toBeVisible();
-    await expect(seen(page, /^Until 14:1\d$/)).toBeVisible();
+    await expect(seen(page, /Break ends 14:1\d$/)).toBeVisible();
     await expect(live(page)).toHaveText(/^1\d:\d\d$/);
     await expect(primary(page)).toHaveText("Back to Focus");
     await check("break");
@@ -224,7 +224,7 @@ for (const scheme of ["light", "dark"] as const) {
     await tap(page, "Start Focus");
     await expect(page.getByRole("status")).toHaveText("Couldn’t save. Trying again.");
     await expect(seen(page, "Focus")).toBeVisible();
-    await expect(seen(page, "Since 13:00")).toBeVisible();
+    await expect(seen(page, "No alert · Check-in at 15:00")).toBeVisible();
     await expectUnclipped(page, "save problem");
     await expectNoAxeViolations(page, "save problem");
   });
@@ -255,12 +255,12 @@ for (const scheme of ["light", "dark"] as const) {
 test("switches to the glance at 320 px tall and back at 321, at any width", async ({ page }) => {
   await openAt(page, { width: 800, height: 320 });
   await tap(page, "Start Focus");
-  await expect(seen(page, "Since 13:00")).toBeVisible();
+  await expect(seen(page, "No alert · Check-in at 15:00")).toBeVisible();
   await expect(timerTab(page)).toBeHidden();
   await expectUnclipped(page, "800 × 320");
 
   await page.setViewportSize({ width: 800, height: 321 });
-  await expect(seen(page, "Since 13:00")).toBeHidden();
+  await expect(seen(page, "No alert · Check-in at 15:00")).toBeHidden();
   await expect(timerTab(page)).toBeVisible();
   // A desktop window too short for the whole timer scrolls rather than overlaps.
   await primary(page).scrollIntoViewIfNeeded();

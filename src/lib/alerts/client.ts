@@ -6,7 +6,9 @@
 import { DEFAULT_SETTINGS, type Session, type Settings } from "@/lib/session/engine";
 import { clockTime } from "@/lib/session/format";
 import { SETTINGS_KEY } from "@/lib/store/local-store";
-import { type AlertsDevice, type DeviceStore, type Identity, readDevice, updateDevice } from "./device";
+import { alertsChanged, type AlertsDevice, type DeviceStore, type Identity, type MissedAlert, readDevice, updateDevice } from "./device";
+
+export type { MissedAlert } from "./device";
 import { type AlertChange, alertChange, checkInChange, type PendingAlert } from "./plan";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -23,11 +25,13 @@ const TURNSTILE_TIMEOUT_MS = 60_000;
 /** An access token this close to expiry is refreshed first. */
 const REFRESH_EARLY_MS = 60_000;
 
+/** This build can send Alerts: every key, Turnstile's included, since no identity is made without the bot check. */
+export const alertsConfigured = () => !!(SUPABASE_URL && SUPABASE_KEY && VAPID_PUBLIC_KEY && TURNSTILE_SITE_KEY);
+
 /** This browser can receive Alerts, and this build can send them. */
 export function alertsSupported(): boolean {
   return (
-    // Every key, Turnstile's included: no identity is made without the bot check.
-    !!(SUPABASE_URL && SUPABASE_KEY && VAPID_PUBLIC_KEY && TURNSTILE_SITE_KEY) &&
+    alertsConfigured() &&
     "serviceWorker" in navigator &&
     "PushManager" in window &&
     "Notification" in window
@@ -41,6 +45,19 @@ export function installedApp(): boolean {
     (navigator as Navigator & { standalone?: boolean }).standalone === true
   );
 }
+
+/**
+ * Safari on an iPhone or iPad, in a tab: Alerts reach only the Home Screen
+ * app. A Mac's Safari has `standalone` too, but no touch.
+ */
+export const safariTab = () =>
+  (navigator as Navigator & { standalone?: boolean }).standalone === false &&
+  navigator.maxTouchPoints > 0 &&
+  !installedApp();
+
+/** This device's notification permission, where there is one. */
+export const alertsPermission = (): NotificationPermission | null =>
+  "Notification" in window ? Notification.permission : null;
 
 /** The installed app's first open offers Alerts, once, where they can work. */
 export function offerAlerts(device: AlertsDevice): boolean {
@@ -217,6 +234,9 @@ function base64Url(text: string): Uint8Array<ArrayBuffer> {
 
 export type TurnOn = "on" | "denied" | "failed";
 
+/** What every Turn on says when turning on failed. */
+export const TURN_ON_FAILED = "Couldn’t turn on alerts. Try again.";
+
 /**
  * Turns Alerts on for this device. Call from the tap: Safari asks for
  * permission only during a gesture, so that comes first.
@@ -225,19 +245,37 @@ export async function turnOnAlerts(open: DeviceStore, challengeHost?: HTMLElemen
   try {
     const permission = await Notification.requestPermission();
     if (permission !== "granted") {
-      await updateDevice(open, () => ({ offered: true, on: false }));
+      await updateDevice(open, () => ({ offered: true, on: false, broken: false, turnedOff: false }));
+      alertsChanged();
       return "denied";
     }
     return await exclusive(async () => {
       const registration = await navigator.serviceWorker.ready;
-      const subscription =
-        (await registration.pushManager.getSubscription()) ??
-        (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64Url(VAPID_PUBLIC_KEY!) }));
-      const { identity } = await readDevice(open);
+      const { identity, broken } = await readDevice(open);
+      let subscription = await registration.pushManager.getSubscription();
+      // Alerts stopped working: the push service may have dropped this
+      // subscription, so a new one replaces it.
+      if (subscription && broken) {
+        await subscription.unsubscribe().catch((error: unknown) => console.error("Couldn't drop the old subscription", error));
+        subscription = null;
+      }
+      subscription ??= await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64Url(VAPID_PUBLIC_KEY!),
+      });
       const usable = identity ? await refreshed(identity) : null;
       const next = usable ?? (await createIdentity(challengeHost));
       await register(next, subscription);
-      await updateDevice(open, () => ({ offered: true, on: true, identity: next }));
+      await updateDevice(open, (device) => ({
+        offered: true,
+        on: true,
+        broken: false,
+        turnedOff: false,
+        identity: next,
+        // Sends from now on are looked at for one that didn't arrive.
+        sendsSeen: device.sendsSeen ?? new Date().toISOString(),
+      }));
+      alertsChanged();
       return "on" as const;
     });
   } catch (error) {
@@ -246,9 +284,85 @@ export async function turnOnAlerts(open: DeviceStore, challengeHost?: HTMLElemen
   }
 }
 
+/** Settings → Alerts off, on this device: its pending Alerts are cancelled by the next look. */
+export async function turnOffAlerts(open: DeviceStore) {
+  await updateDevice(open, () => ({ on: false, broken: false, turnedOff: true }));
+  alertsChanged();
+}
+
+/**
+ * The launch check: whether Alerts that are on can still reach this device
+ * (permission, the browser's subscription, the server's copy of it), and the
+ * newest Alert since the last check that didn't, kept on the device until it
+ * has been said. All in the lock, so a subscription Turn back on is replacing
+ * isn't checked (and found dead) after it has gone, nor marked so after the
+ * repair. A check that can't reach the server changes nothing.
+ */
+export async function checkAlerts(open: DeviceStore): Promise<void> {
+  const changed = await exclusive(async () => {
+    const device = await readDevice(open);
+    if (!device.on) return false;
+    let broken = alertsPermission() !== "granted";
+    let failed: (MissedAlert & { sentAt: string }) | null = null;
+    if (!broken) {
+      const subscription = await currentSubscription();
+      if (!subscription) broken = true;
+      else {
+        const response = await request(open, "/api/alerts/health", {
+          endpoint: subscription.endpoint,
+          ...(device.sendsSeen && { since: device.sendsSeen }),
+        });
+        if (!response.ok) throw new Error(`Couldn't check Alerts: ${response.status}`);
+        const health = (await response.json()) as { subscription: string; failed: (MissedAlert & { sentAt: string }) | null };
+        broken = health.subscription !== "live";
+        failed = health.failed;
+      }
+    }
+    const checkedAt = new Date().toISOString();
+    await updateDevice(open, (stored) => ({
+      broken: stored.on && broken,
+      // Alerts turned on before this check existed start counting from now.
+      ...(failed
+        ? { sendsSeen: failed.sentAt, missed: { kind: failed.kind, at: failed.at } }
+        : !stored.sendsSeen && { sendsSeen: checkedAt }),
+    }));
+    return true;
+  });
+  if (changed) alertsChanged();
+}
+
+export type TestResult = "sent" | "minute" | "day" | "broken" | "failed";
+
+/** Settings → Send test alert: a real Alert about 10 seconds later. */
+export async function sendTestAlert(open: DeviceStore): Promise<TestResult> {
+  try {
+    const response = await exclusive(() => request(open, "/api/alerts/test", {}));
+    if (response.ok) return "sent";
+    if (response.status === 429) {
+      const { error } = (await response.json().catch(() => ({}))) as { error?: unknown };
+      return error === "limitedToday" ? "day" : "minute";
+    }
+    if (response.status === 409) {
+      await markBroken(open);
+      return "broken";
+    }
+    return "failed";
+  } catch (error) {
+    console.error("Couldn't send a test alert", error);
+    return "failed";
+  }
+}
+
+/** The server holds no live subscription for this device: Alerts stopped working. */
+async function markBroken(open: DeviceStore) {
+  await updateDevice(open, (device) => ({ broken: device.on }));
+  alertsChanged();
+}
+
 /** "Not now" on the first-run offer: not offered again. */
 export async function skipAlerts(open: DeviceStore) {
   await updateDevice(open, () => ({ offered: true }));
+  alertsChanged();
 }
 
 // --- The pending Alerts ------------------------------------------------------
@@ -317,11 +431,13 @@ export function createAlerts(open: DeviceStore, flushed: () => Promise<void>, no
       database.getAll("sessions"),
       database.get("settings", SETTINGS_KEY),
     ]);
-    if (!device.on) return false;
+    // Off, nothing is wanted: what is still pending is cancelled.
+    if (!device.on && !device.pending && !device.checkIn) return false;
+    const wanted = device.on ? sessions : [];
     const settings = { ...DEFAULT_SETTINGS, ...stored };
     for (const kind of KINDS) {
       if (settled.has(kind.kind)) continue;
-      const change = kind.change(sessions, settings, device[kind.field], now());
+      const change = kind.change(wanted, settings, device[kind.field], now());
       if (!change) continue;
       try {
         if (!(await apply(kind, change, device, sessions, settings))) {
@@ -369,12 +485,13 @@ export function createAlerts(open: DeviceStore, flushed: () => Promise<void>, no
     if (!(await setPending(field, earlier, asked))) return true;
     const response = await request(open, path, { alertId: id, sessionId, at, ...text(sessions, settings, asked) });
     // Refused, the server has none of this kind pending: it drops the earlier one first.
-    // 409: no subscription left on the server. Alerts stopped working: that
-    // line and its repair come with Alert health.
+    // 409: no subscription left on the server. Alerts stopped working: the
+    // start screen says so, and one tap turns them back on.
     // 429: this person scheduled too many Alerts this hour. Trying again
     // every few seconds won't change that; the next Session change will.
     if (response.status === 409 || response.status === 429) {
       await setPending(field, asked, null);
+      if (response.status === 409) await markBroken(open);
       return false;
     }
     // 410: the server has this id as cancelled (by the device, or because its

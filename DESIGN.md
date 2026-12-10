@@ -127,7 +127,7 @@ All screens below are rendered in [`docs/design/prototypes/stress-test.html`](do
 | History | Flat | — | Total, day timeline, Longest and Usual start, year grid, Your rhythm, then rows: newest Session first, each Focus followed by its Break |
 | History, insights not ready | Flat | — | A "Your rhythm" card in place of Longest and Usual start: "Usual start time and longest stretch appear after 7 days of Focus." with 7 pips beside "3 of 7 days" |
 
-**Alert states from #10, recorded but not all rendered:**
+**Alert states from #10** (built in #40; see [Alert health and onboarding](#alert-health-and-onboarding)):
 - **During Focus with no working alert:** the line under the timer reads "No alert on this device · Check-in at 10:53". #10's example names the Break end, which isn't known during Focus, so it names the Check-in instead. Elias confirmed this wording in #16.
 - **Permission denied:** "No alert on this device" becomes a link to the steps for turning alerts on in iOS Settings.
 - **"Alerts off":** shown on the start screen after first-run is skipped; one tap turns alerts on.
@@ -228,11 +228,11 @@ Settings open from the gear in History's header, on the flat ground, with a back
      - **Check-in:** 1 h, 1 h 30, 2 h, 3 h, the same choices; 2 h by default. A change moves the running Focus's Check-in too, so while its Check-in is unanswered, a mark it has already passed is disabled: choosing it would make a Focus still being worked a Forgotten Focus at once.
      - **Chime:** on/off, "When a Break ends". On by default.
      - **Single-key shortcuts** (Mac only): on/off, "Space, H and ?".
-  3. **Alerts:** "Alerts" on/off ("Break end and Check-in"), per device, then "Send test alert".
+  3. **Alerts:** "Alerts" on/off ("Break end and Check-in"), per device, then "Send test alert" ([Alert health and onboarding](#alert-health-and-onboarding)).
   4. **Tags:** a row leading to the tags ([Tags](#tags)).
   5. **Data:** "Export CSV", then "Privacy", leading to the privacy note.
 - **Choices and switches** are outlined in `control` (3:1) and filled with `ink` when chosen or on.
-- **Rows a later slice wires** (Account, Alerts, Send test alert, Privacy) show disabled at reduced opacity until then, so Settings reads whole from the start.
+- **Rows a later slice wires** (Account, Privacy) show disabled at reduced opacity until then, so Settings reads whole from the start.
 - **Settings sync** with the account: Break ratio, Check-in and Chime. Alerts and Single-key shortcuts stay with the device.
 - **Export CSV** writes every ended Session, oldest first: Date, Focus start, Focus end, Focus minutes, Break start, Break end, Break minutes, Intention, Note, Tags (named, in name order, separated by "; "). Times are local ("2026-12-06 14:05"); a Break still running has its start only. Fields with a comma, quote or line break are quoted, with quotes doubled; rows end in CRLF, after a byte-order mark. The file is `flowtime-YYYY-MM-DD.csv`: the share sheet saves it on an iPhone (an installed app can't keep a download), and a Mac downloads it.
 
@@ -266,6 +266,21 @@ What Elias's own rhythm looks like, shown only once there is enough of it. Built
 - **Split by tag:** a row of 44 px radio pills, All then each tag on a Session, styled like the Tags pills. A deleted tag never shows. A tag with Focus on fewer than 7 days shows "Insights for this tag appear after 7 days of Focus with it." with its pips and count.
 - **No charts.** Numbers only, like the headline numbers above them.
 
+## Alert health and onboarding
+
+Flowtime never lets Elias rely on an Alert that won't come. Built in [#40](https://github.com/3ixas/flowtime-focus-timer/issues/40), which renders the five Alert screens #10 left unrendered. Renders: [`alert-health-iphone.png`](docs/design/screens/alert-health-iphone.png) and [`alert-health-mac.png`](docs/design/screens/alert-health-mac.png), light then dark.
+
+- **Focus-mode step:** once Alerts are on (from first run, the start screen or Settings), the next full screen on the day light, shown once: the bell, "Allow Flowtime in your Focus modes", "A Focus mode holds back alerts from apps it doesn't allow.", then three numbered steps (iPhone: "Open Settings, then Focus." / "Choose a Focus, then Apps." / "Add Flowtime. Do the same for each Focus you use."; the Mac names System Settings and Allowed Notifications). Done sits where Turn on alerts was, and the quiet slot keeps its space.
+- **Safari tab on iPhone:** on the first visit, a dismissable sheet over the start screen: "Add Flowtime to your Home Screen", "Alerts reach Flowtime only when it opens from your Home Screen.", then "Tap [Share icon] Share in Safari." / "Choose Add to Home Screen." / "Open Flowtime from your Home Screen.", with "Continue in Safari". Shown once; the timer works behind it. Not shown without Alert keys (preview builds).
+- **Start screen notices:** the bordered line at the top of the start screen (and of Break ended): "Alerts off · Turn on" once first run was skipped or denied (not after Alerts were turned off in Settings, a choice), and "Alerts stopped working · Turn back on" when the launch check finds them broken. One tap fixes each: it turns Alerts on, and for a broken subscription drops it and subscribes anew. After a denial the browser can't ask again, so the tap opens the Settings steps instead.
+- **Launch check:** on every launch, and on a return to the app after 5 minutes away, while Alerts are on: notification permission, the browser's subscription, and whether the server still holds it live. A schedule refused for want of a subscription (409) marks Alerts stopped working too. A check that can't reach the server changes nothing.
+- **Failed send:** the same bordered line, under any other, says "Your Break alert at 14:32 couldn't be delivered." ("Check-in alert", "test alert" for the others) for the newest Alert since the last check that no push service took, or that this device's push service refused. Said once; gone when the next Focus starts from the start screen or Break ended, so one found on a launch into a running Focus waits for those.
+- **No-alert line:** during Focus "No alert on this device · Check-in at 10:53", during a Break "No alert on this device · Break ends 15:01", whenever Alerts are off, broken or impossible here (a Safari tab).
+- **Permission denied:** "No alert on this device" becomes a link (`ink`, semibold) that opens "Turn on notifications", a dismissable sheet: "Open Settings, then Notifications." / "Choose Flowtime." / "Turn on Allow Notifications." / "Come back to Flowtime and turn alerts on." (the Mac names System Settings and its "Allow notifications" switch).
+- **Settings → Alerts:** the switch turns Alerts on (asking for permission in the tap) or off on this device; off cancels its pending Alerts. Its detail reads "Break end and Check-in"; outside the installed app it is disabled with "Only in the installed app", and where notifications can't work at all, "Not available here". After a denial the status line says "Notifications are off for Flowtime. Allow them in Settings → Notifications → Flowtime, then try again." (the Mac names System Settings); a failure, "Couldn't turn on alerts. Try again." or "Couldn't change alerts. Try again."
+- **Send test alert:** enabled while Alerts are on. A real Alert, "Test alert" / "Alerts reach this device.", about 10 seconds after the tap, to every live subscription of the identity. At most one a minute and ten in any 24 hours, held on the server. The status line under it says "A test alert arrives in about 10 seconds.", "One test alert a minute. Try again shortly.", "That's 10 test alerts in 24 hours. Try again later.", "Alerts stopped working. Turn them off and on again." or "Couldn't send a test alert. Try again."
+- **Mac glance:** with no working Alert the absolute time beside the phase names what is missing: "No alert · Check-in at 10:53" during Focus and "No alert · Break ends 15:01" during a Break, in place of "Since …" and "Until …". The start-screen notices wait for a larger window.
+
 ## Mac
 
 The Mac surface is the Safari Dock web app (`display: standalone`), so all navigation lives inside the app. This comes from [#15](https://github.com/3ixas/flowtime-focus-timer/issues/15#issuecomment-7424000629); see `docs/research/macbook-surface.md` on `research/macbook-surface`. Renders: [`docs/design/prototypes/mac.html`](docs/design/prototypes/mac.html).
@@ -275,7 +290,7 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
   - **Phone layout** when the window is narrower than 640 px.
   - **Desktop layout** otherwise.
 - **Glance:**
-  - Top row: the phase (dot + Focus or Break) on the left, and an absolute time on the right ("Since 14:05", "Until 15:01").
+  - Top row: the phase (dot + Focus or Break) on the left, and an absolute time on the right ("Since 14:05", "Until 15:01"; with no working Alert, "No alert · Check-in at 16:05" and "No alert · Break ends 15:01").
   - Bottom row: the serif timer (58 px, or 44 px for `h:mm:ss`) and one primary button, 40 px tall.
   - Break ended shows "Break ended at 15:01" with Start Focus, and End session as quiet text.
   - Check-in shows "Still focusing?" with both answers side by side.
@@ -354,12 +369,6 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
 - **Core loop, not yet checked on a device as an installed app:**
   - Elias used the prototype on his iPhone inside T3 Code, not as a Home Screen app.
   - Standalone behaviour, the keyboard against the visual viewport, sheet dragging against overscroll, and safe areas still need the device checks above.
-- **Not rendered (#10):**
-  - the "Allow Flowtime in your Focus modes" onboarding step;
-  - the Safari-tab "Add to Home Screen" steps;
-  - the "Send test alert" setting's result;
-  - the permission-denied link;
-  - the failed-send message.
 - **Evidence:** the renders are headless Chromium screenshots of HTML prototypes. They have not been checked in iOS Safari or as an installed web app.
 
 ## Exploration trail

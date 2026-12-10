@@ -15,6 +15,14 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${PORT}`,
     trace: "retain-on-failure",
+    // WebKit's iPhone is a Safari tab: the Add to Home Screen steps it would
+    // get on a first visit count as shown. The Alerts spec clears this to test them.
+    storageState: {
+      cookies: [],
+      origins: [
+        { origin: `http://localhost:${PORT}`, localStorage: [{ name: "flowtime.homeScreenOffered", value: "1" }] },
+      ],
+    },
   },
   projects: [
     { name: "iPhone", use: { ...devices["iPhone 15"] } },
