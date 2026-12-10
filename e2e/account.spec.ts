@@ -529,8 +529,10 @@ test("signing out returns the device to device-only mode; the account keeps its 
   await openSettings(page);
   await signIn(page);
   await expect.poll(() => requested(seen, "/api/alerts/break-end").length).toBe(2);
-  // The closed Sessions went to the account; the open one (the running Break) waits until it ends.
-  expect(seen.records.map((held) => held.id).sort()).toEqual([CLOSED[0], CLOSED[1]]);
+  // The closed Sessions went to the account, and the open one (the running Break) at once, for the account's other devices (#45).
+  expect(seen.records.filter((held) => CLOSED.includes(held.id)).map((held) => held.id).sort()).toEqual([CLOSED[0], CLOSED[1]]);
+  const [open] = seen.records.filter((held) => !CLOSED.includes(held.id));
+  expect(open.fields).toMatchObject({ endedAt: null, deletedAt: null, breakEnd: null });
   const { sessionId, alertId } = requested(seen, "/api/alerts/break-end")[1].postDataJSON();
 
   await accountRow(page).click();
@@ -550,8 +552,8 @@ test("signing out returns the device to device-only mode; the account keeps its 
   // Device-only: no identity, Alerts off; the account's History gone from the device, the open Session kept.
   expect(await storedDevice(page)).toMatchObject({ identity: null, on: false, pending: null });
   expect(await local<number>(page, { store: "sessions", op: "count" })).toBe(1);
-  // Only the open Session is still marked: it joins the account once it closes and someone signs in.
-  expect(await local<number>(page, { store: "outbox", op: "count" })).toBe(1);
+  // Nothing is left to send: the account has the open Session too, and the next sign-in marks everything.
+  expect(await local<number>(page, { store: "outbox", op: "count" })).toBe(0);
   await view(page, "Settings").getByRole("button", { name: "Back" }).click();
   await expect(view(page, "History").getByText("Focus", { exact: true }).first()).toBeVisible();
   const signedOutRequests = seen.requests.length;

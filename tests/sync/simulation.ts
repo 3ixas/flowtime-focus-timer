@@ -4,6 +4,12 @@
 // timer taps, History edits, tags and settings. A run ends with every device
 // online, syncing until nothing changes, and then checks that everything
 // converged, no Session was lost and every delete won.
+//
+// The running Session syncs too (#45): a Focus started online asks the
+// server first, the server refuses a second running Session, and a device
+// it refused answers the question of which to keep. After every step the
+// server holds at most one running Session, and at the end every device
+// shows the same one, or none.
 import { IDBFactory } from "fake-indexeddb";
 import fc from "fast-check";
 import { expect } from "vitest";
@@ -32,7 +38,7 @@ import {
   type SyncRecord,
   tagRecord,
 } from "@/lib/sync/merge";
-import { type Open, sendable, syncOnce, type Transport, unsent } from "@/lib/sync/sync";
+import { type Open, readConflict, resolveConflict, running, syncOnce, type Transport } from "@/lib/sync/sync";
 
 export const ACCOUNT = "11111111-1111-4111-8111-111111111111";
 const T0 = Date.parse("2026-12-10T08:00:00Z");
@@ -51,6 +57,7 @@ export type Op =
   | { kind: "settings"; device: number; ratio: BreakRatio; mark: CheckInMinutes; chime: boolean; which: number }
   | { kind: "network"; device: number; online: boolean }
   | { kind: "sync"; device: number }
+  | { kind: "choose"; device: number; keep: "that" | "this" }
   | { kind: "wait"; minutes: number };
 
 const NAMES = ["Deep work", "deep work", "Email", "Reading", "Writing"];
@@ -81,6 +88,7 @@ export function opArbitrary(devices: number): fc.Arbitrary<Op> {
     },
     { weight: 3, arbitrary: fc.record({ kind: fc.constant("network" as const), device, online: fc.boolean() }) },
     { weight: 4, arbitrary: fc.record({ kind: fc.constant("sync" as const), device }) },
+    { weight: 2, arbitrary: fc.record({ kind: fc.constant("choose" as const), device, keep: fc.constantFrom<"that" | "this">("that", "this") }) },
     { weight: 3, arbitrary: fc.record({ kind: fc.constant("wait" as const), minutes: fc.integer({ min: 1, max: 240 }) }) },
   );
 }
@@ -95,21 +103,34 @@ export interface Server {
 /** Through the network: a copy, never the sender's objects. */
 const wire = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-/** The server's rules in memory (`serverMerge`), as `push_records` applies them in SQL. */
+const runs = (kind: string, { fields }: Fields) => kind === "session" && fields.endedAt == null && fields.deletedAt == null;
+
+/**
+ * The server's rules in memory (`serverMerge`), as `push_records` applies
+ * them in SQL: a record whose merge would leave a second Session running is
+ * tried again after the rest of the push, then refused.
+ */
 export function fakeServer(): Server {
   const held = new Map<string, RemoteRecord>();
   let seq = 0;
+  /** Merges one record; false, writing nothing, when it would leave two Sessions running. */
+  const take = (record: SyncRecord) => {
+    const key = `${record.kind}:${record.id}`;
+    const before = held.get(key);
+    const merged = serverMerge(before ?? null, record);
+    if (before && sameFields(merged, before)) return true;
+    const another = [...held.values()].some((row) => row.id !== record.id && runs(row.kind, row));
+    if (runs(record.kind, merged) && another) return false;
+    held.set(key, { kind: record.kind, id: record.id, ...merged, seq: ++seq });
+    return true;
+  };
   return {
     transport(online) {
       return {
         async push(records) {
           if (!online()) throw new Error("offline");
-          for (const record of wire(records)) {
-            const key = `${record.kind}:${record.id}`;
-            const before = held.get(key);
-            const merged = serverMerge(before ?? null, record);
-            if (!before || !sameFields(merged, before)) held.set(key, { kind: record.kind, id: record.id, ...merged, seq: ++seq });
-          }
+          const waiting = wire(records).filter((record) => !take(record));
+          return waiting.filter((record) => !take(record)).map((record) => record.id);
         },
         async pull(after, limit) {
           if (!online()) throw new Error("offline");
@@ -154,11 +175,19 @@ export async function simulate(ops: readonly Op[], server: Server, skews: readon
   const note = async () => {
     for (const device of devices) {
       for (const session of await device.store.loadSessions()) {
-        if (sendable(session)) closed.add(session.id);
+        if (!running(session)) closed.add(session.id);
         if (session.deletedAt !== null) deletedSessions.add(session.id);
       }
     }
+    // One Session runs per person: the server never holds two.
+    const runningOnServer = (await server.records()).filter((row) => runs(row.kind, row));
+    expect(runningOnServer.length, "two Sessions running on the server").toBeLessThanOrEqual(1);
   };
+  const sync = (device: Device, now: number) =>
+    syncOnce(device.open, device.transport, ACCOUNT, now).catch((error: Error) => {
+      if (error.message !== "offline") throw error;
+      return false;
+    });
 
   for (const op of ops) {
     if (op.kind === "wait") {
@@ -175,7 +204,12 @@ export async function simulate(ops: readonly Op[], server: Server, skews: readon
     const chosen = (pick: number) => (ended.length ? ended[pick % ended.length] : null);
     switch (op.kind) {
       case "timer": {
-        const state = deriveState(sessions, settings, now);
+        // The question of which Focus to keep covers the timer: it is answered first.
+        if (await readConflict(device.open)) {
+          await resolveConflict(device.open, op.pick % 2 ? "this" : "that", now);
+          break;
+        }
+        let state = deriveState(sessions, settings, now);
         let writes: Session[] | null;
         if (state.kind === "focus" && (state.checkIn === "due" || state.checkIn === "forgotten")) {
           writes = answerCheckIn(sessions, settings, now, state.checkIn === "due" ? { kind: "keepGoing" } : { kind: "keep" });
@@ -183,7 +217,18 @@ export async function simulate(ops: readonly Op[], server: Server, skews: readon
           const { primary, quiet, other } = actionsFor(state);
           const actions = [primary, quiet, ...other].filter((action) => action !== null);
           const action = actions[op.pick % actions.length];
-          writes = applyAction(action, sessions, settings, now, () => crypto.randomUUID());
+          let current = sessions;
+          if ((action === "startFocus" || action === "backToFocus") && device.online) {
+            // Starting a Focus online asks the server first: one running on
+            // another device shows instead.
+            await sync(device, now);
+            if (await readConflict(device.open)) break;
+            current = await store.loadSessions();
+            state = deriveState(current, settings, now);
+          }
+          writes = applyAction(action, current, settings, now, () => crypto.randomUUID());
+          if (writes) await store.commit(currentSession(current), writes);
+          break;
         }
         if (writes) await store.commit(currentSession(sessions), writes);
         break;
@@ -250,36 +295,41 @@ export async function simulate(ops: readonly Op[], server: Server, skews: readon
         device.online = op.online;
         break;
       case "sync":
-        await syncOnce(device.open, device.transport, ACCOUNT, now).catch((error: Error) => {
-          if (error.message !== "offline") throw error;
-        });
+        await sync(device, now);
+        break;
+      case "choose":
+        await resolveConflict(device.open, op.keep, now);
         break;
     }
     await note();
   }
 
   // Everyone online: sync round after round until a whole round changes
-  // nothing, on any device or on the server.
+  // nothing, on any device or on the server. A device asked which Focus to
+  // keep answers with the default.
   for (const device of devices) device.online = true;
   for (let round = 0; ; round++) {
-    expect(round, "sync didn't settle").toBeLessThan(8);
+    expect(round, "sync didn't settle").toBeLessThan(10);
     const before = JSON.stringify(await server.records());
     let changed = false;
     for (const device of devices) {
       time += 1_000;
       if (await syncOnce(device.open, device.transport, ACCOUNT, time + device.skew)) changed = true;
+      if (await resolveConflict(device.open, "that", time + device.skew)) changed = true;
     }
-    const waiting = await Promise.all(devices.map((device) => unsent(device.open)));
+    const waiting = await Promise.all(devices.map(async (device) => (await device.open()).count("outbox")));
     const after = JSON.stringify(await server.records());
     if (!changed && before === after && waiting.every((count) => count === 0)) break;
   }
   await note();
 
-  // Converged: every device holds what the server holds (a Session still
-  // open stays on its device until it closes).
+  // Converged: every device holds what the server holds, the running Session included.
   const remote = await heldBy(server);
+  const runningOn = new Set<string | null>();
   for (const [index, device] of devices.entries()) {
-    const sessions = (await device.store.loadSessions()).filter(sendable);
+    const sessions = await device.store.loadSessions();
+    runningOn.add(currentSession(sessions)?.id ?? null);
+    expect(sessions.filter(running).length, `device ${index} runs two Sessions`).toBeLessThanOrEqual(1);
     const tags = await loadTags(device.store);
     expect(byId(sessions.map(sessionRecord)), `device ${index}'s Sessions`).toEqual(remote.session);
     expect(byId(tags.map(tagRecord)), `device ${index}'s tags`).toEqual(remote.tag);
@@ -305,6 +355,8 @@ export async function simulate(ops: readonly Op[], server: Server, skews: readon
     const names = tags.filter((tag: Tag) => tag.deletedAt === null).map((tag) => tag.name.toLocaleLowerCase());
     expect(new Set(names).size).toBe(names.length);
   }
+  // Every device shows the same running Session, or none.
+  expect(runningOn.size, "devices show different running Sessions").toBe(1);
 }
 
 async function heldBy(server: Server) {

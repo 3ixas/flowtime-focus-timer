@@ -13,7 +13,7 @@ The rest a Focus earns, sized in proportion to that Focus.
 _Avoid_: Rest, pause
 
 **Session**:
-One Focus together with the Break it earned, whether or not the Break is taken. It is saved the moment the Focus ends. History is a list of Sessions.
+One Focus together with the Break it earned, whether or not the Break is taken. It is saved from the moment the Focus starts, and a signed-in account shows it on every device; one runs at a time. History is a list of Sessions.
 _Avoid_: Cycle, entry, record
 
 **Intention**:

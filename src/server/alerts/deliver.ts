@@ -24,10 +24,64 @@ export type Outcome = "sent" | "failed" | "cancelled";
 
 const SUBSCRIPTION_COLUMNS = "id, endpoint, p256dh, auth";
 
+/** An Alert's row, as the check reads it. */
+interface AlertRow {
+  status: string;
+  user_id: string;
+  kind: string;
+  session_id: string | null;
+  target_at: string;
+  created_at: string;
+}
+
+/** The account's synced record of a Session: its fields, and when each was last edited. */
+export interface SessionRecord {
+  fields: Record<string, unknown>;
+  stamps: Record<string, string>;
+}
+
+const ms = (value: unknown) => (typeof value === "string" ? Date.parse(value) : NaN);
+
+/** Device clocks run a little apart from the server's. */
+const CLOCK_SLACK_MS = 5_000;
+
+/**
+ * Whether the Session, as the account's synced record holds it, still wants
+ * the Alert: the Break-end Alert while its Break runs to the planned end it
+ * was scheduled for, the Check-in while its Focus runs unanswered. Whichever
+ * device ended the Break early, answered the Check-in or deleted the
+ * Session, the Alert stops, even when that device has Alerts off and the
+ * device that scheduled it is asleep (#45). Only a change made after the
+ * Alert was asked for counts: a record that hasn't caught up yet (a push
+ * that failed) says nothing about it. A Session the server holds no record
+ * of (an anonymous identity's, or not synced yet) goes by the row alone.
+ */
+export function sessionWants(
+  alert: Pick<AlertRow, "kind" | "target_at" | "created_at">,
+  record: SessionRecord | null,
+): boolean {
+  if (!record) return true;
+  const { fields, stamps } = record;
+  if (fields.deletedAt != null) return false;
+  /** The fields whose values stop the Alert. */
+  const stopping: string[] = [];
+  if (alert.kind === "checkIn") {
+    for (const field of ["focusEnd", "checkInAnsweredAt", "endedAt"]) if (fields[field] != null) stopping.push(field);
+  } else if (alert.kind === "breakEnd") {
+    const target = Date.parse(alert.target_at);
+    if (ms(fields.breakPlannedEnd) !== target) stopping.push("breakPlannedEnd");
+    if (fields.breakEnd != null && ms(fields.breakEnd) < target) stopping.push("breakEnd");
+  }
+  const asked = Date.parse(alert.created_at) - CLOCK_SLACK_MS;
+  return !stopping.some((field) => ms(stamps[field]) >= asked);
+}
+
 /**
  * Where the Alert goes now, or null when it no longer applies: its row is no
  * longer 'scheduled' (the Break ended early, the Session was deleted or
- * edited, a newer Break replaced it) or is gone (the identity was deleted).
+ * edited, a newer Break replaced it) or is gone (the identity was deleted),
+ * or the account's record of its Session shows it no longer due
+ * (`sessionWants`), when the row is cancelled too.
  * The row is read as the person's who scheduled it, so a later row under the
  * same id (after that identity was deleted) is never taken for it.
  * If Supabase can't be read, the Alert is sent anyway to the subscriptions it
@@ -41,11 +95,31 @@ export async function currentRecipients(
 ): Promise<Subscription[] | null> {
   try {
     const db = asService();
-    let query = db.from("alerts").select("status, user_id").eq("id", alertId);
+    let query = db.from("alerts").select("status, user_id, kind, session_id, target_at, created_at").eq("id", alertId);
     if (personId) query = query.eq("user_id", personId);
-    const { data: alert, error } = await query.maybeSingle();
+    const { data: alert, error } = await query.maybeSingle<AlertRow>();
     if (error) throw error;
     if (alert?.status !== "scheduled") return null;
+    if (alert.session_id) {
+      const { data: record, error: unread } = await db
+        .from("records")
+        .select("fields, stamps")
+        .eq("user_id", alert.user_id)
+        .eq("kind", "session")
+        .eq("id", alert.session_id)
+        .maybeSingle<SessionRecord>();
+      if (unread) throw unread;
+      if (!sessionWants(alert, record)) {
+        const { error: uncancelled } = await db
+          .from("alerts")
+          .update({ status: "cancelled" })
+          .eq("id", alertId)
+          .eq("user_id", alert.user_id)
+          .eq("status", "scheduled");
+        if (uncancelled) console.error("Couldn't cancel the Alert its Session no longer wants", alertId, uncancelled);
+        return null;
+      }
+    }
     const { data: subscriptions, error: failed } = await db
       .from("push_subscriptions")
       .select(SUBSCRIPTION_COLUMNS)

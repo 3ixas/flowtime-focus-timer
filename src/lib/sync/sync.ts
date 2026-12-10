@@ -5,13 +5,15 @@
 // changed since its cursor and merges each onto its own copy. Sessions,
 // tags and the account's settings sync; Alerts stay with the device.
 //
-// A Session is sent once it is closed (or deleted): until then it is this
-// device's own, so a running Focus or Break never shows on another device as
-// History. The live Session on every device is #45's.
+// A running Session syncs like any other, so it shows on every open device
+// (#45). One Session runs per person: the server refuses a Session that
+// would run while another of the account's runs. The device it refused
+// holds its own, and sets the other aside, unseen, until the person chooses
+// which to keep; every other device sees only the one the server holds.
 import type { IDBPDatabase, IDBPTransaction } from "idb";
 import { DEFAULT_SETTINGS, edit, type Session } from "@/lib/session/engine";
 import { deleteTag, type Tag } from "@/lib/session/tags";
-import { type FlowtimeDB, SETTINGS_KEY } from "@/lib/store/local-store";
+import { type FlowtimeDB, SETTINGS_KEY, type SyncState } from "@/lib/store/local-store";
 import { mark, type OutboxEntry, outboxKey } from "@/lib/store/outbox";
 import {
   adoptRemote,
@@ -32,8 +34,12 @@ export type Open = () => Promise<Database>;
 
 /** The server, as sync sees it. */
 export interface Transport {
-  /** Upserts records, each merged onto the server's copy. Throws when the server didn't take them. */
-  push(records: readonly SyncRecord[]): Promise<void>;
+  /**
+   * Upserts records, each merged onto the server's copy. Returns the ids of
+   * the Sessions it refused: each would run while another of the account's
+   * runs. Throws when the server didn't take them.
+   */
+  push(records: readonly SyncRecord[]): Promise<string[]>;
   /** The account's records changed after `after`, in order, at most `limit`. */
   pull(after: number, limit: number): Promise<RemoteRecord[]>;
 }
@@ -41,8 +47,12 @@ export interface Transport {
 export const PUSH_BATCH = 200;
 export const PULL_PAGE = 500;
 
-/** A Session is sent once it is closed or deleted: until then it is this device's own. */
-export const sendable = (session: Session) => session.endedAt !== null || session.deletedAt !== null;
+/** A Session still running: neither ended nor deleted. One per person. */
+export const running = (session: Pick<Session, "endedAt" | "deletedAt">) => session.endedAt === null && session.deletedAt === null;
+
+/** A record of a running Session. */
+const runningRecord = (record: Fields & { kind: string }) =>
+  record.kind === "session" && record.fields.endedAt == null && record.fields.deletedAt == null;
 
 type Waiting = { entry: OutboxEntry; record: SyncRecord };
 
@@ -64,7 +74,7 @@ async function waiting(db: Database): Promise<{ ready: Waiting[]; gone: OutboxEn
       if (kind === "session") {
         const session = await tx.objectStore("sessions").get(id);
         if (!session) gone.push(entry);
-        else if (sendable(session)) ready.push({ entry, record: sessionRecord(session) });
+        else ready.push({ entry, record: sessionRecord(session) });
       } else if (kind === "tag") {
         const tag = await tx.objectStore("tags").get(id);
         if (tag) ready.push({ entry, record: tagRecord(tag) });
@@ -92,22 +102,69 @@ async function clear(db: Database, entries: readonly OutboxEntry[]) {
   ]);
 }
 
-/** How many changes the server hasn't taken yet: a Session still open isn't one, it stays on the device. */
+/**
+ * How many changes the server hasn't taken yet. A running Session isn't one:
+ * it stays on the device when signing out.
+ */
 export async function unsent(open: Open): Promise<number> {
-  return (await waiting(await open())).ready.length;
+  return (await waiting(await open())).ready.filter(({ record }) => !runningRecord(record)).length;
 }
 
-/** Sends the outbox, oldest first. Throws when a send fails: what is unsent stays marked. */
+/**
+ * Sends the outbox, oldest first. Throws when a send fails: what is unsent
+ * stays marked. A Session the server refused stays marked too, and is held:
+ * another of the account's Sessions is running.
+ */
 export async function push(open: Open, transport: Transport): Promise<number> {
   const db = await open();
   const { ready, gone } = await waiting(db);
   await clear(db, gone);
+  const refused = new Set<string>();
   for (let start = 0; start < ready.length; start += PUSH_BATCH) {
     const batch = ready.slice(start, start + PUSH_BATCH);
-    await transport.push(batch.map(({ record }) => record));
-    await clear(db, batch.map(({ entry }) => entry));
+    const held = new Set((await transport.push(batch.map(({ record }) => record))).map((id) => id.toLowerCase()));
+    for (const id of held) refused.add(id);
+    await clear(
+      db,
+      batch.filter(({ record }) => !(record.kind === "session" && held.has(record.id.toLowerCase()))).map(({ entry }) => entry),
+    );
   }
-  return ready.length;
+  await hold(db, ready, refused);
+  return ready.length - refused.size;
+}
+
+/**
+ * Records which of this device's Sessions the server refused, if one: it is
+ * held, so the next pull that brings the account's running Session sets that
+ * one aside and the person is asked. A push that sent the held Session and
+ * had it taken ends the hold.
+ */
+async function hold(db: Database, sent: readonly Waiting[], refused: ReadonlySet<string>) {
+  const tx = db.transaction(["sessions", "sync"], "readwrite");
+  const syncState = tx.objectStore("sync");
+  const work = (async () => {
+    const state = await syncState.get("state");
+    if (!state) return;
+    const [refusedId] = refused;
+    const wasSent = sent.some(({ record }) => record.kind === "session" && record.id === state.held);
+    const held = refusedId ?? (wasSent ? undefined : state.held);
+    if (held === state.held) return;
+    const next: SyncState = { ...state, held };
+    if (held === undefined) delete next.held;
+    else if (!next.conflict) {
+      // The account's running Session may be here already: pulled before
+      // this device's own was refused (a Focus started while a sync ran).
+      // It waits aside for the person's choice, as `apply` sets it aside.
+      const sessions = tx.objectStore("sessions");
+      const other = (await sessions.getAll()).find((session) => session.id !== held && running(session));
+      if (other) {
+        next.conflict = { ...sessionRecord(other), seq: state.cursor };
+        await sessions.delete(other.id);
+      }
+    }
+    await syncState.put(next, "state");
+  })();
+  await Promise.all([work, tx.done]);
 }
 
 const KINDS = new Set(["session", "tag", "settings"]);
@@ -136,6 +193,7 @@ async function keep(outbox: Outbox, key: string) {
 async function apply(db: Database, rows: readonly RemoteRecord[], account: string): Promise<boolean> {
   const tx = db.transaction(["sessions", "tags", "settings", "outbox", "sync"], "readwrite");
   const outbox = tx.objectStore("outbox");
+  const syncState = tx.objectStore("sync");
   let changed = false;
   /** The merge of `row` onto `local`: written when it differs, sent back when the device's is later. */
   const merge = async (local: Fields, row: RemoteRecord, key: string, write: (merged: Fields) => Promise<unknown>) => {
@@ -147,12 +205,37 @@ async function apply(db: Database, rows: readonly RemoteRecord[], account: strin
     if (!sameFields(merged, row)) await keep(outbox, key);
   };
   const work = (async () => {
-    for (const row of rows) {
+    const held = await syncState.get("state");
+    const same = held?.account === account;
+    /** The other device's running Session, set aside while this device's own is held. */
+    let conflict = same ? held.conflict : undefined;
+    const ownHeld = same && held.held ? await tx.objectStore("sessions").get(held.held) : undefined;
+    const holding = ownHeld !== undefined && running(ownHeld);
+    // This device's own Session ended or went (in another window): the one
+    // set aside takes its place in History like any other pulled record.
+    const queue = conflict && !holding ? [conflict, ...rows] : rows;
+    if (conflict && !holding) {
+      conflict = undefined;
+      changed = true;
+    }
+    for (const row of queue) {
       if (!wellFormed(row)) {
         console.error("Skipped a record the server sent in an unknown shape", row.kind, row.id);
         continue;
       }
       if (row.kind === "session") {
+        // While this device's running Session is held, the account's running
+        // one waits aside for the person's choice: shown, it would make two.
+        if (holding && row.id !== ownHeld.id && runningRecord(row)) {
+          if (!conflict || conflict.id !== row.id || !sameFields(conflict, row)) changed = true;
+          conflict = row;
+          continue;
+        }
+        if (conflict?.id === row.id) {
+          // It ended or was deleted: nothing to choose between any more.
+          conflict = undefined;
+          changed = true;
+        }
         const sessions = tx.objectStore("sessions");
         const local = await sessions.get(row.id);
         if (!local) {
@@ -180,10 +263,11 @@ async function apply(db: Database, rows: readonly RemoteRecord[], account: strin
         );
       }
     }
-    const state = tx.objectStore("sync");
-    const held = await state.get("state");
     const last = rows[rows.length - 1].seq;
-    await state.put({ account, cursor: held?.account === account ? Math.max(held.cursor, last) : last }, "state");
+    const next: SyncState = { account, cursor: same ? Math.max(held.cursor, last) : last };
+    if (same && held.held) next.held = held.held;
+    if (conflict) next.conflict = conflict;
+    await syncState.put(next, "state");
   })();
   await Promise.all([work, tx.done]);
   return changed;
@@ -274,7 +358,7 @@ export async function syncOnce(open: Open, transport: Transport, account: string
 
 type MarkingTransaction = IDBPTransaction<FlowtimeDB, ("sessions" | "tags" | "settings" | "outbox" | "sync")[], "readwrite">;
 
-/** Marks everything the device holds to send. Returns how many Sessions that adds (not deleted ones, nor an open one: it goes once it closes). */
+/** Marks everything the device holds to send. Returns how many Sessions that adds to History (not deleted ones, nor one still running). */
 async function markEverything(tx: MarkingTransaction): Promise<number> {
   const [sessions, tags, settings] = await Promise.all([
     tx.objectStore("sessions").getAll(),
@@ -286,7 +370,7 @@ async function markEverything(tx: MarkingTransaction): Promise<number> {
     ...tags.map((tag) => outboxKey.tag(tag.id)),
     ...(settings ? [outboxKey.settings] : []),
   ]);
-  return sessions.filter((session) => session.deletedAt === null && sendable(session)).length;
+  return sessions.filter((session) => session.deletedAt === null && session.endedAt !== null).length;
 }
 
 /**
@@ -339,7 +423,7 @@ export async function clearHistory(open: Open): Promise<void> {
     const tags = tx.objectStore("tags");
     const [pending, held, labels] = await Promise.all([tx.objectStore("outbox").getAllKeys(), sessions.getAll(), tags.getAll()]);
     const unsentKeys = new Set<string>(pending);
-    const kept = (session: Session) => !sendable(session) || unsentKeys.has(outboxKey.session(session.id));
+    const kept = (session: Session) => running(session) || unsentKeys.has(outboxKey.session(session.id));
     const used = new Set(held.filter(kept).flatMap((session) => session.tagIds));
     await Promise.all([
       ...held.filter((session) => !kept(session)).map((session) => sessions.delete(session.id)),
@@ -348,4 +432,59 @@ export async function clearHistory(open: Open): Promise<void> {
     ]);
   })();
   await Promise.all([work, tx.done]);
+}
+
+/** Two Focuses started offline: this device's own, and the one already running on the account. */
+export interface Conflict {
+  /** The account's running Session, started on another device. */
+  that: Session;
+  /** This device's, held back by the server. */
+  mine: Session;
+}
+
+/** The choice to make, if this device's running Session is held while the account's runs. */
+export async function readConflict(open: Open): Promise<Conflict | null> {
+  const tx = (await open()).transaction(["sessions", "sync"], "readonly");
+  const state = await tx.objectStore("sync").get("state");
+  if (!state?.conflict || !state.held) return null;
+  const mine = await tx.objectStore("sessions").get(state.held);
+  const local = await tx.objectStore("sessions").get(state.conflict.id);
+  await tx.done;
+  if (!mine || !running(mine)) return null;
+  return { mine, that: sessionFrom(state.conflict.id, local ? adoptRemote(sessionRecord(local), state.conflict) : state.conflict, local) };
+}
+
+/**
+ * Settles a conflict: keeps the account's running Session ("that") or this
+ * device's own ("this"); the other is discarded (deleted, as a discarded
+ * Focus is). Both changes are marked to send: the server takes this
+ * device's Session once the other is gone. Returns false when there was
+ * nothing to settle any more (another window settled it, or it resolved).
+ */
+export async function resolveConflict(open: Open, keep: "that" | "this", now: number): Promise<boolean> {
+  const tx = (await open()).transaction(["sessions", "outbox", "sync"], "readwrite");
+  const sessions = tx.objectStore("sessions");
+  const syncState = tx.objectStore("sync");
+  const work = (async () => {
+    const state = await syncState.get("state");
+    const mine = state?.held ? await sessions.get(state.held) : undefined;
+    if (!state?.conflict || !mine || !running(mine)) return false;
+    const row = state.conflict;
+    const local = await sessions.get(row.id);
+    const that = sessionFrom(row.id, local ? adoptRemote(sessionRecord(local), row) : row, local);
+    const at = new Date(now).toISOString();
+    const discard = (session: Session) => edit(session, { deletedAt: at, endedAt: at }, now);
+    const writes = keep === "that" ? [discard(mine), that] : [discard(that)];
+    await Promise.all(writes.map((session) => sessions.put(session)));
+    await mark(
+      tx.objectStore("outbox"),
+      writes.filter((session) => session !== that).map((session) => outboxKey.session(session.id)),
+    );
+    const next: SyncState = { ...state };
+    delete next.conflict;
+    await syncState.put(next, "state");
+    return true;
+  })();
+  const [settled] = await Promise.all([work, tx.done]);
+  return settled;
 }

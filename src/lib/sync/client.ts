@@ -1,13 +1,24 @@
 // History sync in the browser (#44): the signed-in account's records over
 // Supabase's REST API, run when the app opens or comes back, when it goes
-// online, a moment after each change, and every few minutes while open.
-// Loaded with the timer's sheets, not on the timer route's first load.
+// online, a moment after each change, the moment Realtime says another
+// device changed something (#45, `live.ts`), before a Focus starts, and
+// every few minutes while open. Loaded with the timer's sheets, not on the
+// timer route's first load.
 import { exclusive, usableIdentity } from "@/lib/alerts/client";
 import { type DeviceStore, readDevice, updateDevice } from "@/lib/alerts/device";
 import { fromBase64Url } from "@/lib/base64url";
-import { OUTBOX_CHANGED } from "@/lib/store/outbox";
+import { OUTBOX_CHANGED, type OutboxChange, outboxChanged } from "@/lib/store/outbox";
+import { type Live, watchAccount } from "./live";
 import type { RemoteRecord, SyncRecord } from "./merge";
-import { clearHistory, markAll, push, syncOnce, type Transport, unsent } from "./sync";
+import {
+  clearHistory,
+  markAll,
+  push,
+  resolveConflict,
+  syncOnce,
+  type Transport,
+  unsent,
+} from "./sync";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -22,8 +33,10 @@ const historyChanged = () => {
 const SEND_AFTER_MS = 1000;
 /** How soon a failed sync is tried again. */
 const RETRY_MS = 30_000;
-/** How often an open app looks for other devices' changes. */
+/** How often an open app looks for other devices' changes, besides the live view. */
 const PULL_EVERY_MS = 5 * 60_000;
+/** How long a Focus waits to start while the server is asked whether one is running already. */
+export const BEFORE_FOCUS_MS = 1500;
 
 /** The server over Supabase's REST API, as the account. */
 export function restTransport(token: string, url = SUPABASE_URL!, key = SUPABASE_KEY!): Transport {
@@ -36,6 +49,9 @@ export function restTransport(token: string, url = SUPABASE_URL!, key = SUPABASE
         body: JSON.stringify({ changes: records }),
       });
       if (!response.ok) throw new Error(`Couldn't send changes: ${response.status}`);
+      // The Sessions it refused: each would run while another of the account's runs.
+      const refused: unknown = response.status === 204 ? [] : await response.json().catch(() => []);
+      return Array.isArray(refused) ? refused.filter((id): id is string => typeof id === "string") : [];
     },
     async pull(after: number, limit: number) {
       const query = `select=kind,id,fields,stamps,seq&seq=gt.${after}&order=seq.asc&limit=${limit}`;
@@ -90,22 +106,51 @@ async function alone<T>(work: () => Promise<T>): Promise<T> {
 
 export type SyncResult = "synced" | "signedOut" | "failed";
 
-/** Sends this device's changes and takes the account's. */
-export async function syncNow(open: DeviceStore): Promise<SyncResult> {
+/** The last sync's outcome in this window, and the account it synced. */
+let last: { result: SyncResult; account?: string } | null = null;
+
+async function syncAccount(open: DeviceStore): Promise<{ result: SyncResult; account?: string }> {
   try {
     return await alone(async () => {
       const account = await signedIn(open);
       if (!account) {
         await finishSigningOut(open);
-        return "signedOut";
+        return { result: "signedOut" as const };
       }
       if (await syncOnce(open, restTransport(account.token), account.account, Date.now())) historyChanged();
-      return "synced";
+      return { result: "synced" as const, account: account.account };
     });
   } catch (error) {
     console.error("Couldn't sync History", error);
-    return "failed";
+    return { result: "failed" };
   }
+}
+
+/** Sends this device's changes and takes the account's. */
+export async function syncNow(open: DeviceStore): Promise<SyncResult> {
+  last = await syncAccount(open);
+  return last.result;
+}
+
+/**
+ * Before a Focus starts, signed in and online: a sync, so a Session already
+ * running on another device shows instead of a second one starting. Waits
+ * at most BEFORE_FOCUS_MS; a server that can't answer by then doesn't hold
+ * up the Focus, which starts as it would offline (and is asked about if
+ * another turns out to be running).
+ */
+export async function checkBeforeFocus(open: DeviceStore): Promise<void> {
+  if (last?.result === "signedOut" || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([syncNow(open), new Promise((resolve) => (timer = setTimeout(resolve, BEFORE_FOCUS_MS)))]);
+  clearTimeout(timer);
+}
+
+
+/** Keeps one of two running Focuses ("that": the account's; "this": this device's) and discards the other. */
+export async function settleConflict(open: DeviceStore, keep: "that" | "this"): Promise<void> {
+  if (await alone(() => resolveConflict(open, keep, Date.now()))) outboxChanged({ now: true });
+  historyChanged();
 }
 
 /**
@@ -145,6 +190,22 @@ export function startSync(open: DeviceStore): () => void {
   let stopped = false;
   let soon: ReturnType<typeof setTimeout> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let live: Live | null = null;
+  /** Watches the account signed in now (none: stops watching). */
+  const follow = (account: string | null) => {
+    if (stopped || live?.account === account) return;
+    live?.stop();
+    live = null;
+    if (account && SUPABASE_URL && SUPABASE_KEY) {
+      live = watchAccount({
+        url: SUPABASE_URL,
+        key: SUPABASE_KEY,
+        account,
+        token: async () => (await signedIn(open))?.token ?? null,
+        onChange: () => run(),
+      });
+    }
+  };
   const run = () => {
     clearTimeout(soon);
     if (stopped) return;
@@ -158,15 +219,20 @@ export function startSync(open: DeviceStore): () => void {
         clearTimeout(retry);
         const result = await syncNow(open);
         if (result === "failed" && !stopped) retry = setTimeout(run, RETRY_MS);
+        if (result !== "failed") follow(last?.account ?? null);
       } while (again && !stopped);
     })().finally(() => (running = null));
   };
-  const later = () => {
+  /** Sends a tap on the timer at once; edits, which come in runs (a Note typed), a moment later. */
+  const later = (event: Event) => {
     clearTimeout(soon);
-    soon = setTimeout(run, SEND_AFTER_MS);
+    if ((event as CustomEvent<OutboxChange>).detail?.now) run();
+    else soon = setTimeout(run, SEND_AFTER_MS);
   };
   const shown = () => {
-    if (document.visibilityState === "visible") run();
+    if (document.visibilityState !== "visible") return;
+    live?.wake();
+    run();
   };
   const every = setInterval(shown, PULL_EVERY_MS);
   run();
@@ -176,6 +242,8 @@ export function startSync(open: DeviceStore): () => void {
   document.addEventListener("visibilitychange", shown);
   return () => {
     stopped = true;
+    live?.stop();
+    live = null;
     clearTimeout(soon);
     clearTimeout(retry);
     clearInterval(every);

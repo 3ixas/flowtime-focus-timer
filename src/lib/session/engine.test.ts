@@ -401,6 +401,21 @@ describe("Undo after the clock is set back before the Focus started", () => {
   });
 });
 
+describe("a Session started on a device whose clock is ahead (#45)", () => {
+  it("takes this device's tap anyway: its edit is stamped after the start, and Undo runs from the tap", () => {
+    const d = device();
+    d.act("startFocus"); // on the other device, its clock 20 seconds ahead
+    d.setClock(T0 - 20 * SECOND + 3 * SECOND); // this device: 3 seconds later, by its clock
+    d.act("takeBreak");
+    const [session] = d.sessions();
+    expect(session.updatedAt.focusEnd! > session.updatedAt.focusStart!).toBe(true);
+    expect(session.updatedAt.breakRatio).toBe(session.updatedAt.focusEnd);
+    expect(d.state()).toMatchObject({ kind: "breakOffer", undoable: true });
+    d.advance(UNDO_MS);
+    expect(d.state()).toMatchObject({ kind: "breakOffer", undoable: false });
+  });
+});
+
 describe("a Focus under one minute", () => {
   it("is offered for discard in the quiet slot instead of End session", () => {
     const d = device();

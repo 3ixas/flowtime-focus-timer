@@ -243,6 +243,7 @@ export function Timer() {
           holdTaps={() => controller.holdTaps()}
         />
       )}
+      {ready && sheets && <sheets.ConflictSheet controller={controller} />}
       {historyOpen && (
         <Suspense fallback={null}>
           <HistorySheet

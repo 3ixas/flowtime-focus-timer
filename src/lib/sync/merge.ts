@@ -28,7 +28,10 @@ export interface RemoteRecord extends SyncRecord {
   seq: number;
 }
 
-/** The fields that sync. `lastSeenAt` stays with the device: when it last saw the Session running. */
+/**
+ * The fields that sync. `lastSeenAt` stays with the device: when it last saw
+ * the Session running. `startedOn` is absent from Sessions made before it.
+ */
 export const SESSION_FIELDS = [
   "focusStart",
   "focusEnd",
@@ -43,6 +46,7 @@ export const SESSION_FIELDS = [
   "tagIds",
   "origin",
   "deletedAt",
+  "startedOn",
 ] as const satisfies readonly SessionField[];
 
 export const TAG_FIELDS = ["name", "deletedAt"] as const satisfies readonly (keyof Tag)[];

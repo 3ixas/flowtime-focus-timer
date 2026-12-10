@@ -1290,3 +1290,95 @@ describe("menu commands", () => {
     expect(state()).toMatchObject({ kind: "focus", checkIn: "due" });
   });
 });
+
+describe("a Focus already running on another device (#45)", () => {
+  /** Another device's Focus, as sync writes it to the local store. */
+  async function arrives(store: LocalStore, start: number) {
+    const db = await store.database!();
+    const at = new Date(start).toISOString();
+    const session: Session = {
+      id: "from-the-mac",
+      focusStart: at,
+      focusEnd: null,
+      breakRatio: 5,
+      breakStart: null,
+      breakPlannedEnd: null,
+      breakEnd: null,
+      endedAt: null,
+      checkInAnsweredAt: null,
+      intention: null,
+      note: null,
+      tagIds: [],
+      origin: "timer",
+      deletedAt: null,
+      lastSeenAt: at,
+      startedOn: "Mac",
+      updatedAt: { focusStart: at },
+    };
+    await db.put("sessions", session);
+  }
+
+  it("asks first, then starts at the tap's time, recording this device", async () => {
+    const store = openLocalStore();
+    const chime = { unlock: vi.fn(), play: vi.fn() };
+    const controller = new TimerController({ store, chime, isVisible: () => true, device: "iPhone", afterPaint: (callback) => setTimeout(callback, 16) });
+    controller.start();
+    running.push(controller);
+    await settle(controller);
+    let answer!: () => void;
+    const check = vi.fn(() => new Promise<void>((resolve) => (answer = resolve)));
+    controller.setBeforeFocus(check);
+
+    expect(controller.press("primary")).toBe(true);
+    expect(check).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(800);
+    // Waiting on the server: nothing starts, and no tap is taken.
+    expect(controller.getSnapshot().state.kind).toBe("start");
+    expect(controller.tapsOpen()).toBe(false);
+    expect(controller.press("primary")).toBe(false);
+    answer();
+    await settle(controller);
+    const { state } = controller.getSnapshot();
+    expect(state.kind).toBe("focus");
+    if (state.kind !== "focus") return;
+    expect(state.focusStart).toBe(T0);
+    expect(state.session.startedOn).toBe("iPhone");
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the Focus the check found instead of starting another", async () => {
+    const store = openLocalStore();
+    const { controller, state } = open(store);
+    await settle(controller);
+    controller.setBeforeFocus(() => arrives(store, T0 - 20 * MINUTE));
+    controller.press("primary", { intention: "Draft" });
+    await settle(controller);
+    const now = state();
+    expect(now.kind).toBe("focus");
+    if (now.kind === "focus") expect(now.session.id).toBe("from-the-mac");
+    expect((await store.loadSessions()).map((session) => session.id)).toEqual(["from-the-mac"]);
+  });
+
+  it("starts anyway when the check fails, and Back to Focus asks too", async () => {
+    const store = openLocalStore();
+    const { controller, state } = open(store);
+    await settle(controller);
+    const check = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    controller.setBeforeFocus(check);
+    controller.press("primary");
+    await settle(controller);
+    expect(state().kind).toBe("focus");
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    controller.press("primary"); // Take a break: no check
+    await pause(controller);
+    controller.press("primary"); // Start break
+    await pause(controller);
+    expect(check).toHaveBeenCalledTimes(1);
+    controller.press("primary"); // Back to Focus
+    await settle(controller);
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(state().kind).toBe("focus");
+  });
+});

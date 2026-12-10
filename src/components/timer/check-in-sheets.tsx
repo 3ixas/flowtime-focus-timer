@@ -15,21 +15,24 @@ interface SheetProps {
   holdTaps: () => void;
 }
 
-const button = "flex h-14 w-full items-center justify-center rounded-button text-[17px] font-semibold";
-const primary = `${button} bg-ink text-on-ink`;
+export const button = "flex h-14 w-full items-center justify-center rounded-button text-[17px] font-semibold";
+export const primary = `${button} bg-ink text-on-ink`;
 
 /**
  * A sheet that waits for its answer (DESIGN.md, Sheets): no grab handle, and
  * no pull down, scrim tap or Escape closes it. A dismissal would be a silent
  * answer.
  */
-function LockedSheet({
+export function LockedSheet({
   title,
+  titleId = "locked-sheet-title",
   step,
   top,
   children,
 }: {
   title: string;
+  /** Unique on the page: two can be open at once (the question of which Focus to keep, over a Check-in). */
+  titleId?: string;
   step?: string;
   /** Above the title. */
   top?: ReactNode;
@@ -47,7 +50,7 @@ function LockedSheet({
     <dialog
       ref={dialog}
       className="sheet"
-      aria-labelledby="locked-sheet-title"
+      aria-labelledby={titleId}
       onCancel={(event) => event.preventDefault()}
       // A browser that closes it anyway (a repeated Escape) gets it back.
       onClose={(event) => {
@@ -56,7 +59,7 @@ function LockedSheet({
     >
       <div className="sheet-body pt-[23px]">
         {top}
-        <h2 id="locked-sheet-title" className="text-[22px] font-semibold tracking-[-0.01em]">
+        <h2 id={titleId} className="text-[22px] font-semibold tracking-[-0.01em]">
           {title}
         </h2>
         {children}

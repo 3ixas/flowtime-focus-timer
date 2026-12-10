@@ -447,14 +447,18 @@ export function createAlerts(open: DeviceStore, flushed: () => Promise<void>, no
    */
   async function step(settled: Set<AlertKind["kind"]>, failed: (error: unknown) => void): Promise<boolean> {
     const database = await open();
-    const [device, sessions, stored] = await Promise.all([
+    const [device, sessions, stored, sync] = await Promise.all([
       readDevice(open),
       database.getAll("sessions"),
       database.get("settings", SETTINGS_KEY),
+      database.get("sync", "state"),
     ]);
     // Off, nothing is wanted: what is still pending is cancelled.
     if (!device.on && !device.pending && !device.checkIn) return false;
-    const wanted = device.on ? sessions : [];
+    // A Session the server refused (another of the account's runs) wants no
+    // Alert: it would replace the running one's (#45). Until the person
+    // chooses which to keep, the other device's Alerts stand.
+    const wanted = device.on ? sessions.filter(({ id }) => id !== sync?.held) : [];
     const settings = { ...DEFAULT_SETTINGS, ...stored };
     for (const kind of KINDS) {
       if (settled.has(kind.kind)) continue;

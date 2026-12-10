@@ -21,7 +21,7 @@ import {
 } from "@/lib/session/engine";
 import type { Tag } from "@/lib/session/tags";
 import type { AlertsDevice } from "@/lib/alerts/device";
-import type { StoredSettings } from "@/lib/sync/merge";
+import type { RemoteRecord, StoredSettings } from "@/lib/sync/merge";
 import { mark, outboxChanged, type OutboxEntry, outboxKey } from "./outbox";
 
 export const DB_NAME = "flowtime";
@@ -34,6 +34,10 @@ export interface SyncState {
   account: string;
   /** The last change pulled, in the server's order. */
   cursor: number;
+  /** This device's running Session, refused by the server: another of the account's runs (#45). */
+  held?: string;
+  /** That other Session, as the server holds it, set aside until the person chooses which to keep. */
+  conflict?: RemoteRecord;
 }
 
 export interface FlowtimeDB extends DBSchema {
@@ -156,7 +160,8 @@ export function openLocalStore(name = DB_NAME): LocalStore {
       })();
       // Marked even when nothing is written: sending a record unchanged is harmless.
       const [wrote] = await Promise.all([writing, changed, tx.done]);
-      outboxChanged();
+      // A tap on the timer: every open device shows it within 2 seconds (#45).
+      outboxChanged({ now: true });
       return wrote;
     },
     async edit(basis, write) {
