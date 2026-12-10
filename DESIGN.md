@@ -305,6 +305,17 @@ One Session runs per account, and every signed-in device shows it. Built in [#45
 - **Device names:** iPhone, iPad or Mac, from the browser. "MacBook" can't be told from an iMac, so it says "your Mac".
 - **Alerts:** a Break-end or Check-in Alert goes to every device with Alerts on, and each one checks the account's current state when it's due: a Break ended early, a Check-in answered or a Session deleted on any device stops it everywhere, even when that device has Alerts off.
 
+## Owner Alert page
+
+The standing proof that Alerts are on time, for the alert bar, the soak and after launch. Built in [#47](https://github.com/3ixas/flowtime-focus-timer/issues/47). Renders: [`owner-alerts-iphone.png`](docs/design/screens/owner-alerts-iphone.png) (the page, then not found; light then dark) and [`owner-alerts-mac.png`](docs/design/screens/owner-alerts-mac.png) (light, dark).
+
+- **At `/alerts`, for the owner only.** The page holds no data and says nothing of itself: it asks the owner-only route with the device's signed-in account, and shows nothing until it answers. Without an account, or with any account but the owner's, it shows "Page not found", which looks the same as any address Flowtime doesn't have (the page itself is served to anyone, so only its data route answers 404). No link leads to it: the owner opens it in Safari, signed in there.
+- **On the flat ground**, one column (640 px at most): "Alerts", then the period as 44 px radio pills, "24 hours", "7 days" (chosen first) and "30 days", styled like the Tags pills.
+- **Numbers, as in Your rhythm:** the 95th percentile lateness of the sent Alerts ("1.2 s", "Late at the 95th percentile"; "None sent" when there are none) and the number of Alerts in the period, those still to come included. Failed attempts and Alerts not sent show in the counts, not in the percentile. Under them, in `muted`, the results that happened: "38 sent · 3 cancelled · 1 failed · 1 not sent · 2 scheduled" (sent always; the rest only when there are some).
+- **The Alerts, newest first,** on one `surface` card, each row: the kind ("Break end", "Check-in", "Test") and its result on the right, then "Due 10 Dec 14:32:05 · Sent 14:32:06 · 1.2 s late" in `muted`. Results: Sent, Cancelled, Scheduled; "Failed · 410" (each push service's status; "unreachable", "refused", or "no device" when there was nothing to send to), whose attempt reads "Tried …"; and "Not sent", a scheduled Alert 5 minutes past its time with no send. Failed and Not sent are in `focus-ink`. A send before its time says "early". The newest 500 are listed: "Showing the newest 500 of 1,234." ("Showing the newest 500." when the numbers are capped). The numbers count them all, up to the newest 50,000 in the period; past that, "The numbers leave out the oldest Alerts in the period."
+- **Empty:** "No Alerts in the last 7 days." **Failed to load:** "Couldn’t load Alerts." with "Try again", outlined.
+- **Delivery records only:** each Alert's kind, times, result and push statuses. No person, Session, device or subscription leaves the server, and nothing is recorded about the visit.
+
 ## Mac
 
 The Mac surface is the Safari Dock web app (`display: standalone`), so all navigation lives inside the app. This comes from [#15](https://github.com/3ixas/flowtime-focus-timer/issues/15#issuecomment-7424000629); see `docs/research/macbook-surface.md` on `research/macbook-surface`. Renders: [`docs/design/prototypes/mac.html`](docs/design/prototypes/mac.html).
