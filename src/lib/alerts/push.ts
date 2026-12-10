@@ -57,3 +57,12 @@ export function notificationOf(data: unknown): PushNotification | null {
     silent: false,
   };
 }
+
+/** "Test alert" / "Alerts reach this device", opening the app: Settings → Send test alert. */
+export function testPush(appUrl: string): DeclarativePush {
+  return {
+    web_push: 8030,
+    notification: { title: "Test alert", body: "Alerts reach this device.", navigate: appUrl, silent: false },
+    mutable: true,
+  };
+}

@@ -49,7 +49,7 @@ const SHORTCUTS: [key: string, does: string][] = [
 /** The shortcut list, opened by "?". */
 export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
   return (
-    <MacSheet id="shortcuts-title" title="Keyboard shortcuts" onClose={onClose}>
+    <InfoSheet id="shortcuts-title" title="Keyboard shortcuts" onClose={onClose}>
       <dl className="my-5 flex flex-col">
         {SHORTCUTS.map(([key, does]) => (
           <div key={key} className="flex min-h-11 items-center justify-between gap-4 text-base">
@@ -62,7 +62,7 @@ export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </dl>
-    </MacSheet>
+    </InfoSheet>
   );
 }
 
@@ -76,23 +76,26 @@ export function LoginItemSheet({ onClose }: { onClose: () => void }) {
     }
   }, []);
   return (
-    <MacSheet id="login-item-title" title="Open Flowtime at login" onClose={onClose}>
+    <InfoSheet id="login-item-title" title="Open Flowtime at login" onClose={onClose}>
       <ol className="my-5 flex list-decimal flex-col gap-2 pl-5 text-base">
         <li>Control-click Flowtime in the Dock.</li>
         <li>Choose Options, then Open at Login.</li>
       </ol>
-    </MacSheet>
+    </InfoSheet>
   );
 }
 
-function MacSheet({
+/** A dismissable sheet of words or steps, closed by its one button: Done unless named. */
+export function InfoSheet({
   id,
   title,
+  done = "Done",
   onClose,
   children,
 }: {
   id: string;
   title: string;
+  done?: string;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -116,7 +119,7 @@ function MacSheet({
           className="flex h-14 w-full items-center justify-center rounded-button bg-ink text-[17px] font-semibold text-on-ink"
           onClick={close}
         >
-          Done
+          {done}
         </button>
       </div>
     </dialog>

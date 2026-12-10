@@ -320,6 +320,14 @@
   .first-run-dock {
     padding-bottom: calc(max(env(safe-area-inset-bottom), 12px) + 8px);
   }
+  /*
+   * The start screen's Alert notices (DESIGN.md, Start screen): a bordered
+   * line at the top, over the day light.
+   */
+  .alert-notice {
+    background: color-mix(in oklab, var(--surface) 80%, transparent);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
   .timer-field {
     box-shadow: inset 0 0 0 1px var(--control);
   }

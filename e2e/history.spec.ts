@@ -229,7 +229,7 @@ test("changes a past Focus's end, recalculating its Break only while the Break h
   await expect(onScreen(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
 
   await tap(page, "Start break"); // 8 min, until 13:58 or so
-  const until = await onScreen(page).getByText(/^Until /).textContent();
+  const until = await onScreen(page).getByText(/Break ends /).textContent();
   await openHistory(page);
   const breakRow = history(page).getByRole("listitem").first().getByText(/^Break ·/);
   const breakBefore = await breakRow.textContent();

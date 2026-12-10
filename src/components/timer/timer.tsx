@@ -2,13 +2,12 @@
 
 import { type CSSProperties, lazy, Suspense, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { dayLight, subscribeMinutes } from "@/lib/day-light";
-import type { TimerState } from "@/lib/session/engine";
-import { INTENTION_MAX, setNote } from "@/lib/session/engine";
-import { clockTime, countdownText, durationText, timerText } from "@/lib/session/format";
+import { setNote } from "@/lib/session/engine";
 import { openLocalStore } from "@/lib/store/local-store";
 import type { Shortcut } from "./mac-sheets";
 import { isMac } from "./shortcut-setting";
 import { PRIMARY, QUIET } from "./labels";
+import type { AlertLine } from "./stage";
 import { type Chime, TimerController } from "./timer-controller";
 
 // Loaded on first open: the timer route's first load stays within its budget.
@@ -33,8 +32,13 @@ export function Timer() {
   // The first-run Alerts offer is due, or not yet known (null): the
   // login-item step waits for it.
   const [offering, setOffering] = useState<boolean | null>(null);
-  // Alerts are on for this device: the running Focus's line no longer warns.
-  const [alertsOn, setAlertsOn] = useState(false);
+  // Whether an Alert can reach this device: the running Focus's and Break's
+  // line warns until one can.
+  const [alerts, setAlerts] = useState<AlertLine>({ working: null, denied: false });
+  // The steps for turning notifications on, after a denial.
+  const [alertHelp, setAlertHelp] = useState(false);
+  // Where the start screen and Break ended show the Alerts' notices.
+  const [alertSlot, setAlertSlot] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     let retry: ReturnType<typeof setTimeout> | undefined;
     const load = () =>
@@ -79,7 +83,7 @@ export function Timer() {
   // a Focus) closes the sheet rather than leaving it to reappear later.
   if (sheetOpen && ready && state.kind !== "start") setSheetOpen(false);
 
-  const glance = ready ? glanceOf(shown) : {};
+  const glance = ready && sheets ? sheets.glanceOf(shown, alerts) : {};
 
   const pressPrimary = () => {
     const started = controller.press("primary", label === "start" ? { intention } : {});
@@ -127,7 +131,7 @@ export function Timer() {
       <h1 className="sr-only">Flowtime</h1>
       <div className="timer-top flex h-11 items-center pr-3.5 pl-6">
         <div className="timer-stage timer-phase" data-stage={stage}>
-          {ready && <Phase state={shown} />}
+          {ready && sheets && <sheets.Phase state={shown} />}
           {shown.kind === "breakOffer" && shown.undoable && (
             <button type="button" className="glance-only -my-2 py-2 text-sm font-semibold" onClick={() => controller.undo()}>
               Undo
@@ -167,10 +171,15 @@ export function Timer() {
         {glance.line}
       </p>
       <div className="timer-stage timer-main flex min-h-0 flex-1 flex-col px-6" data-stage={stage}>
-        {ready && (
-          <Stage
+        {ready && sheets && (
+          <sheets.Stage
             state={shown}
-            alertsOn={alertsOn}
+            alerts={alerts}
+            onAlertHelp={() => {
+              controller.holdTaps();
+              setAlertHelp(true);
+            }}
+            alertSlot={setAlertSlot}
             intention={intention}
             onIntention={setIntention}
             onStart={pressPrimary}
@@ -191,7 +200,7 @@ export function Timer() {
       </div>
       <div className="timer-dock px-6">
         {glance.number && (
-          <p role="timer" className={`glance-only glance-fade glance-number font-timer ${GLANCE_SIZES[glance.number.length] ?? "glance-longest"}`} data-stage={stage}>
+          <p role="timer" className={`glance-only glance-fade glance-number font-timer ${glance.size}`} data-stage={stage}>
             {glance.number}
           </p>
         )}
@@ -261,11 +270,17 @@ export function Timer() {
           store={controller.store}
           sessions={sessions}
           flushed={controller.flushed}
-          onStart={state.kind === "start"}
+          phase={state.kind}
           checkInMinutes={controller.getSettings().checkInMinutes}
           onOffer={setOffering}
           onClose={() => controller.holdTaps()}
-          onAlertsOn={setAlertsOn}
+          onAlerts={setAlerts}
+          slot={alertSlot}
+          help={alertHelp}
+          onHelp={(open) => {
+            controller.holdTaps();
+            setAlertHelp(open);
+          }}
         />
       )}
       {loginItem && ready && state.kind === "start" && offering === false && !sheetOpen && !historyOpen && !shortcutsOpen && sheets && (
@@ -319,283 +334,3 @@ function useFollowVisualViewport(active: boolean) {
   return screen;
 }
 
-/**
- * The glance (DESIGN.md, Mac), shown when the window is at most 320 px tall:
- * an absolute time beside the phase, a line, and the live number beside the
- * primary action.
- */
-function glanceOf(state: TimerState): { aside?: string; line?: string; number?: string } {
-  switch (state.kind) {
-    case "start":
-      return { aside: todayText(state.todayMs) };
-    case "focus":
-      return { aside: `Since ${clockTime(state.focusStart)}`, number: timerText(state.elapsedMs) };
-    case "break":
-      return { aside: `Until ${clockTime(state.breakPlannedEnd)}`, number: countdownText(state.remainingMs) };
-    case "breakOffer":
-      return { aside: `${durationText(state.focusMs)} of Focus`, line: `Break until ${clockTime(state.breakUntil)}` };
-    case "breakEnded":
-      return { aside: `${durationText(state.focusMs)} of Focus`, line: `Break ended at ${clockTime(state.breakEndedAt)}` };
-  }
-}
-
-/** The glance number's size by its length: m:ss and mm:ss, then h:mm:ss, hh:mm:ss, and longer. */
-const GLANCE_SIZES: Record<number, string> = { 4: "", 5: "", 7: "glance-long", 8: "glance-longer" };
-
-const todayText = (todayMs: number | null) =>
-  todayMs === null ? "No Focus yet today" : `${durationText(todayMs)} of Focus today`;
-
-function Phase({ state }: { state: TimerState }) {
-  // Break ended keeps the Break's phase, in the glance only (DESIGN.md, Mac).
-  const ended = state.kind === "breakEnded";
-  if (state.kind !== "focus" && state.kind !== "break" && !ended) return null;
-  const isFocus = state.kind === "focus";
-  return (
-    <p className={`flex items-center gap-2 text-[15px] font-medium ${ended ? "glance-only" : ""}`}>
-      <span
-        aria-hidden="true"
-        className={`size-2 rounded-full ${isFocus ? "bg-focus" : "bg-break"}`}
-      />
-      {isFocus ? "Focus" : "Break"}
-    </p>
-  );
-}
-
-/** The live number: Newsreader, smaller once it reads h:mm:ss so it fits 375 px. */
-function LiveNumber({ text }: { text: string }) {
-  return (
-    <p
-      role="timer"
-      className={`font-timer leading-none tracking-[-0.02em] ${text.length > 5 ? "text-[82px]" : "text-[108px]"}`}
-    >
-      {text}
-    </p>
-  );
-}
-
-interface StageProps {
-  state: TimerState;
-  alertsOn: boolean;
-  intention: string;
-  onIntention: (text: string) => void;
-  onStart: () => void;
-  onBreakLength: () => void;
-  onEditIntention: (text: string) => void;
-  onNote: (id: string, text: string) => void;
-  onUndo: () => void;
-}
-
-function Stage({ state, alertsOn, intention, onIntention, onStart, onBreakLength, onEditIntention, onNote, onUndo }: StageProps) {
-  switch (state.kind) {
-    case "start":
-      return (
-        <>
-          <div className="flex flex-1 items-center justify-center text-center">
-            <p className="text-[17px] text-muted">{todayText(state.todayMs)}</p>
-          </div>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              onStart();
-            }}
-          >
-            <input
-              className="timer-field mb-2.5 h-12 w-full rounded-[14px] bg-surface px-4 text-base placeholder:text-muted"
-              aria-label="Intention (optional)"
-              placeholder="Intention (optional)"
-              autoComplete="off"
-              enterKeyHint="go"
-              maxLength={INTENTION_MAX}
-              value={intention}
-              onChange={(event) => onIntention(event.target.value)}
-            />
-          </form>
-          <button
-            type="button"
-            className="mx-auto mb-1 block h-11 px-2.5 text-[14.5px] text-muted"
-            aria-haspopup="dialog"
-            onClick={onBreakLength}
-          >
-            Break <span className="font-semibold text-ink">1/{state.breakRatio}</span> of Focus
-          </button>
-        </>
-      );
-    case "focus":
-      return (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2.5 text-center">
-          <IntentionLine
-            key={state.session.id}
-            intention={state.session.intention}
-            onSave={onEditIntention}
-          />
-          <LiveNumber text={timerText(state.elapsedMs)} />
-          {/* Without Alerts, no Check-in reaches this device but the one on screen. */}
-          <p className="text-[17px] text-muted">
-            {alertsOn
-              ? `Since ${clockTime(state.focusStart)}`
-              : `No alert on this device · Check-in at ${clockTime(state.checkInAt)}`}
-          </p>
-        </div>
-      );
-    case "breakOffer": {
-      const breakText = durationText(state.breakMs);
-      return (
-        <>
-          <div className="flex flex-1 flex-col justify-center gap-7">
-            <p className="text-[17px]">
-              <span className="font-semibold">{durationText(state.focusMs)}</span>{" "}
-              <span className="text-muted">of Focus</span>
-            </p>
-            <div>
-              <p
-                className={`leading-none font-medium tracking-[-0.03em] ${breakText.length > 6 ? "text-[56px]" : "text-[76px]"}`}
-              >
-                {breakText}
-              </p>
-              <p className="mt-2.5 text-[19px]">Break until {clockTime(state.breakUntil)}</p>
-            </div>
-          </div>
-          {/* Keeps its height when Undo has gone, so nothing moves. */}
-          <p className="mb-2.5 flex min-h-7 items-center justify-center gap-1 text-[14.5px] text-muted">
-            {state.undoable && (
-              <>
-                Focus ended at {clockTime(state.focusEnd)} ·
-                <button
-                  type="button"
-                  className="-my-2 px-0.5 py-2 font-semibold text-ink"
-                  onClick={onUndo}
-                >
-                  Undo
-                </button>
-              </>
-            )}
-          </p>
-          <NoteField key={state.session.id} note={state.session.note} onSave={(text) => onNote(state.session.id, text)} />
-        </>
-      );
-    }
-    case "break":
-      return (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2.5 text-center">
-          <LiveNumber text={countdownText(state.remainingMs)} />
-          <p className="text-[17px] text-muted">Until {clockTime(state.breakPlannedEnd)}</p>
-        </div>
-      );
-    case "breakEnded":
-      return (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2.5 text-center">
-          <p className="text-[32px] font-medium tracking-[-0.02em]">
-            Break ended at {clockTime(state.breakEndedAt)}
-          </p>
-          <p className="text-[17px] text-muted">
-            {durationText(state.focusMs)} of Focus before it
-          </p>
-        </div>
-      );
-  }
-}
-
-/** The line above the running number: tap to add or edit the Intention. */
-function IntentionLine({
-  intention,
-  onSave,
-}: {
-  intention: string | null;
-  onSave: (text: string) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const field = useRef<HTMLInputElement>(null);
-  // Leaving the field saves it, unless Escape left it.
-  const done = useRef(false);
-  useEffect(() => {
-    if (draft !== null) field.current?.focus();
-  }, [draft !== null]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  if (draft === null) {
-    return (
-      <button
-        type="button"
-        className="timer-intention line-clamp-2 min-h-11 max-w-[300px] rounded-[10px] px-2 text-[17px] break-words text-muted"
-        onClick={() => {
-          done.current = false;
-          setDraft(intention ?? "");
-        }}
-      >
-        {intention ?? "Add an intention"}
-      </button>
-    );
-  }
-  const save = () => {
-    if (done.current) return;
-    done.current = true;
-    onSave(draft);
-    setDraft(null);
-  };
-  return (
-    <form
-      className="flex min-h-11 items-center"
-      onSubmit={(event) => {
-        event.preventDefault();
-        save();
-      }}
-    >
-      <input
-        ref={field}
-        className="w-[260px] border-b-[1.5px] border-control bg-transparent py-0.5 text-center text-[17px] outline-none placeholder:text-muted focus:border-ink"
-        aria-label="Intention"
-        placeholder="Intention"
-        autoComplete="off"
-        enterKeyHint="done"
-        maxLength={INTENTION_MAX}
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={save}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          done.current = true;
-          setDraft(null);
-        }}
-      />
-    </form>
-  );
-}
-
-/**
- * "Add a note" on the Break offer: one line, saved when the field is left,
- * on Return, or when the Break offer goes (Start break while typing).
- */
-function NoteField({ note, onSave }: { note: string | null; onSave: (text: string) => void }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const pending = useRef<{ text: string; save: (text: string) => void } | null>(null);
-  useEffect(() => {
-    pending.current = draft === null ? null : { text: draft, save: onSave };
-  });
-  useEffect(() => () => {
-    if (pending.current) pending.current.save(pending.current.text);
-  }, []);
-  const save = () => {
-    if (draft !== null) onSave(draft);
-    setDraft(null);
-  };
-  return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        event.currentTarget.querySelector("input")?.blur();
-      }}
-    >
-      <input
-        className="timer-field mb-2.5 h-12 w-full rounded-[14px] bg-surface px-4 text-base placeholder:text-muted"
-        aria-label="Note"
-        placeholder="Add a note"
-        autoComplete="off"
-        enterKeyHint="done"
-        maxLength={INTENTION_MAX}
-        value={draft ?? note ?? ""}
-        onFocus={() => setDraft(note ?? "")}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={save}
-      />
-    </form>
-  );
-}
