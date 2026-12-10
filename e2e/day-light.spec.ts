@@ -183,5 +183,10 @@ test.describe("status bar", () => {
     await page.emulateMedia({ colorScheme: "dark" });
     await expect.poll(async () => (await themeColours(page))[0]).not.toMatch(/^#e/);
     await matchesTop();
+    // Ten minutes on, the ground has moved toward afternoon, and the status bar with it.
+    const before = (await themeColours(page))[0];
+    await page.clock.runFor(10 * MINUTE);
+    await expect.poll(async () => (await themeColours(page))[0]).not.toBe(before);
+    await matchesTop();
   });
 });
