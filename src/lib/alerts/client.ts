@@ -1,16 +1,20 @@
 // Alerts in the browser: turning them on (permission, push subscription, an
 // anonymous identity behind invisible Turnstile) and keeping the server's
-// pending Break-end Alert in step with the running Break. Loaded with the
+// pending Break-end Alert and Check-in in step with the running Session. Loaded with the
 // timer's sheets, never on the timer route's first load. Supabase is reached
 // with plain requests: its client library stays on the server.
+import { DEFAULT_SETTINGS, type Session, type Settings } from "@/lib/session/engine";
 import { clockTime } from "@/lib/session/format";
+import { SETTINGS_KEY } from "@/lib/store/local-store";
 import { type AlertsDevice, type DeviceStore, type Identity, readDevice, updateDevice } from "./device";
-import { alertChange, type PendingAlert } from "./plan";
+import { type AlertChange, alertChange, checkInChange, type PendingAlert } from "./plan";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
 const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A change that couldn't reach the server is tried again after this long. */
 export const ALERT_RETRY_MS = 15_000;
@@ -247,83 +251,160 @@ export async function skipAlerts(open: DeviceStore) {
   await updateDevice(open, () => ({ offered: true }));
 }
 
-// --- The pending Break-end Alert ------------------------------------------------
+// --- The pending Alerts ------------------------------------------------------
+
+/** One kind of Alert: where the device keeps it, how it follows the Sessions, how it is asked for. */
+interface AlertKind {
+  kind: "breakEnd" | "checkIn";
+  field: "pending" | "checkIn";
+  path: string;
+  change(sessions: readonly Session[], settings: Settings, pending: PendingAlert | null, now: number): AlertChange;
+  /** The text the Alert carries, as the app shows it. */
+  text(sessions: readonly Session[], settings: Settings, alert: PendingAlert): object;
+}
+
+const KINDS: readonly AlertKind[] = [
+  {
+    kind: "breakEnd",
+    field: "pending",
+    path: "/api/alerts/break-end",
+    change: (sessions, _settings, pending, now) => alertChange(sessions, pending, now),
+    text: (_sessions, _settings, { at }) => ({ endsAt: clockTime(Date.parse(at)) }),
+  },
+  {
+    kind: "checkIn",
+    field: "checkIn",
+    path: "/api/alerts/check-in",
+    change: (sessions, { checkInMinutes }, pending, now) => checkInChange(sessions, checkInMinutes, pending, now),
+    text: (sessions, { checkInMinutes }, { sessionId }) => {
+      const session = sessions.find(({ id }) => id === sessionId)!;
+      return { mark: checkInMinutes, since: clockTime(Date.parse(session.focusStart)) };
+    },
+  },
+];
 
 /**
- * Keeps the server's pending Break-end Alert in step with the running Break:
- * starting a Break schedules it; ending it early, deleting or changing the
- * Session cancels it. Every window goes by the stored Sessions, read under a
- * lock once its own changes have reached the store, so no window acts on a
- * stale copy. One change at a time; one that can't reach the server is tried
- * again later.
+ * Keeps the server's pending Alerts in step with the Sessions: starting a
+ * Break schedules its Break-end Alert, and starting a Focus its Check-in;
+ * ending either early, answering the Check-in, deleting or changing the
+ * Session, or a new Check-in mark cancels it. Every window goes by the stored
+ * Sessions and settings, read under a lock once its own changes have reached
+ * the store, so no window acts on a stale copy. One change at a time; one that
+ * can't reach the server is tried again later.
  */
-export function createBreakAlerts(open: DeviceStore, flushed: () => Promise<void>, now: () => number = Date.now) {
+export function createAlerts(open: DeviceStore, flushed: () => Promise<void>, now: () => number = Date.now) {
   let running: Promise<void> | null = null;
   let again = false;
   let retry: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
+  /**
+   * Kinds whose schedule the server refused for now (no subscription, or the
+   * hourly limit): not asked again until the Sessions or settings change,
+   * even when a retry for the other kind comes round first.
+   */
+  const refused = new Set<AlertKind["kind"]>();
 
-  async function step(): Promise<boolean> {
+  /**
+   * One change, of the first kind that needs one and isn't `settled` in this
+   * look. False from `apply`: the server refused the schedule for now. A kind whose request failed, or that the server can't take now, is
+   * settled for the rest of the look, so it can't hold up the other kind: a
+   * failing Break-end schedule doesn't keep a Check-in's cancel from going out.
+   */
+  async function step(settled: Set<AlertKind["kind"]>, failed: (error: unknown) => void): Promise<boolean> {
     const database = await open();
-    const [device, sessions] = await Promise.all([readDevice(open), database.getAll("sessions")]);
+    const [device, sessions, stored] = await Promise.all([
+      readDevice(open),
+      database.getAll("sessions"),
+      database.get("settings", SETTINGS_KEY),
+    ]);
     if (!device.on) return false;
-    const change = alertChange(sessions, device.pending, now());
-    if (!change) return false;
+    const settings = { ...DEFAULT_SETTINGS, ...stored };
+    for (const kind of KINDS) {
+      if (settled.has(kind.kind)) continue;
+      const change = kind.change(sessions, settings, device[kind.field], now());
+      if (!change) continue;
+      try {
+        if (!(await apply(kind, change, device, sessions, settings))) {
+          settled.add(kind.kind);
+          // Unless the Sessions or settings changed while it was asked: the
+          // refusal was for what they wanted then, and the next look asks again.
+          if (!again) refused.add(kind.kind);
+        }
+      } catch (error) {
+        settled.add(kind.kind);
+        failed(error);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  async function apply(
+    { kind, field, path, text }: AlertKind,
+    change: NonNullable<AlertChange>,
+    device: AlertsDevice,
+    sessions: readonly Session[],
+    settings: Settings,
+  ): Promise<boolean> {
     if ("forget" in change) {
-      await setPending(change.forget, null);
+      await setPending(field, change.forget, null);
       return true;
     }
     if ("cancel" in change) {
       const { sessionId, id: alertId } = change.cancel;
-      const response = await request(open, "/api/alerts/cancel", { sessionId, alertId });
+      const response = await request(open, "/api/alerts/cancel", { kind, sessionId, alertId });
       if (!response.ok) throw new Error(`Couldn't cancel the Alert: ${response.status}`);
-      await setPending(change.cancel, null);
+      await setPending(field, change.cancel, null);
       return true;
     }
     // Recorded before it is sent: if the answer is lost, the Alert may be on
-    // the server, and ending the Break early must still cancel it.
+    // the server, and ending the Break or Focus early must still cancel it.
     // Asked again, it keeps its id: a cancel names that one Alert, whichever
     // request reached the server.
     const { sessionId, at } = change.schedule;
-    const earlier = device.pending;
+    const earlier = device[field];
     const same = earlier?.unconfirmed && earlier.sessionId === sessionId && earlier.at === at;
     const id = (same && earlier.id) || crypto.randomUUID();
     const asked = { id, sessionId, at, unconfirmed: true };
-    if (!(await setPending(earlier, asked))) return true;
-    const response = await request(open, "/api/alerts/break-end", {
-      alertId: id,
-      sessionId,
-      at,
-      endsAt: clockTime(Date.parse(at)),
-    });
-    // Refused, the server has none pending: it drops the earlier one first.
+    if (!(await setPending(field, earlier, asked))) return true;
+    const response = await request(open, path, { alertId: id, sessionId, at, ...text(sessions, settings, asked) });
+    // Refused, the server has none of this kind pending: it drops the earlier one first.
     // 409: no subscription left on the server. Alerts stopped working: that
     // line and its repair come with Alert health.
     // 429: this person scheduled too many Alerts this hour. Trying again
     // every few seconds won't change that; the next Session change will.
     if (response.status === 409 || response.status === 429) {
-      await setPending(asked, null);
+      await setPending(field, asked, null);
       return false;
     }
     // 410: the server has this id as cancelled (by the device, or because its
-    // run didn't start). If this Break still wants an Alert, the next step asks
+    // run didn't start). If the Alert is still wanted, the next step asks
     // again under a new id; a request still on its way under this one can't
     // schedule anything.
-    if (response.status === 410) return setPending(asked, { sessionId, at, unconfirmed: true });
+    if (response.status === 410) {
+      await setPending(field, asked, { sessionId, at, unconfirmed: true });
+      return true;
+    }
     if (!response.ok) throw new Error(`Couldn't schedule the Alert: ${response.status}`);
-    await setPending(asked, { id, sessionId, at });
+    // The Alert the server holds: this one, or the same Alert another request
+    // scheduled first. A cancel names it, and stops only it.
+    const { alertId } = (await response.json().catch(() => ({}))) as { alertId?: unknown };
+    const held = typeof alertId === "string" && UUID.test(alertId) ? alertId.toLowerCase() : id;
+    await setPending(field, asked, { id: held, sessionId, at });
     return true;
   }
 
   /** Records what was asked for, unless another window recorded something else meanwhile. */
-  async function setPending(was: PendingAlert | null, next: PendingAlert | null): Promise<boolean> {
+  async function setPending(
+    field: AlertKind["field"],
+    was: PendingAlert | null,
+    next: PendingAlert | null,
+  ): Promise<boolean> {
     let set = false;
     await updateDevice(open, (device) => {
-      set =
-        device.pending?.id === was?.id &&
-        device.pending?.sessionId === was?.sessionId &&
-        device.pending?.at === was?.at;
-      return set ? { pending: next } : {};
+      const stored = device[field];
+      set = stored?.id === was?.id && stored?.sessionId === was?.sessionId && stored?.at === was?.at;
+      return set ? { [field]: next } : {};
     });
     return set;
   }
@@ -350,9 +431,15 @@ export function createBreakAlerts(open: DeviceStore, flushed: () => Promise<void
             // Each change is followed by a fresh look, since the next may depend
             // on it; a few at most, so two windows can't keep each other going.
             // A change made meanwhile goes back to wait for it to land.
+            const failures: unknown[] = [];
             await exclusive(async () => {
-              for (let steps = 0; steps < 4 && !stopped && !again && (await step()); steps++);
+              const settled = new Set(refused);
+              const failed = (error: unknown) => failures.push(error);
+              // Two kinds: each may need a cancel and a schedule.
+              for (let steps = 0; steps < 6 && !stopped && !again && (await step(settled, failed)); steps++);
             });
+            // The other kind's changes went ahead; the failed one is tried again.
+            if (failures.length) throw failures[0];
           } catch (error) {
             if (stopped) break;
             console.error("Alert change failed; trying again", error);
@@ -374,8 +461,11 @@ export function createBreakAlerts(open: DeviceStore, flushed: () => Promise<void
   }
 
   return {
-    /** The Sessions changed, here or in another window: bring the pending Alert in step. */
-    sync: run,
+    /** The Sessions or settings changed, here or in another window: bring the pending Alerts in step. */
+    sync() {
+      refused.clear();
+      return run();
+    },
     stop() {
       stopped = true;
       if (retry) clearTimeout(retry);

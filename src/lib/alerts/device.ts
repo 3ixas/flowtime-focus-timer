@@ -20,9 +20,11 @@ export interface AlertsDevice {
   identity: Identity | null;
   /** The Break-end Alert this device last asked the server for. */
   pending: PendingAlert | null;
+  /** The Check-in this device last asked the server for. */
+  checkIn: PendingAlert | null;
 }
 
-export const NO_ALERTS: AlertsDevice = { offered: false, on: false, identity: null, pending: null };
+export const NO_ALERTS: AlertsDevice = { offered: false, on: false, identity: null, pending: null, checkIn: null };
 
 export type Database = IDBPDatabase<FlowtimeDB>;
 /**

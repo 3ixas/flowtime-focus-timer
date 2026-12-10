@@ -1,10 +1,11 @@
 // The Alert service's requests: register this device's push subscription,
-// schedule the Break-end Alert when a Break starts, cancel it when the Break
-// no longer ends then. Only the server writes subscriptions and Alerts, after
+// schedule the Break-end Alert when a Break starts and the Check-in when a
+// Focus starts, cancel either when it is no longer due then. Only the server writes subscriptions and Alerts, after
 // it has checked the person's access token: every write is scoped to them.
 import { getRun, start } from "workflow/api";
-import { breakEndPush } from "@/lib/alerts/push";
+import { breakEndPush, CHECK_IN_MARKS, checkInPush, type DeclarativePush } from "@/lib/alerts/push";
 import { breakEndAlert } from "@/workflows/break-end-alert";
+import { checkInAlert } from "@/workflows/check-in-alert";
 import { asService, type Db } from "./supabase";
 import { allowedPushEndpoint, MOST_SUBSCRIPTIONS, validPushKeys } from "./push-endpoint";
 
@@ -17,6 +18,12 @@ const CLOCK = /^\d{1,2}[:.]\d{2}(\s?[AaPp]\.?[Mm]\.?)?$/;
 /** A Break is at most a third of a Focus; anything planned further ahead isn't one. */
 const LONGEST_BREAK_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
+/** A Check-in is at most the longest mark after its Focus starts, with room for a device clock a little ahead. */
+const LONGEST_CHECK_IN_MS = 3 * HOUR_MS + 10 * 60 * 1000;
+
+/** The two Alerts: one of each kind pending per person. */
+export type AlertKind = "breakEnd" | "checkIn";
+const KINDS: readonly AlertKind[] = ["breakEnd", "checkIn"];
 /** Starting a run takes a moment; an Alert still without one after this didn't start. */
 const STARTING_MS = 10_000;
 const STARTING_POLL_MS = 250;
@@ -100,7 +107,8 @@ export async function registerSubscription(token: string, request: SubscriptionR
   return { ok: true };
 }
 
-export interface BreakEndRequest {
+/** What scheduling any Alert takes: the device's id for it, its Session and its time. */
+export interface AlertRequest {
   /**
    * The device's id for this Alert: the row's id. A cancel names it too, so a
    * cancel that arrives before its schedule's insert still stops it.
@@ -108,41 +116,67 @@ export interface BreakEndRequest {
   alertId?: string;
   /** The running Session's id. */
   sessionId: string;
-  /** The planned Break end, ISO. */
+  /** The Alert's time, ISO. */
   at: string;
+}
+
+export interface BreakEndRequest extends AlertRequest {
   /** The Break end as the app shows it, for the Alert's text: "14:32". */
   endsAt: string;
 }
 
-export function parseBreakEnd(body: unknown, now: number): BreakEndRequest | null {
-  const { alertId, sessionId, at, endsAt } = (body ?? {}) as Partial<BreakEndRequest>;
+export interface CheckInRequest extends AlertRequest {
+  /** The Check-in mark, minutes: one of CHECK_IN_MARKS. */
+  mark: number;
+  /** The Focus start as the app shows it, for the Alert's text: "09:14". */
+  since: string;
+}
+
+/** The id, Session and time every schedule carries, or null; `at` must lie ahead, within `longest`. */
+function parseAlert(body: unknown, now: number, longest: number): AlertRequest | null {
+  const { alertId, sessionId, at } = (body ?? {}) as Partial<AlertRequest>;
   if (alertId !== undefined && (typeof alertId !== "string" || !UUID.test(alertId))) return null;
   if (typeof sessionId !== "string" || !UUID.test(sessionId)) return null;
-  if (typeof endsAt !== "string" || !CLOCK.test(endsAt)) return null;
   const time = typeof at === "string" ? Date.parse(at) : NaN;
-  // A Break that has already ended needs no Alert; one too far off isn't a Break.
-  if (!(time > now && time <= now + LONGEST_BREAK_MS)) return null;
+  // An Alert whose time has passed is no use; one too far off isn't one.
+  if (!(time > now && time <= now + longest)) return null;
   // The database spells uuids in lower case: the ids are compared with what it returns.
   return {
     ...(alertId && { alertId: alertId.toLowerCase() }),
     sessionId: sessionId.toLowerCase(),
     at: new Date(time).toISOString(),
-    endsAt,
   };
 }
 
+export function parseBreakEnd(body: unknown, now: number): BreakEndRequest | null {
+  const { endsAt } = (body ?? {}) as Partial<BreakEndRequest>;
+  if (typeof endsAt !== "string" || !CLOCK.test(endsAt)) return null;
+  const alert = parseAlert(body, now, LONGEST_BREAK_MS);
+  return alert && { ...alert, endsAt };
+}
+
+export function parseCheckIn(body: unknown, now: number): CheckInRequest | null {
+  const { mark, since } = (body ?? {}) as Partial<CheckInRequest>;
+  if (typeof mark !== "number" || !Object.hasOwn(CHECK_IN_MARKS, mark)) return null;
+  if (typeof since !== "string" || !CLOCK.test(since)) return null;
+  const alert = parseAlert(body, now, LONGEST_CHECK_IN_MS);
+  return alert && { ...alert, mark, since };
+}
+
 /**
- * Cancels these of the person's Alerts that are still scheduled: the rows
- * first, then their runs. Only rows the caller read: one another request
- * inserted meanwhile is that request's, and stays.
+ * Cancels these of the person's Alerts of this kind that are still scheduled:
+ * the rows first, then their runs. Only rows the caller read: one another
+ * request inserted meanwhile is that request's, and stays. A cancel of one
+ * kind never touches the other, whatever ids it names.
  */
-async function cancelAlerts(db: Db, personId: string, ids: string[]) {
+async function cancelAlerts(db: Db, personId: string, kind: AlertKind, ids: string[]) {
   if (!ids.length) return null;
   const { data: cancelled, error } = await db
     .from("alerts")
     .update({ status: "cancelled" })
     .in("id", ids)
     .eq("user_id", personId)
+    .eq("kind", kind)
     .eq("status", "scheduled")
     .select("run_id");
   if (error) return error;
@@ -153,25 +187,36 @@ async function cancelAlerts(db: Db, personId: string, ids: string[]) {
 
 function cancelRun(runId: string) {
   return getRun(runId)
-    .cancel({ cancelReason: "Break ended early, changed or replaced" })
+    .cancel({ cancelReason: "No longer due: ended early, answered, changed or replaced" })
     .catch((reason: unknown) => console.error("Couldn't cancel the Alert run", runId, reason));
 }
 
+/** Schedules the Break-end Alert for the running Break. */
+export function scheduleBreakEnd(token: string, request: BreakEndRequest, appUrl: string) {
+  return scheduleAlert(token, "breakEnd", request, breakEndPush(request.endsAt, appUrl));
+}
+
+/** Schedules the running Focus's Check-in. */
+export function scheduleCheckIn(token: string, request: CheckInRequest, appUrl: string) {
+  return scheduleAlert(token, "checkIn", request, checkInPush(request.mark, request.since, appUrl));
+}
+
 /**
- * Schedules the Break-end Alert for the running Break, replacing any other
- * pending one (one per person). Asking again for the same Break returns the
- * Alert already scheduled. The database holds one scheduled Alert per person:
- * when another request scheduled one first, this one looks again.
+ * Schedules an Alert, replacing any other pending one of its kind (one of
+ * each per person). Asking again for the same Session and time returns the
+ * Alert already scheduled. The database holds one scheduled Alert of a kind
+ * per person: when another request scheduled one first, this one looks again.
  */
-export async function scheduleBreakEnd(
+async function scheduleAlert(
   token: string,
-  request: BreakEndRequest,
-  appUrl: string,
+  kind: AlertKind,
+  request: AlertRequest,
+  push: DeclarativePush,
 ): Promise<Result<{ alertId: string }>> {
   const person = await personOf(token);
   if ("failure" in person) return person;
-  const first = await scheduleOnce(person.id, request, appUrl);
-  return first === "raced" ? fromRace(await scheduleOnce(person.id, request, appUrl)) : first;
+  const first = await scheduleOnce(person.id, kind, request, push);
+  return first === "raced" ? fromRace(await scheduleOnce(person.id, kind, request, push)) : first;
 }
 
 function fromRace(result: Result<{ alertId: string }> | "raced"): Result<{ alertId: string }> {
@@ -182,15 +227,16 @@ function fromRace(result: Result<{ alertId: string }> | "raced"): Result<{ alert
 
 async function scheduleOnce(
   personId: string,
-  request: BreakEndRequest,
-  appUrl: string,
+  kind: AlertKind,
+  request: AlertRequest,
+  push: DeclarativePush,
 ): Promise<Result<{ alertId: string }> | "raced"> {
   const db = asService();
   const { data: read, error } = await db
     .from("alerts")
     .select("id, session_id, target_at, run_id, created_at, status")
     .eq("user_id", personId)
-    .eq("kind", "breakEnd")
+    .eq("kind", kind)
     .or(request.alertId ? `status.eq.scheduled,id.eq.${request.alertId}` : "status.eq.scheduled");
   if (error) return failed(error, "Couldn't read the scheduled Alerts");
   // This Alert's row is no longer scheduled: cancelled by the device before
@@ -200,7 +246,7 @@ async function scheduleOnce(
   // under a new one. So a late request can't bring back a cancelled Alert.
   if (read.some(({ id, status }) => id === request.alertId && status !== "scheduled")) return { failure: "spent" };
   const pending = read.filter(({ status }) => status === "scheduled");
-  // The same Break: already scheduled once its run is recorded. One still
+  // The same Alert (its Session and time): already scheduled once its run is recorded. One still
   // starting is waited for rather than replaced, so one Break starts one run.
   const same = pending.find(
     (alert) => alert.session_id === request.sessionId && Date.parse(alert.target_at) === Date.parse(request.at),
@@ -212,7 +258,7 @@ async function scheduleOnce(
   // nothing pending, so the device has nothing left to cancel.
   // Only those read above: an Alert inserted since by another request makes
   // this one's insert fail, and it looks again.
-  const replaced = await cancelAlerts(db, personId, pending.map(({ id }) => id));
+  const replaced = await cancelAlerts(db, personId, kind, pending.map(({ id }) => id));
   if (replaced) return failed(replaced, "Couldn't cancel the earlier Alert");
 
   // Each request can start a run, and runs count against the month's
@@ -236,7 +282,7 @@ async function scheduleOnce(
     .insert({
       ...(request.alertId && { id: request.alertId }),
       user_id: personId,
-      kind: "breakEnd",
+      kind,
       session_id: request.sessionId,
       target_at: request.at,
     })
@@ -250,8 +296,8 @@ async function scheduleOnce(
 
   let runId: string;
   try {
-    const run = await start(breakEndAlert, [
-      { alertId: alert.id, personId, at: request.at, push: breakEndPush(request.endsAt, appUrl), subscriptions },
+    const run = await start(kind === "checkIn" ? checkInAlert : breakEndAlert, [
+      { alertId: alert.id, personId, at: request.at, push, subscriptions },
     ]);
     runId = run.runId;
   } catch (reason) {
@@ -304,78 +350,154 @@ async function started(db: Db, personId: string, alertId: string, until: number)
 }
 
 export interface CancelRequest {
+  /** Which of the Session's Alerts: the Break-end Alert unless named. */
+  kind: AlertKind;
   sessionId: string;
   /** The device's id for the Alert it asked for, when it has one. */
   alertId?: string;
 }
 
 export function parseCancel(body: unknown): CancelRequest | null {
-  const { sessionId, alertId } = (body ?? {}) as { sessionId?: unknown; alertId?: unknown };
+  const { kind = "breakEnd", sessionId, alertId } = (body ?? {}) as { kind?: unknown; sessionId?: unknown; alertId?: unknown };
+  if (!KINDS.includes(kind as AlertKind)) return null;
   if (typeof sessionId !== "string" || !UUID.test(sessionId)) return null;
-  if (alertId === undefined) return { sessionId: sessionId.toLowerCase() };
+  const request = { kind: kind as AlertKind, sessionId: sessionId.toLowerCase() };
+  if (alertId === undefined) return request;
   if (typeof alertId !== "string" || !UUID.test(alertId)) return null;
-  return { sessionId: sessionId.toLowerCase(), alertId: alertId.toLowerCase() };
+  return { ...request, alertId: alertId.toLowerCase() };
 }
 
 /**
- * Cancels the Session's pending Break-end Alert: its Break ended early, or it
- * was deleted or edited. When the device's Alert isn't on the server yet
- * (its schedule request may still be on the way), its id is recorded as
- * cancelled, so that request can't schedule it after this answers.
+ * Cancels the Session's pending Alert of this kind: its Break ended early, its
+ * Focus ended or was answered, or the Session was deleted or edited. One
+ * without an id (a device that never had one) stops the Session's.
+ *
+ * A cancel naming an Alert stops it and whatever of the Session's it was to
+ * replace: the Session's Alerts saved no later than it. So a cancel that
+ * arrives late can't stop the Alert that replaced the one it names, and one
+ * asked again after a cancel that failed partway finishes it.
+ *
+ * An Alert the server never had first gets its id recorded as cancelled, so
+ * its schedule, if still on the way, can't schedule it after this answers.
+ * The Alert it was to replace is then still pending (its schedule never got
+ * here), or the server holds it under another id (the same Alert, asked for
+ * twice): both were saved before the record, so both go. An Alert saved
+ * after the record is one the device asked for once this id was spent, so
+ * even a cancel that stalls here can't stop it.
  */
-export async function cancelBreakEnd(
+export async function cancelAlert(
   token: string,
-  { sessionId, alertId }: CancelRequest,
+  { kind, sessionId, alertId }: CancelRequest,
 ): Promise<Result<{ ok: true }>> {
   const person = await personOf(token);
   if ("failure" in person) return person;
   const db = asService();
-  const { data: scheduled, error: unread } = await db
+  if (!alertId) {
+    const error = await cancelThrough(db, person.id, kind, sessionId);
+    return error ? failed(error, "Couldn't cancel the Alert") : { ok: true };
+  }
+
+  const found = await savedAs(db, person.id, kind, alertId);
+  if ("error" in found) return failed(found.error, "Couldn't read the Alert");
+  const saved = found.saved ?? (await recordCancel(db, person.id, kind, sessionId, alertId));
+  if ("failure" in saved || "ok" in saved) return saved;
+  const error = await cancelThrough(db, person.id, kind, sessionId, { alertId, ...saved });
+  return error ? failed(error, "Couldn't cancel the Alert") : { ok: true };
+}
+
+/** How the server saved an Alert's id: when, and for which Session. */
+interface Saved {
+  at: string;
+  sessionId: string;
+}
+
+/**
+ * Records the id of an Alert the server never had as cancelled: how the
+ * record was saved, or, when the id was saved meanwhile, how that was; or
+ * the answer to give now.
+ */
+async function recordCancel(
+  db: Db,
+  personId: string,
+  kind: AlertKind,
+  sessionId: string,
+  alertId: string,
+): Promise<Saved | Result<{ ok: true }>> {
+  // The record counts against the hourly limit like any Alert row, so a
+  // script can't fill the table with them.
+  const { count, error: uncounted } = await recentAlerts(db, personId);
+  if (uncounted) return failed(uncounted, "Couldn't count the recent Alerts");
+  if ((count ?? 0) < SCHEDULES_PER_HOUR) {
+    const { data: record, error: unmarked } = await db
+      .from("alerts")
+      .insert({
+        id: alertId,
+        user_id: personId,
+        kind,
+        session_id: sessionId,
+        // A record, not an Alert: it is never sent.
+        target_at: new Date().toISOString(),
+        status: "cancelled",
+      })
+      .select("created_at")
+      .single();
+    if (!unmarked) return { at: record.created_at, sessionId };
+    if (unmarked.code !== "23505") return failed(unmarked, "Couldn't record the cancel");
+  }
+  // Saved meanwhile (its schedule got here, or another cancel recorded it),
+  // or past the limit, where no record can be saved.
+  const meanwhile = await savedAs(db, personId, kind, alertId);
+  if ("error" in meanwhile) return failed(meanwhile.error, "Couldn't read the Alert");
+  if (meanwhile.saved) return meanwhile.saved;
+  // Past the limit, the cancel isn't done: it is refused, and the device keeps
+  // asking until it can be. Otherwise the id is another person's or kind's:
+  // nothing of this person's is under it.
+  return (count ?? 0) >= SCHEDULES_PER_HOUR ? { failure: "limited" } : { ok: true };
+}
+
+/** How the person's Alert of this kind under this id was saved, if it was. */
+async function savedAs(
+  db: Db,
+  personId: string,
+  kind: AlertKind,
+  alertId: string,
+): Promise<{ saved: Saved | null } | { error: { code?: string; message?: string } }> {
+  const { data, error } = await db
+    .from("alerts")
+    .select("created_at, session_id")
+    .eq("id", alertId)
+    .eq("user_id", personId)
+    .eq("kind", kind)
+    .maybeSingle();
+  if (error) return { error };
+  return { saved: data && { at: data.created_at, sessionId: data.session_id } };
+}
+
+/**
+ * Cancels the Session's scheduled Alerts of this kind: all of them, or, given
+ * the named Alert, it and those saved no later than it. Named under another
+ * Session, only it goes.
+ */
+async function cancelThrough(
+  db: Db,
+  personId: string,
+  kind: AlertKind,
+  sessionId: string,
+  named?: { alertId: string } & Saved,
+) {
+  if (named && named.sessionId !== sessionId) return cancelAlerts(db, personId, kind, [named.alertId]);
+  let pending = db
     .from("alerts")
     .select("id")
-    .eq("user_id", person.id)
-    .eq("kind", "breakEnd")
+    .eq("user_id", personId)
+    .eq("kind", kind)
     .eq("status", "scheduled")
     .eq("session_id", sessionId);
-  if (unread) return failed(unread, "Couldn't read the scheduled Alerts");
-  const error = await cancelAlerts(db, person.id, scheduled.map(({ id }) => id));
-  if (error) return failed(error, "Couldn't cancel the Alert");
-  if (!alertId || scheduled.some(({ id }) => id === alertId)) return { ok: true };
-
-  // The marker counts against the hourly limit like any Alert row, so a script
-  // can't fill the table with them.
-  const { count, error: uncounted } = await recentAlerts(db, person.id);
-  if (uncounted) return failed(uncounted, "Couldn't count the recent Alerts");
-  if ((count ?? 0) >= SCHEDULES_PER_HOUR) {
-    // No marker past the limit. A row under this id already spends it (one
-    // saved since the read is cancelled here); without one, the cancel isn't
-    // done, so it is refused and the device keeps asking until it can be.
-    const { data: saved, error: unread } = await db
-      .from("alerts")
-      .select("id")
-      .eq("id", alertId)
-      .eq("user_id", person.id)
-      .maybeSingle();
-    if (unread) return failed(unread, "Couldn't read the Alert");
-    if (!saved) return { failure: "limited" };
-    const late = await cancelAlerts(db, person.id, [alertId]);
-    return late ? failed(late, "Couldn't cancel the Alert") : { ok: true };
-  }
-  const { error: unmarked } = await db.from("alerts").insert({
-    id: alertId,
-    user_id: person.id,
-    kind: "breakEnd",
-    session_id: sessionId,
-    // A marker, not an Alert: it is never sent.
-    target_at: new Date().toISOString(),
-    status: "cancelled",
-  });
-  // Its schedule got here first after all (or the id is taken): cancel it, if it is this person's.
-  if (unmarked?.code === "23505") {
-    const late = await cancelAlerts(db, person.id, [alertId]);
-    return late ? failed(late, "Couldn't cancel the Alert") : { ok: true };
-  }
-  return unmarked ? failed(unmarked, "Couldn't record the cancel") : { ok: true };
+  if (named) pending = pending.lte("created_at", named.at);
+  const { data: scheduled, error } = await pending;
+  if (error) return error;
+  const ids = scheduled.map(({ id }) => id);
+  return cancelAlerts(db, personId, kind, named ? [...new Set([...ids, named.alertId])] : ids);
 }
 
 /** The person's Alert rows created in the last hour. */

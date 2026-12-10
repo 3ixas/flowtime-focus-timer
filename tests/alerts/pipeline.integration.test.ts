@@ -9,12 +9,14 @@ import { getWorld } from "workflow/runtime";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { alertChange, wantedAlert } from "@/lib/alerts/plan";
 import type { Session } from "@/lib/session/engine";
-import { breakEndPush } from "@/lib/alerts/push";
+import { breakEndPush, checkInPush } from "@/lib/alerts/push";
 import {
-  cancelBreakEnd,
+  cancelAlert,
+  type CancelRequest,
   parseSubscription,
   registerSubscription,
   scheduleBreakEnd,
+  scheduleCheckIn,
   SCHEDULES_PER_HOUR,
 } from "@/server/alerts/schedule";
 import { currentRecipients, deliver } from "@/server/alerts/deliver";
@@ -23,6 +25,10 @@ import { MOST_SUBSCRIPTIONS } from "@/server/alerts/push-endpoint";
 import { anonymousPerson, asAdmin, localSupabase } from "./local-supabase";
 
 const APP = "https://flowtime.test/";
+
+/** The Break-end Alert's cancel, as the device asks for it. */
+const cancelBreakEnd = (token: string, request: Omit<CancelRequest, "kind">) =>
+  cancelAlert(token, { kind: "breakEnd", ...request });
 const MIN = 60_000;
 
 let push: Awaited<ReturnType<typeof startFakePush>>;
@@ -649,5 +655,201 @@ describe("Break-end Alert pipeline", () => {
       "step_completed",
       "run_completed",
     ]);
+  });
+});
+
+describe("Check-in Alert pipeline", () => {
+  /** A Focus started now, with its Check-in at the mark (2 h unless given). */
+  async function scheduleCheckInFor(token: string, sessionId: string = randomUUID(), mark = 120) {
+    const at = new Date(Date.now() + mark * MIN).toISOString();
+    const result = await scheduleCheckIn(token, { sessionId, at, mark, since: "09:14" }, APP);
+    if (!("alertId" in result)) throw new Error(`Not scheduled: ${result.failure}`);
+    return { sessionId, at, alertId: result.alertId };
+  }
+  const cancelCheckIn = (token: string, request: Omit<CancelRequest, "kind">) =>
+    cancelAlert(token, { kind: "checkIn", ...request });
+
+  it("starting a Focus schedules its Check-in: it sleeps until the mark, then sends \"Still focusing?\" to every subscription", async () => {
+    const person = await personWith("ok", "ok");
+    const { alertId, at } = await scheduleCheckInFor(person.token);
+    expect((await alertRow(alertId)).kind).toBe("checkIn");
+
+    const { run, sleepId } = await sleepingRun(alertId);
+    const world = await getWorld();
+    const { data: waits } = await world.events.listByCorrelationId({ runId: run.runId, correlationId: sleepId });
+    const created = waits.find((event) => event.eventType === "wait_created") as { eventData?: { resumeAt?: unknown } };
+    expect(new Date(created.eventData!.resumeAt as string).toISOString()).toBe(at);
+
+    await run.wakeUp({ correlationIds: [sleepId] });
+    expect(await run.returnValue).toBe("sent");
+    for (const subscription of person.subscriptions) {
+      const [request] = sentTo(subscription.endpoint);
+      expect(request.headers.ttl).toBe("1800");
+      expect(request.headers.urgency).toBe("high");
+      expect(request.message).toEqual(checkInPush(120, "09:14", APP));
+      expect(request.message).toMatchObject({ notification: { title: "Still focusing?", body: "2 h since 09:14", navigate: APP } });
+    }
+    expect((await alertRow(alertId)).status).toBe("sent");
+  });
+
+  it("ending the Focus cancels the Check-in: its run stops and nothing is sent", async () => {
+    const person = await personWith("ok");
+    const { alertId, sessionId } = await scheduleCheckInFor(person.token);
+    const { run } = await sleepingRun(alertId);
+
+    expect(await cancelCheckIn(person.token, { sessionId, alertId })).toEqual({ ok: true });
+
+    expect(await run.status).toBe("cancelled");
+    expect((await alertRow(alertId)).status).toBe("cancelled");
+    expect(sentTo(person.subscriptions[0].endpoint)).toHaveLength(0);
+  });
+
+  it("a cancelled Check-in sends nothing even if its run wakes", async () => {
+    const person = await personWith("ok");
+    const { alertId } = await scheduleCheckInFor(person.token);
+    await sleepingRun(alertId);
+    const { error } = await asAdmin().from("alerts").update({ status: "cancelled" }).eq("id", alertId);
+    expect(error).toBeNull();
+
+    const { outcome } = await breakEnds(alertId);
+
+    expect(outcome).toBe("cancelled");
+    expect(sentTo(person.subscriptions[0].endpoint)).toHaveLength(0);
+  });
+
+  it("a new mark replaces the pending Check-in: one per person", async () => {
+    const person = await personWith("ok");
+    const first = await scheduleCheckInFor(person.token);
+    const { run: firstRun } = await sleepingRun(first.alertId);
+    const moved = await scheduleCheckInFor(person.token, first.sessionId, 180);
+
+    expect(await firstRun.status).toBe("cancelled");
+    const { data } = await asAdmin().from("alerts").select("id").eq("user_id", person.id).eq("status", "scheduled");
+    expect(data).toEqual([{ id: moved.alertId }]);
+    // It names the new mark.
+    expect((await breakEnds(moved.alertId)).outcome).toBe("sent");
+    expect(sentTo(person.subscriptions[0].endpoint).map(({ message }) => message)).toEqual([checkInPush(180, "09:14", APP)]);
+  });
+
+  it("a Check-in and a Break-end Alert are kept apart: scheduling or cancelling one leaves the other", async () => {
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const checkIn = await scheduleCheckInFor(person.token, sessionId);
+    const breakEnd = await schedule(person.token, sessionId);
+    const { run: checkInRun } = await sleepingRun(checkIn.alertId);
+
+    expect((await alertRow(checkIn.alertId)).status).toBe("scheduled");
+    expect(await cancelBreakEnd(person.token, { sessionId, alertId: breakEnd.alertId })).toEqual({ ok: true });
+    expect((await alertRow(checkIn.alertId)).status).toBe("scheduled");
+    expect((await alertRow(breakEnd.alertId)).status).toBe("cancelled");
+
+    expect(await cancelCheckIn(person.token, { sessionId })).toEqual({ ok: true });
+    expect(await checkInRun.status).toBe("cancelled");
+    expect((await alertRow(checkIn.alertId)).status).toBe("cancelled");
+  });
+
+  it("a cancel of one kind leaves the other, even when it names that one's id", async () => {
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const checkIn = await scheduleCheckInFor(person.token, sessionId);
+    const breakEnd = await schedule(person.token, sessionId);
+
+    // Each names the other kind's Alert, under another Session: only its own kind's rows can go.
+    expect(await cancelCheckIn(person.token, { sessionId: randomUUID(), alertId: breakEnd.alertId })).toEqual({ ok: true });
+    expect(await cancelBreakEnd(person.token, { sessionId: randomUUID(), alertId: checkIn.alertId })).toEqual({ ok: true });
+
+    expect((await alertRow(breakEnd.alertId)).status).toBe("scheduled");
+    expect((await alertRow(checkIn.alertId)).status).toBe("scheduled");
+  });
+
+  it("a late cancel naming the earlier Check-in leaves the one that replaced it; one without an id stops the Session's", async () => {
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const earlier = randomUUID();
+    const asked = (alertId: string, mark: number) =>
+      scheduleCheckIn(person.token, { alertId, sessionId, at: new Date(Date.now() + mark * MIN).toISOString(), mark, since: "09:14" }, APP);
+    expect(await asked(earlier, 120)).toEqual({ alertId: earlier });
+    const later = randomUUID();
+    expect(await asked(later, 180)).toEqual({ alertId: later });
+
+    expect(await cancelCheckIn(person.token, { sessionId, alertId: earlier })).toEqual({ ok: true });
+    expect((await alertRow(later)).status).toBe("scheduled");
+
+    expect(await cancelCheckIn(person.token, { sessionId })).toEqual({ ok: true });
+    expect((await alertRow(later)).status).toBe("cancelled");
+  });
+
+  it("a cancel naming a Check-in whose schedule never got here stops the one it was to replace", async () => {
+    // The mark changed, and the request for the new time was lost on the way; then the Focus ended.
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const earlier = await scheduleCheckInFor(person.token, sessionId);
+    const lost = randomUUID();
+
+    expect(await cancelCheckIn(person.token, { sessionId, alertId: lost })).toEqual({ ok: true });
+    expect((await alertRow(earlier.alertId)).status).toBe("cancelled");
+    expect((await alertRow(lost)).status).toBe("cancelled");
+
+    // Asked again (its answer was lost), the cancel can't stop the Check-in asked for since.
+    const since = await scheduleCheckInFor(person.token, sessionId, 180);
+    expect(await cancelCheckIn(person.token, { sessionId, alertId: lost })).toEqual({ ok: true });
+    expect((await alertRow(since.alertId)).status).toBe("scheduled");
+  });
+
+  it("a cancel asked again after one that failed partway stops the Check-in it was to replace", async () => {
+    // The first recorded the lost Check-in's id as cancelled, then failed before stopping the earlier one.
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const earlier = await scheduleCheckInFor(person.token, sessionId);
+    const lost = randomUUID();
+    const { error } = await asAdmin()
+      .from("alerts")
+      .insert({ id: lost, user_id: person.id, kind: "checkIn", session_id: sessionId, target_at: new Date().toISOString(), status: "cancelled" });
+    if (error) throw error;
+
+    expect(await cancelCheckIn(person.token, { sessionId, alertId: lost })).toEqual({ ok: true });
+    expect((await alertRow(earlier.alertId)).status).toBe("cancelled");
+  });
+
+  it("a cancel naming one Session's Check-in under another Session stops only the one it names", async () => {
+    const person = await personWith("ok");
+    const other = await scheduleCheckInFor(person.token, randomUUID());
+    const named = randomUUID();
+    const sessionId = randomUUID();
+    expect(await cancelCheckIn(person.token, { sessionId, alertId: named })).toEqual({ ok: true });
+
+    expect(await cancelCheckIn(person.token, { sessionId: other.sessionId, alertId: named })).toEqual({ ok: true });
+    expect((await alertRow(other.alertId)).status).toBe("scheduled");
+  });
+
+  it("a cancel naming the device's id stops the same Check-in the server holds under another", async () => {
+    // Asked for twice under two ids, the server keeps the first; the answer naming it was lost.
+    const person = await personWith("ok");
+    const held = await scheduleCheckInFor(person.token, randomUUID());
+    const { sessionId, at } = held;
+    const asked = randomUUID();
+    expect(await scheduleCheckIn(person.token, { alertId: asked, sessionId, at, mark: 120, since: "09:14" }, APP)).toEqual({
+      alertId: held.alertId,
+    });
+
+    expect(await cancelCheckIn(person.token, { sessionId, alertId: asked })).toEqual({ ok: true });
+    expect((await alertRow(held.alertId)).status).toBe("cancelled");
+  });
+
+  it("a cancel that gets there before its schedule stops it", async () => {
+    const person = await personWith("ok");
+    const sessionId = randomUUID();
+    const alertId = randomUUID();
+    expect(await cancelCheckIn(person.token, { sessionId, alertId })).toEqual({ ok: true });
+    expect((await alertRow(alertId)).kind).toBe("checkIn");
+
+    const late = await scheduleCheckIn(
+      person.token,
+      { alertId, sessionId, at: new Date(Date.now() + 120 * MIN).toISOString(), mark: 120, since: "09:14" },
+      APP,
+    );
+    expect(late).toEqual({ failure: "spent" });
+    const { data } = await asAdmin().from("alerts").select("id").eq("user_id", person.id).eq("status", "scheduled");
+    expect(data).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-// The Break-end Alert as it goes to the push service: a Declarative Web Push
+// The two Alerts as they go to the push service: a Declarative Web Push
 // message (WebKit, iOS 18.4+ Home Screen apps and the Mac Dock app), which the
 // browser shows without running any script. `mutable` lets the service
 // worker's push handler show it instead, the fallback for browsers without
@@ -26,6 +26,22 @@ export function breakEndPush(endedAt: string, appUrl: string): DeclarativePush {
   return {
     web_push: 8030,
     notification: { title: "Break’s over", body: `Ended at ${endedAt}`, navigate: appUrl, silent: false },
+    mutable: true,
+  };
+}
+
+/** The Check-in marks as the Alert names them: "2 h since 09:14". */
+export const CHECK_IN_MARKS: Readonly<Record<number, string>> = { 60: "1 h", 90: "1 h 30", 120: "2 h", 180: "3 h" };
+
+/**
+ * "Still focusing?" / "2 h since 09:14", opening the app, which lands on the
+ * Check-in (or the Correction, once its 30 minutes have passed). `since` is
+ * the Focus start as the app shows it; `mark` one of CHECK_IN_MARKS.
+ */
+export function checkInPush(mark: number, since: string, appUrl: string): DeclarativePush {
+  return {
+    web_push: 8030,
+    notification: { title: "Still focusing?", body: `${CHECK_IN_MARKS[mark]} since ${since}`, navigate: appUrl, silent: false },
     mutable: true,
   };
 }

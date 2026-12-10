@@ -22,7 +22,7 @@ import type { AlertsDevice } from "@/lib/alerts/device";
 
 const DB_NAME = "flowtime";
 const DB_VERSION = 3;
-const SETTINGS_KEY = "settings";
+export const SETTINGS_KEY = "settings";
 
 export interface FlowtimeDB extends DBSchema {
   sessions: { key: string; value: Session };

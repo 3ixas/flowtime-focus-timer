@@ -33,6 +33,8 @@ export function Timer() {
   // The first-run Alerts offer is due, or not yet known (null): the
   // login-item step waits for it.
   const [offering, setOffering] = useState<boolean | null>(null);
+  // Alerts are on for this device: the running Focus's line no longer warns.
+  const [alertsOn, setAlertsOn] = useState(false);
   useEffect(() => {
     let retry: ReturnType<typeof setTimeout> | undefined;
     const load = () =>
@@ -168,6 +170,7 @@ export function Timer() {
         {ready && (
           <Stage
             state={shown}
+            alertsOn={alertsOn}
             intention={intention}
             onIntention={setIntention}
             onStart={pressPrimary}
@@ -262,6 +265,7 @@ export function Timer() {
           checkInMinutes={controller.getSettings().checkInMinutes}
           onOffer={setOffering}
           onClose={() => controller.holdTaps()}
+          onAlertsOn={setAlertsOn}
         />
       )}
       {loginItem && ready && state.kind === "start" && offering === false && !sheetOpen && !historyOpen && !shortcutsOpen && sheets && (
@@ -371,6 +375,7 @@ function LiveNumber({ text }: { text: string }) {
 
 interface StageProps {
   state: TimerState;
+  alertsOn: boolean;
   intention: string;
   onIntention: (text: string) => void;
   onStart: () => void;
@@ -380,7 +385,7 @@ interface StageProps {
   onUndo: () => void;
 }
 
-function Stage({ state, intention, onIntention, onStart, onBreakLength, onEditIntention, onNote, onUndo }: StageProps) {
+function Stage({ state, alertsOn, intention, onIntention, onStart, onBreakLength, onEditIntention, onNote, onUndo }: StageProps) {
   switch (state.kind) {
     case "start":
       return (
@@ -424,9 +429,11 @@ function Stage({ state, intention, onIntention, onStart, onBreakLength, onEditIn
             onSave={onEditIntention}
           />
           <LiveNumber text={timerText(state.elapsedMs)} />
-          {/* Until Alerts exist, no Check-in reaches this device but the one on screen. */}
+          {/* Without Alerts, no Check-in reaches this device but the one on screen. */}
           <p className="text-[17px] text-muted">
-            No alert on this device · Check-in at {clockTime(state.checkInAt)}
+            {alertsOn
+              ? `Since ${clockTime(state.focusStart)}`
+              : `No alert on this device · Check-in at ${clockTime(state.checkInAt)}`}
           </p>
         </div>
       );

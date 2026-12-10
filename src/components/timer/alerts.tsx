@@ -1,9 +1,9 @@
 // Alerts on the timer (DESIGN.md, First-run alerts): the installed app's
 // first open offers them before the first Focus, and while they are on, the
-// server's pending Break-end Alert follows the running Break. Loaded with the
-// timer's sheets.
+// server's pending Break-end Alert and Check-in follow the running Session.
+// Loaded with the timer's sheets.
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { createBreakAlerts, offerAlerts, skipAlerts, turnOnAlerts } from "@/lib/alerts/client";
+import { createAlerts, offerAlerts, skipAlerts, turnOnAlerts } from "@/lib/alerts/client";
 import { type DeviceStore, readDevice } from "@/lib/alerts/device";
 import type { CheckInMinutes, Session } from "@/lib/session/engine";
 import type { LocalStore } from "@/lib/store/local-store";
@@ -24,27 +24,32 @@ interface AlertsProps {
   onOffer: (open: boolean | null) => void;
   /** The offer closed: the button under it ignores taps for a moment. */
   onClose: () => void;
+  /** Whether Alerts are on for this device, as last read: false until then. */
+  onAlertsOn: (on: boolean) => void;
 }
 
-export function Alerts({ store, sessions, flushed, onStart, checkInMinutes, onOffer, onClose }: AlertsProps) {
+export function Alerts({ store, sessions, flushed, onStart, checkInMinutes, onOffer, onClose, onAlertsOn }: AlertsProps) {
   // Each read and write opens the store afresh: iOS closes a suspended app's database.
   const open = useMemo<DeviceStore | null>(() => (store.database ? () => store.database!() : null), [store]);
   // null until this device's answer has been read.
   const [offer, setOffer] = useState<boolean | null>(null);
-  const [breakAlerts, setBreakAlerts] = useState<ReturnType<typeof createBreakAlerts> | null>(null);
+  const [alerts, setAlerts] = useState<ReturnType<typeof createAlerts> | null>(null);
+  const reportOn = useEffectEvent(onAlertsOn);
 
   useEffect(() => {
     let live = true;
-    let made: ReturnType<typeof createBreakAlerts> | null = null;
+    let made: ReturnType<typeof createAlerts> | null = null;
     void (async () => {
       try {
         if (!open) return setOffer(false);
         // Before the read: Alerts already on keep following the Sessions even
         // when this device's setting can't be read.
-        made = createBreakAlerts(open, flushed);
-        setBreakAlerts(made);
+        made = createAlerts(open, flushed);
+        setAlerts(made);
         const device = await readDevice(open);
-        if (live) setOffer(offerAlerts(device));
+        if (!live) return;
+        setOffer(offerAlerts(device));
+        reportOn(device.on);
       } catch (error) {
         console.error("Couldn't read the Alerts setting", error);
         if (live) setOffer(false);
@@ -56,10 +61,23 @@ export function Alerts({ store, sessions, flushed, onStart, checkInMinutes, onOf
     };
   }, [open, flushed]);
 
-  // The Sessions are only the cue: the Alerts go by what is stored.
+  // The Sessions and the mark are only the cue: the Alerts go by what is
+  // stored. Each look also tells the timer whether Alerts are on, which
+  // another window may have changed.
   useEffect(() => {
-    void breakAlerts?.sync();
-  }, [breakAlerts, sessions]);
+    if (!alerts || !open) return;
+    let live = true;
+    void alerts
+      .sync()
+      .then(() => readDevice(open))
+      .then(({ on }) => {
+        if (live) reportOn(on);
+      })
+      .catch((error: unknown) => console.error("Couldn't read the Alerts setting", error));
+    return () => {
+      live = false;
+    };
+  }, [alerts, open, sessions, checkInMinutes]);
 
   // Reported whatever the screen: while the offer waits for the start screen,
   // the login-item step waits behind it.
@@ -72,10 +90,11 @@ export function Alerts({ store, sessions, flushed, onStart, checkInMinutes, onOf
     <FirstRunAlerts
       open={open}
       checkInMinutes={checkInMinutes}
-      onDone={() => {
+      onDone={(on) => {
         setOffer(false);
         onClose();
-        void breakAlerts?.sync();
+        onAlertsOn(on);
+        void alerts?.sync();
       }}
     />
   );
@@ -91,7 +110,8 @@ function FirstRunAlerts({
 }: {
   open: DeviceStore;
   checkInMinutes: CheckInMinutes;
-  onDone: () => void;
+  /** Answered: whether Alerts are now on. */
+  onDone: (on: boolean) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   // Where Turnstile shows a challenge, if Cloudflare asks for a tap: inside the
@@ -114,12 +134,12 @@ function FirstRunAlerts({
     setBusy(false);
     // Denied: the browser won't ask again; the start screen carries on without Alerts.
     if (result === "failed") setFailed(true);
-    else onDone();
+    else onDone(result === "on");
   };
   const notNow = async () => {
     if (busy) return;
     await skipAlerts(open).catch((error: unknown) => console.error("Couldn't save the choice", error));
-    onDone();
+    onDone(false);
   };
 
   return (

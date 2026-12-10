@@ -406,6 +406,11 @@ export function focusTodayMs(sessions: readonly Session[], now: number): number 
   return total;
 }
 
+/** When a Focus's Check-in asks: its start plus the mark. The sheet and the Alert both go by it. */
+export function checkInTime(focusStart: number, checkInMinutes: number): number {
+  return focusStart + checkInMinutes * MINUTE;
+}
+
 function checkInOf(session: Session, checkInAt: number, now: number, floor: CheckInFloor): CheckIn {
   if (session.checkInAnsweredAt !== null) return "answered";
   if (floor === "forgotten" || now >= checkInAt + CHECK_IN_WINDOW_MS) return "forgotten";
@@ -427,7 +432,7 @@ export function deriveState(
   const focusStart = ms(session.focusStart);
   const focusMs = focusLengthMs(session);
   if (focusMs === null) {
-    const checkInAt = focusStart + settings.checkInMinutes * MINUTE;
+    const checkInAt = checkInTime(focusStart, settings.checkInMinutes);
     return {
       kind: "focus",
       session,
