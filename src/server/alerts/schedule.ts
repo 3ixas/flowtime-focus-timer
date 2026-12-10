@@ -17,8 +17,12 @@ export type Failure =
   /** A test Alert past the day's allowance. */
   | "limitedToday"
   | "unavailable"
-  | "spent";
-export type Result<T> = T | { failure: Failure };
+  | "spent"
+  /** Past the month's ceiling: other people's Alerts wait for `until`. */
+  | "paused";
+/** Refused; `until`, a date ("2027-01-01"), with `paused`. */
+export type Refusal = { failure: Failure; until?: string };
+export type Result<T> = T | Refusal;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A clock time as the app shows it: "14:32", or "2:32 PM" in a 12-hour locale. */
@@ -38,14 +42,52 @@ const STARTING_POLL_MS = 250;
 /**
  * Alerts a person can schedule in an hour, of every kind (they share the
  * month's Workflow events): far more than anyone takes, the alert bar's 20
- * trials included, while a script can't spend the month in minutes.
+ * trials included, while a script can't spend the month in minutes. Cancel
+ * records have an hourly limit of their own, the same. Held by
+ * `claim_alert` in the database (#48), which this mirrors.
  */
 export const SCHEDULES_PER_HOUR = 40;
+/**
+ * The month's Alerts, everyone's, past which other people's Alerts pause
+ * until the next month (UTC) and the owner's go on: 5,000 Alerts of 7
+ * Workflow events each (measured in #38) is 70% of the Hobby allowance of
+ * 50,000. Held by `claim_alert`, which this mirrors.
+ */
+export const MONTHLY_CEILING = 5000;
 
 /** The token was checked already: anything Supabase refuses after that is ours to fix. */
 export function failed(error: { code?: string; message?: string }, what: string): { failure: Failure } {
   console.error(what, error);
   return { failure: "unavailable" };
+}
+
+/**
+ * Saves the person's Alert row, counted against their hourly limit and, for
+ * an Alert (not a cancel record), the month's ceiling, in one step: requests
+ * at once can't each pass the count. `taken` when the id is, or the person
+ * has one of the kind scheduled already.
+ */
+export async function claimAlert(
+  db: Db,
+  personId: string,
+  kind: AlertKind | "test",
+  sessionId: string,
+  at: string,
+  { alertId, record = false }: { alertId?: string; record?: boolean } = {},
+): Promise<Result<{ id: string; created_at: string }> | "taken"> {
+  const { data, error } = await db.rpc("claim_alert", {
+    person: personId,
+    alert_kind: kind,
+    session: sessionId,
+    target: at,
+    ...(alertId && { alert_id: alertId }),
+    is_record: record,
+  });
+  if (error?.code === "23505") return "taken";
+  if (error) return failed(error, `Couldn't save the ${record ? "cancel record" : "Alert"} (${kind})`);
+  const claim = data as { id: string; created_at: string } | { refused: "limited" } | { refused: "paused"; until: string };
+  if (!("refused" in claim)) return claim;
+  return claim.refused === "paused" ? { failure: "paused", until: claim.until } : { failure: "limited" };
 }
 
 export interface SubscriptionRequest {
@@ -295,12 +337,6 @@ async function scheduleOnce(
   const replaced = await cancelAlerts(db, personId, kind, pending.map(({ id }) => id));
   if (replaced) return failed(replaced, "Couldn't cancel the earlier Alert");
 
-  // Each request can start a run, and runs count against the month's
-  // Workflow events: a person schedules at most SCHEDULES_PER_HOUR.
-  const { count, error: uncounted } = await recentAlerts(db, personId);
-  if (uncounted) return failed(uncounted, "Couldn't count the recent Alerts");
-  if ((count ?? 0) >= SCHEDULES_PER_HOUR) return { failure: "limited" };
-
   const { data: subscriptions, error: unread } = await db
     .from("push_subscriptions")
     .select("id, endpoint, p256dh, auth")
@@ -311,22 +347,15 @@ async function scheduleOnce(
   if (unread) return failed(unread, "Couldn't read the subscriptions");
   if (!subscriptions.length) return { failure: "noSubscription" };
 
-  const { data: alert, error: unsaved } = await db
-    .from("alerts")
-    .insert({
-      ...(request.alertId && { id: request.alertId }),
-      user_id: personId,
-      kind,
-      session_id: request.sessionId,
-      target_at: request.at,
-    })
-    .select("id")
-    .single();
+  // Each request can start a run, and runs count against the month's
+  // Workflow events: a person schedules at most SCHEDULES_PER_HOUR, and
+  // past the month's ceiling only the owner's Alerts are scheduled.
+  const alert = await claimAlert(db, personId, kind, request.sessionId, request.at, { alertId: request.alertId });
   // Another request scheduled one between the cancel and this insert, or
   // its id was taken meanwhile (spent by a cancel, or the same Alert asked
   // for twice at once): looking again tells which.
-  if (unsaved?.code === "23505") return "raced";
-  if (unsaved) return failed(unsaved, "Couldn't schedule the Alert");
+  if (alert === "taken") return "raced";
+  if ("failure" in alert) return alert;
 
   let runId: string;
   try {
@@ -457,27 +486,18 @@ async function recordCancel(
   sessionId: string,
   alertId: string,
 ): Promise<Saved | Result<{ ok: true }>> {
-  // The record counts against the hourly limit like any Alert row, so a
-  // script can't fill the table with them.
-  const { count, error: uncounted } = await recentAlerts(db, personId);
-  if (uncounted) return failed(uncounted, "Couldn't count the recent Alerts");
-  if ((count ?? 0) < SCHEDULES_PER_HOUR) {
-    const { data: record, error: unmarked } = await db
-      .from("alerts")
-      .insert({
-        id: alertId,
-        user_id: personId,
-        kind,
-        session_id: sessionId,
-        // A record, not an Alert: it is never sent.
-        target_at: new Date().toISOString(),
-        status: "cancelled",
-      })
-      .select("created_at")
-      .single();
-    if (!unmarked) return { at: record.created_at, sessionId };
-    if (unmarked.code !== "23505") return failed(unmarked, "Couldn't record the cancel");
+  // Records have an hourly limit of their own, so a script can't fill the
+  // table with them, and they never take a schedule's place (#48). A record
+  // starts no run, so it doesn't count toward the month's ceiling.
+  // A record, not an Alert: it is never sent.
+  const claim = await claimAlert(db, personId, kind, sessionId, new Date().toISOString(), { alertId, record: true });
+  if (claim !== "taken") {
+    if ("id" in claim) return { at: claim.created_at, sessionId };
+    // A record starts no run, so it is never paused: only `unavailable` is left.
+    if (claim.failure !== "limited") return claim;
   }
+  // Taken (saved meanwhile) or limited (past the records' hour): look again.
+  const limited = claim !== "taken";
   // Saved meanwhile (its schedule got here, or another cancel recorded it),
   // or past the limit, where no record can be saved.
   const meanwhile = await savedAs(db, personId, kind, alertId);
@@ -486,7 +506,7 @@ async function recordCancel(
   // Past the limit, the cancel isn't done: it is refused, and the device keeps
   // asking until it can be. Otherwise the id is another person's or kind's:
   // nothing of this person's is under it.
-  return (count ?? 0) >= SCHEDULES_PER_HOUR ? { failure: "limited" } : { ok: true };
+  return limited ? { failure: "limited" } : { ok: true };
 }
 
 /** How the person's Alert of this kind under this id was saved, if it was. */
@@ -532,13 +552,4 @@ async function cancelThrough(
   if (error) return error;
   const ids = scheduled.map(({ id }) => id);
   return cancelAlerts(db, personId, kind, named ? [...new Set([...ids, named.alertId])] : ids);
-}
-
-/** The person's Alert rows created in the last hour. */
-export function recentAlerts(db: Db, personId: string, now = Date.now()) {
-  return db
-    .from("alerts")
-    .select("id", { count: "exact", head: true })
-    .eq("user_id", personId)
-    .gte("created_at", new Date(now - HOUR_MS).toISOString());
 }

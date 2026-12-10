@@ -50,6 +50,12 @@ export interface AlertsDevice {
   missed: MissedAlert | null;
   /** The "Allow Flowtime in your Focus modes" step was shown. */
   focusStep: boolean;
+  /**
+   * The month's Alerts reached the ceiling (#48): other people's Alerts are
+   * paused until this date, "2027-01-01" (the month's start, UTC). Set by a
+   * refused schedule; cleared by one that lands.
+   */
+  paused: string | null;
 }
 
 export const NO_ALERTS: AlertsDevice = {
@@ -64,6 +70,7 @@ export const NO_ALERTS: AlertsDevice = {
   sendsSeen: null,
   missed: null,
   focusStep: false,
+  paused: null,
 };
 
 /** What signing out leaves of this device's Alerts, and an account deleted or ended elsewhere: device-only mode. */
@@ -77,6 +84,7 @@ export const SIGNED_OUT: Partial<AlertsDevice> = {
   checkIn: null,
   sendsSeen: null,
   missed: null,
+  paused: null,
 };
 
 /** Alerts changed for this device in this window (Settings, the launch check): read them again. */

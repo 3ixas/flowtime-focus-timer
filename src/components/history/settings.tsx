@@ -1,7 +1,7 @@
 // Settings, behind the gear in History's header (DESIGN.md, Settings). Every
 // option is here, so none crowds the timer.
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { alertsSupported, installedApp, sendTestAlert, type TestResult, TURN_ON_FAILED, turnOffAlerts, turnOnAlerts } from "@/lib/alerts/client";
+import { alertsSupported, installedApp, pausedLine, sendTestAlert, type TestResult, TURN_ON_FAILED, turnOffAlerts, turnOnAlerts } from "@/lib/alerts/client";
 import { ALERTS_CHANGED, type AlertsDevice, type DeviceStore, readDevice } from "@/lib/alerts/device";
 import { accountOf, accountsConfigured } from "@/lib/account/client";
 import {
@@ -218,13 +218,15 @@ function Switch({
   );
 }
 
-const TESTED: Record<TestResult, string> = {
+const TESTED: Record<Exclude<TestResult, object>, string> = {
   sent: "A test alert arrives in about 10 seconds.",
   minute: "One test alert a minute. Try again shortly.",
   day: "That’s 10 test alerts in 24 hours. Try again later.",
   broken: "Alerts stopped working. Turn them off and on again.",
   failed: "Couldn’t send a test alert. Try again.",
 };
+
+const tested = (result: TestResult) => (typeof result === "object" ? `${pausedLine(result.paused)}.` : TESTED[result]);
 
 /** Each read and write opens the store afresh: iOS closes a suspended app's database. */
 export function useDeviceStore(controller: TimerController): DeviceStore | null {
@@ -306,7 +308,7 @@ function AlertsGroup({ open, device }: { open: DeviceStore | null; device: Alert
         className={`settings-row ${row}`}
         disabled={!usable || !on}
         aria-disabled={busy || undefined}
-        onClick={() => void run(async (open) => TESTED[await sendTestAlert(open)])}
+        onClick={() => void run(async (open) => tested(await sendTestAlert(open)))}
       >
         <span className="text-base">Send test alert</span>
       </button>

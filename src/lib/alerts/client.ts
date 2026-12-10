@@ -401,15 +401,52 @@ export async function checkAlerts(open: DeviceStore): Promise<void> {
   if (changed) alertsChanged();
 }
 
-export type TestResult = "sent" | "minute" | "day" | "broken" | "failed";
+export type TestResult = "sent" | "minute" | "day" | "broken" | "failed" | { paused: string };
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** When a date the server names ("2027-01-01", UTC) begins, ms. */
+const dayStart = (day: string) => Date.parse(`${day}T00:00:00Z`);
+
+/** Whether this device was told Alerts are paused, and that date hasn't come yet. */
+export const alertsPaused = (device: AlertsDevice, now = Date.now()) => !!device.paused && now < dayStart(device.paused);
+
+/** "Alerts are paused until 1 January" (the day as the server names it, not shifted to this time zone). */
+export const pausedLine = (until: string) =>
+  `Alerts are paused until ${new Date(dayStart(until)).toLocaleDateString(undefined, { day: "numeric", month: "long", timeZone: "UTC" })}`;
+
+/** A schedule landed: Alerts aren't paused (any more). */
+async function unpause(open: DeviceStore) {
+  let was = false;
+  await updateDevice(open, ({ paused }) => {
+    was = !!paused;
+    return was ? { paused: null } : {};
+  });
+  if (was) alertsChanged();
+}
+
+/**
+ * A 429's reason. Refused past the month's ceiling, the date Alerts come
+ * back (`paused`) is stored on the device so the start screen says it.
+ */
+async function refusal(open: DeviceStore, response: Response): Promise<{ error?: unknown; paused?: string }> {
+  const { error, until } = (await response.json().catch(() => ({}))) as { error?: unknown; until?: unknown };
+  if (error !== "paused" || typeof until !== "string" || !DAY.test(until)) return { error };
+  await updateDevice(open, () => ({ paused: until }));
+  alertsChanged();
+  return { error, paused: until };
+}
 
 /** Settings → Send test alert: a real Alert about 10 seconds later. */
 export async function sendTestAlert(open: DeviceStore): Promise<TestResult> {
   try {
     const response = await exclusive(() => request(open, "/api/alerts/test", {}));
-    if (response.ok) return "sent";
+    if (response.ok) {
+      await unpause(open);
+      return "sent";
+    }
     if (response.status === 429) {
-      const { error } = (await response.json().catch(() => ({}))) as { error?: unknown };
+      const { error, paused } = await refusal(open, response);
+      if (paused) return { paused };
       return error === "limitedToday" ? "day" : "minute";
     }
     if (response.status === 409) {
@@ -567,11 +604,14 @@ export function createAlerts(open: DeviceStore, flushed: () => Promise<void>, no
     // Refused, the server has none of this kind pending: it drops the earlier one first.
     // 409: no subscription left on the server. Alerts stopped working: the
     // start screen says so, and one tap turns them back on.
-    // 429: this person scheduled too many Alerts this hour. Trying again
-    // every few seconds won't change that; the next Session change will.
+    // 429: this person scheduled too many Alerts this hour, or the month's
+    // Alerts reached the ceiling (paused: the start screen says until when).
+    // Trying again every few seconds won't change that; the next Session
+    // change will.
     if (response.status === 409 || response.status === 429) {
       await setPending(field, asked, null);
       if (response.status === 409) await markBroken(open);
+      else await refusal(open, response);
       return false;
     }
     // 410: the server has this id as cancelled (by the device, or because its
@@ -588,6 +628,7 @@ export function createAlerts(open: DeviceStore, flushed: () => Promise<void>, no
     const { alertId } = (await response.json().catch(() => ({}))) as { alertId?: unknown };
     const held = typeof alertId === "string" && UUID.test(alertId) ? alertId.toLowerCase() : id;
     await setPending(field, asked, { id: held, sessionId, at });
+    await unpause(open);
     return true;
   }
 

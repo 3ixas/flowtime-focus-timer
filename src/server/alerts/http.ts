@@ -1,6 +1,6 @@
 // The Alert route handlers' shared edges: the person's access token in, a
 // status code and JSON out. Nothing here is cached.
-import type { Failure } from "./schedule";
+import type { Failure, Refusal } from "./schedule";
 
 const STATUS: Record<Failure, number> = {
   unauthorized: 401,
@@ -8,6 +8,8 @@ const STATUS: Record<Failure, number> = {
   noSubscription: 409,
   limited: 429,
   limitedToday: 429,
+  // Past the month's ceiling: `until` says when Alerts come back.
+  paused: 429,
   unavailable: 503,
   // The Alert's id is spent: ask again under a new one.
   spent: 410,
@@ -28,8 +30,11 @@ export async function jsonBody(request: Request): Promise<unknown> {
   }
 }
 
-export function reply<T extends object>(result: T | { failure: Failure }): Response {
-  if ("failure" in result) return Response.json({ error: result.failure }, { status: STATUS[result.failure] });
+export function reply<T extends object>(result: T | Refusal): Response {
+  if ("failure" in result) {
+    const { failure, until } = result;
+    return Response.json({ error: failure, ...(until && { until }) }, { status: STATUS[failure] });
+  }
   return Response.json(result);
 }
 
@@ -40,7 +45,7 @@ export function reply<T extends object>(result: T | { failure: Failure }): Respo
 export async function handle<B, T extends object>(
   request: Request,
   parse: (body: unknown) => B | null,
-  run: (token: string, body: B) => Promise<T | { failure: Failure }>,
+  run: (token: string, body: B) => Promise<T | Refusal>,
 ): Promise<Response> {
   const token = accessToken(request);
   if (!token) return reply({ failure: "unauthorized" });

@@ -147,6 +147,8 @@ async function server(
     signup = 200,
     scheduleAnswer = true,
     scheduleStatus = 200,
+    /** The body a refused Break-end schedule answers with. */
+    scheduleJson = {} as object,
     failedSchedules = Infinity,
     failedCancels = 0,
     heldId = undefined as string | undefined,
@@ -183,7 +185,7 @@ async function server(
     if (path.endsWith("break-end") && !scheduleAnswer) return route.abort("failed");
     // The first `failedSchedules` answer `scheduleStatus`; the rest work.
     if (path.endsWith("break-end") && scheduleStatus !== 200 && schedules++ < failedSchedules) {
-      return route.fulfill({ status: scheduleStatus, json: {} });
+      return route.fulfill({ status: scheduleStatus, json: scheduleJson });
     }
     // The first Check-in schedule is answered, with this status, only once `firstCheckIn` settles.
     if (path.endsWith("check-in") && firstCheckIn && checkIns++ === 0) {
@@ -950,6 +952,44 @@ test("a failed send found in the Mac glance waits for a larger window", async ({
   await expect.poll(async () => (await storedDevice(page))?.missed).toBeNull();
 });
 
+/** The day the server names, as the browser's locale writes it: "1 January" or "January 1". */
+const PAUSED = /^Alerts are paused until (1 January|January 1)$/;
+const PAUSED_SENTENCE = /^Alerts are paused until (1 January|January 1)\.$/;
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`past the month's ceiling, Break ended says until when Alerts are paused; a schedule that lands clears it, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    const seen = await alertsOnBefore(page, () =>
+      server(page, { scheduleStatus: 429, scheduleJson: { error: "paused", until: "2027-01-01" }, failedSchedules: 1 }),
+    );
+    await tap(page, "Start Focus");
+    await page.clock.runFor(50 * MINUTE);
+    await tap(page, "Take a break");
+    await tap(page, "Start break");
+    await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
+    await alertWorkDone(page);
+    await page.clock.runFor(UNHELD);
+    await expect(page.locator(".timer-main").getByText(/^No alert on this device · Break ends /)).toBeVisible();
+    // Break ended says until when, with nothing to tap.
+    await page.clock.runFor(11 * MINUTE);
+    await expect(primary(page)).toHaveText("Start Focus");
+    await expect(notice(page, PAUSED)).toBeVisible();
+    await expect(notice(page, PAUSED).getByRole("button")).toHaveCount(0);
+    await expectNoAxeViolations(page, `Break ended, Alerts paused, ${scheme}`);
+
+    // The next Break's Alert is scheduled: they aren't paused any more.
+    await tap(page, "Start Focus");
+    await page.clock.runFor(50 * MINUTE);
+    await tap(page, "Take a break");
+    await tap(page, "Start break");
+    await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(2);
+    await expect.poll(async () => ((await storedDevice(page)) as { paused?: unknown } | undefined)?.paused).toBeNull();
+    await page.clock.runFor(11 * MINUTE);
+    await expect(primary(page)).toHaveText("Start Focus");
+    await expect(notice(page, PAUSED)).toHaveCount(0);
+  });
+}
+
 test("a schedule refused for want of a subscription says Alerts stopped working", async ({ page }) => {
   const seen = await alertsOnBefore(page, () => server(page, { scheduleStatus: 409 }));
   await tap(page, "Start Focus");
@@ -1067,6 +1107,10 @@ for (const scheme of ["light", "dark"] as const) {
     testAnswer = { status: 429, json: { error: "limitedToday" } };
     await test.click();
     await expect(page.getByText("That’s 10 test alerts in 24 hours. Try again later.")).toBeVisible();
+    // Past the month's ceiling (#48).
+    testAnswer = { status: 429, json: { error: "paused", until: "2027-01-01" } };
+    await test.click();
+    await expect(page.getByText(PAUSED_SENTENCE)).toBeVisible();
 
     await alerts.click();
     await expect(alerts).not.toBeChecked();
