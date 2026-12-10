@@ -1,7 +1,7 @@
 "use client";
 
-import { notFound } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { NotFoundView } from "@/components/not-found-view";
 import { accountToken } from "@/lib/account/client";
 import {
   type AlertKind,
@@ -117,7 +117,9 @@ export function AlertLogPage() {
     fetchLog(days);
   };
 
-  if (log === "notFound") notFound();
+  // Rendered here rather than by `notFound()`: importing next/navigation would
+  // regroup the framework's chunks and add to the timer route's JavaScript.
+  if (log === "notFound") return <NotFoundView />;
   // Nothing until the server has said whose page it is.
   if (log === null) return null;
 

@@ -114,6 +114,14 @@ for (const scheme of ["light", "dark"] as const) {
       await expectNoAxeViolations(page, "not found");
     });
 
+    test(`an address Flowtime doesn't have looks the same, ${scheme}`, async ({ page }) => {
+      const response = await page.goto("/nowhere");
+      expect(response?.status()).toBe(404);
+      await expect(notFoundText(page)).toBeVisible();
+      await expect(page).toHaveTitle("Flowtime");
+      await expectNoAxeViolations(page, "unknown address");
+    });
+
     test(`an account that isn't the owner's sees not found, ${scheme}`, async ({ page }) => {
       await page.goto("/alerts");
       await expect(notFoundText(page)).toBeVisible();
