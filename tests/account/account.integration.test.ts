@@ -43,6 +43,12 @@ async function userByEmail(email: string) {
   return data.users.find((user) => user.email === email) ?? null;
 }
 
+/** The address an identity has asked to change its email to, if any. */
+async function pendingEmailChange(id: string) {
+  const { data } = await asAdmin().auth.admin.getUserById(id);
+  return data.user?.new_email ?? "";
+}
+
 describe("the email code", () => {
   it("creates the owner's account: a 6-digit code by email, then a permanent identity", () => {
     expect(account.user.email).toBe(OWNER);
@@ -97,7 +103,80 @@ describe("the sign-up limit", () => {
     const { data } = await asAdmin().auth.admin.getUserById(visitor.id);
     expect(data.user?.email ?? "").toBe("");
     expect(data.user?.is_anonymous).toBe(true);
+    expect(await pendingEmailChange(visitor.id)).toBe("");
+    // Refused before Supabase Auth emails the address, however often it's asked.
+    expect(response.status).toBe(429);
+    for (let i = 0; i < 3; i++) expect((await auth("user", { email: stranger }, visitor.token, "PUT")).status).toBe(429);
+    // Nor with a password alongside, which would clear the hold first.
+    const withPassword = await auth("user", { email: stranger, password: "a long enough password" }, visitor.token, "PUT");
+    expect(await withPassword.text()).toContain("Flowtime signs in with email codes.");
+    // Nor after a phone, which would make it no longer anonymous: refused too.
+    const phone = await auth("user", { phone: "+447700900123" }, visitor.token, "PUT");
+    expect(phone.ok).toBe(false);
+    expect((await auth("user", { email: stranger }, visitor.token, "PUT")).status).toBe(429);
     expect(await mailTo(stranger, since)).toEqual([]);
+    const { data: after } = await asAdmin().auth.admin.getUserById(visitor.id);
+    expect(after.user?.phone ?? "").toBe("");
+    expect(after.user?.is_anonymous).toBe(true);
+  });
+
+  it("drops a password set ahead of the owner's first code: it never signs in", async () => {
+    const owner = `owner-${randomUUID().slice(0, 8)}@example.test`;
+    const password = "someone else's password";
+    await setOwner(owner);
+    try {
+      // Someone signs up with the owner's address before the owner does: no session.
+      const early = await auth("signup", { email: owner, password });
+      expect(early.ok).toBe(true);
+      expect(((await early.json()) as { access_token?: string }).access_token).toBeUndefined();
+      const made = await userByEmail(owner);
+      expect(made?.email_confirmed_at ?? null).toBeNull();
+      expect((await auth("token?grant_type=password", { email: owner, password })).ok).toBe(false);
+      // The owner's code confirms the address; the password is gone. (The
+      // second email to the address waits out Supabase Auth's spacing.)
+      await new Promise((resolve) => setTimeout(resolve, 2100));
+      const signedIn = await signIn(owner);
+      expect(signedIn.id).toBe(made!.id);
+      expect((await auth("token?grant_type=password", { email: owner, password })).ok).toBe(false);
+    } finally {
+      await setOwner(OWNER);
+    }
+  });
+
+  it("refuses a password set on the account later", async () => {
+    const response = await auth("user", { password: "a long enough password" }, account.token, "PUT");
+    expect(response.ok).toBe(false);
+    expect(await response.text()).toContain("Flowtime signs in with email codes.");
+    const login = await auth("token?grant_type=password", { email: OWNER, password: "a long enough password" });
+    expect(login.ok).toBe(false);
+  });
+
+  it("refuses an anonymous identity taking even the owner's address: only an email code makes the account", async () => {
+    const owner = `owner-${randomUUID().slice(0, 8)}@example.test`;
+    await setOwner(owner);
+    try {
+      const visitor = await anonymousPerson();
+      const since = Date.now();
+      const response = await auth("user", { email: owner }, visitor.token, "PUT");
+      expect(response.status).toBe(429);
+      const { data } = await asAdmin().auth.admin.getUserById(visitor.id);
+      expect(data.user?.email ?? "").toBe("");
+      expect(data.user?.is_anonymous).toBe(true);
+      expect(await pendingEmailChange(visitor.id)).toBe("");
+      expect(await mailTo(owner, since)).toEqual([]);
+    } finally {
+      await setOwner(OWNER);
+    }
+  });
+
+  it("refuses the account changing to an address that may not hold one", async () => {
+    const stranger = `someone-${randomUUID().slice(0, 8)}@example.test`;
+    const response = await auth("user", { email: stranger }, account.token, "PUT");
+    expect(response.ok).toBe(false);
+    expect(await response.text()).toContain("Flowtime isn’t open for new accounts yet.");
+    const { data } = await asAdmin().auth.admin.getUserById(account.id);
+    expect(data.user?.email).toBe(OWNER);
+    expect(data.user?.new_email ?? "").toBe("");
   });
 
   it("still lets anyone have an anonymous identity, for Alerts", async () => {
