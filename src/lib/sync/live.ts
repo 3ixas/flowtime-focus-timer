@@ -23,6 +23,8 @@ export interface LiveOptions {
   token: () => Promise<string | null>;
   /** Something may have changed on the account: pull. */
   onChange: () => void;
+  /** The account was deleted (#46): sign out. */
+  onDeleted: () => void;
 }
 
 export interface Live {
@@ -33,7 +35,7 @@ export interface Live {
 }
 
 /** Watches the account's records. */
-export function watchAccount({ url, key, account, token, onChange }: LiveOptions): Live {
+export function watchAccount({ url, key, account, token, onChange, onDeleted }: LiveOptions): Live {
   let client: RealtimeClient | null = null;
   let stopped = false;
   void import("@supabase/realtime-js")
@@ -52,6 +54,7 @@ export function watchAccount({ url, key, account, token, onChange }: LiveOptions
       live
         .channel(`records:${account}`, { config: { private: true } })
         .on("broadcast", { event: "changed" }, () => onChange())
+        .on("broadcast", { event: "deleted" }, () => onDeleted())
         .subscribe((status, error) => {
           if (status === "SUBSCRIBED") onChange();
           else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") console.error("Live view interrupted", status, error);

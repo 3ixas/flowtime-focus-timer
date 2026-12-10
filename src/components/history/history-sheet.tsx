@@ -157,6 +157,8 @@ export default function HistorySheet({
           {shown.name === "account" && (
             <AccountView
               controller={controller}
+              sessions={sessions}
+              tags={tags.tags}
               onPrivacy={() => setView({ name: "privacy", from: "account" })}
               done={(notice) => {
                 setAccountNotice(notice ?? null);

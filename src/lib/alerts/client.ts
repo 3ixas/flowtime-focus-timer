@@ -7,7 +7,16 @@ import { fromBase64Url } from "@/lib/base64url";
 import { DEFAULT_SETTINGS, type Session, type Settings } from "@/lib/session/engine";
 import { clockTime } from "@/lib/session/format";
 import { SETTINGS_KEY } from "@/lib/store/local-store";
-import { alertsChanged, type AlertsDevice, type DeviceStore, type Identity, type MissedAlert, readDevice, updateDevice } from "./device";
+import {
+  alertsChanged,
+  type AlertsDevice,
+  type DeviceStore,
+  type Identity,
+  type MissedAlert,
+  readDevice,
+  SIGNED_OUT,
+  updateDevice,
+} from "./device";
 
 export type { MissedAlert } from "./device";
 import { type AlertChange, alertChange, checkInChange, type PendingAlert } from "./plan";
@@ -164,10 +173,10 @@ async function createIdentity(host?: HTMLElement): Promise<Identity> {
 }
 
 /**
- * A fresh identity for this device, or null when the stored one is gone (the
- * server deletes identities unused for 30 days, and an account's session ends
- * when it signs out): the caller starts a new one. A gone account leaves the
- * device signed out, holding the anonymous identity that replaces it.
+ * A fresh identity for this device, or null when the stored one is gone
+ * (deleted, its session ended by signing out, or its refresh token spent by a
+ * refresh whose answer was lost): the caller starts a new one. Nothing
+ * deletes an identity no device can reach any more.
  */
 async function refreshed(identity: Identity): Promise<Identity | null> {
   const response = await auth("token?grant_type=refresh_token", { refresh_token: identity.refreshToken });
@@ -176,9 +185,43 @@ async function refreshed(identity: Identity): Promise<Identity | null> {
   return identityFrom(await response.json());
 }
 
-/** The identity with an access token good for a while yet, or null when it is gone. */
-export async function usableIdentity(identity: Identity): Promise<Identity | null> {
-  return identity.expiresAt - REFRESH_EARLY_MS > Date.now() ? identity : refreshed(identity);
+/**
+ * The identity with an access token good for a while yet, or null when it is
+ * gone. An access token outlives the identity it names: `check` asks Supabase
+ * Auth whether the identity (and its session) are still there, as a refresh
+ * does, without spending the refresh token.
+ */
+export async function usableIdentity(identity: Identity, { check = false } = {}): Promise<Identity | null> {
+  if (identity.expiresAt - REFRESH_EARLY_MS <= Date.now()) return refreshed(identity);
+  if (!check) return identity;
+  const response = await auth("user", null, identity.accessToken);
+  if (response.ok) return identity;
+  const { error_code } = (await response.json().catch(() => ({}))) as { error_code?: unknown };
+  // Deleted (on another device), or its session ended.
+  if (response.status === 403 && (error_code === "user_not_found" || error_code === "session_not_found")) return null;
+  // Any other refusal (a token Supabase no longer takes): a refresh decides.
+  if (response.status === 401 || response.status === 403) return refreshed(identity);
+  throw new Error(`Couldn't check the identity: ${response.status}`);
+}
+
+/**
+ * Deletes the device's identity and everything the server holds for it
+ * (#46), including when it was already deleted. Call under `exclusive`. A
+ * refreshed token is kept first: a refresh spends the old one. `lost` when
+ * the identity's session is gone, so nothing can ask for the deletion.
+ */
+export async function deleteIdentity(open: DeviceStore, identity: Identity): Promise<"deleted" | "lost"> {
+  let usable = await usableIdentity(identity);
+  for (let tries = 0; usable; tries++) {
+    if (usable !== identity) await updateDevice(open, () => ({ identity: usable }));
+    const response = await fetch("/api/account", { method: "DELETE", headers: { Authorization: `Bearer ${usable.accessToken}` } });
+    if (response.ok) return "deleted";
+    // Refused: a token still in date whose session has ended. A refresh decides, once.
+    if (response.status !== 401 || tries > 0) throw new Error(`Couldn't delete the identity: ${response.status}`);
+    identity = usable;
+    usable = await refreshed(usable);
+  }
+  return "lost";
 }
 
 // --- Requests ---------------------------------------------------------------
@@ -204,13 +247,19 @@ export async function register(identity: Identity, subscription: PushSubscriptio
 
 /**
  * A usable access token: the stored one, refreshed near expiry, or a new
- * identity (with this device's subscription registered again) when the old
- * one is gone.
+ * anonymous identity (with this device's subscription registered again) when
+ * the old one is gone. A gone account (deleted, or its session ended) signs
+ * the device out instead, as a sign-out leaves it: Alerts off.
  */
 async function accessToken(open: DeviceStore, force = false): Promise<string> {
   const { identity } = await readDevice(open);
   let next: Identity | null = identity;
   if (identity && (force || identity.expiresAt - REFRESH_EARLY_MS <= Date.now())) next = await refreshed(identity);
+  if (!next && identity?.email) {
+    await updateDevice(open, () => SIGNED_OUT);
+    alertsChanged();
+    throw new Error("The account is gone: signed out");
+  }
   if (!next) {
     const subscription = await currentSubscription();
     if (!subscription) throw new Error("No push subscription");
@@ -453,6 +502,12 @@ export function createAlerts(open: DeviceStore, flushed: () => Promise<void>, no
       database.get("settings", SETTINGS_KEY),
       database.get("sync", "state"),
     ]);
+    // Off without an account: the anonymous identity is deleted, and its
+    // subscription and pending Alerts with it (#46).
+    if (!device.on && device.identity && !device.identity.email) {
+      await forgetVisitor(device.identity);
+      return true;
+    }
     // Off, nothing is wanted: what is still pending is cancelled.
     if (!device.on && !device.pending && !device.checkIn) return false;
     // A Session the server refused (another of the account's runs) wants no
@@ -534,6 +589,16 @@ export function createAlerts(open: DeviceStore, flushed: () => Promise<void>, no
     const held = typeof alertId === "string" && UUID.test(alertId) ? alertId.toLowerCase() : id;
     await setPending(field, asked, { id: held, sessionId, at });
     return true;
+  }
+
+  /**
+   * Deletes the anonymous identity and forgets it here (under the lock, so it
+   * hasn't changed meanwhile). One whose session is already gone can't be
+   * asked about: it is forgotten all the same.
+   */
+  async function forgetVisitor(visitor: Identity) {
+    await deleteIdentity(open, visitor);
+    await updateDevice(open, () => ({ identity: null, endpoint: null, pending: null, checkIn: null }));
   }
 
   /** Records what was asked for, unless another window recorded something else meanwhile. */

@@ -12,12 +12,14 @@ import {
   type DeviceStore,
   type Identity,
   readDevice,
+  SIGNED_OUT,
   updateDevice,
 } from "@/lib/alerts/device";
 import {
   auth,
   type AuthResponse,
   currentSubscription,
+  deleteIdentity,
   exclusive,
   identityFrom,
   post,
@@ -375,22 +377,42 @@ export async function signOut(open: DeviceStore, { anyway = false } = {}): Promi
         })
       : null;
     if (account) await signOutOnServer(account.accessToken, device);
-    await updateDevice(open, () => ({
-      identity: null,
-      on: false,
-      broken: false,
-      turnedOff: false,
-      endpoint: null,
-      pending: null,
-      checkIn: null,
-      sendsSeen: null,
-      missed: null,
-    }));
+    await updateDevice(open, () => SIGNED_OUT);
   });
   // After the identity: a sync starting now finds the device signed out.
   await signedOut(open);
   alertsChanged();
   return "signedOut";
+}
+
+export type DeleteResult = "deleted" | "signedOut" | "failed";
+
+/**
+ * Deletes the account and everything the server holds for it (#46): its
+ * History, settings, passkeys, push subscriptions and pending Alerts. Every
+ * device signs out, this one at once, as a sign-out leaves it: a Session
+ * still open, and changes the account never took, stay. Nothing is sent
+ * first. `failed`, with nothing changed, when the server can't be reached;
+ * `signedOut` when the device's session had already ended, so nothing could
+ * ask for the deletion: the device signs out, as sync would.
+ */
+export async function deleteAccount(open: DeviceStore): Promise<DeleteResult> {
+  let result: DeleteResult;
+  try {
+    result = await exclusive(async () => {
+      const { identity } = await readDevice(open);
+      if (!identity?.email) throw new Error("Not signed in");
+      const outcome = await deleteIdentity(open, identity);
+      await updateDevice(open, () => SIGNED_OUT);
+      return outcome === "deleted" ? "deleted" : "signedOut";
+    });
+  } catch (error) {
+    console.error("Couldn't delete the account", error);
+    return "failed";
+  }
+  await signedOut(open);
+  alertsChanged();
+  return result;
 }
 
 /** Each step on its own, so one that fails doesn't keep the others from going. The session ends last. */

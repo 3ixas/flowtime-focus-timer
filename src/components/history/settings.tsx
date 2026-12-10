@@ -120,7 +120,7 @@ export function Settings({
       </div>
 
       <div className={group}>
-        <button type="button" className={row} onClick={() => exportCsv(sessions, tags, controller.time())}>
+        <button type="button" className={row} onClick={() => void exportCsv(sessions, tags, controller.time())}>
           <span className="text-base">Export CSV</span>
         </button>
         <button type="button" className={row} onClick={onPrivacy}>
@@ -132,16 +132,19 @@ export function Settings({
   );
 }
 
-/** Every Session as a CSV file: shared on an iPhone (Save to Files), downloaded on a Mac. */
-async function exportCsv(sessions: readonly Session[], tags: readonly Tag[], now: number) {
+/**
+ * Every Session as a CSV file: shared on an iPhone (Save to Files), downloaded
+ * on a Mac. False when the person closed the share sheet without saving it.
+ */
+export async function exportCsv(sessions: readonly Session[], tags: readonly Tag[], now: number): Promise<boolean> {
   const file = new File([sessionsCsv(sessions, now, tagNamer(tags))], csvFileName(now), { type: "text/csv" });
   // An installed iPhone app can't save a download; the share sheet can.
   if (!isMac() && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
-      return;
+      return true;
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (error instanceof DOMException && error.name === "AbortError") return false;
     }
   }
   const url = URL.createObjectURL(file);
@@ -150,6 +153,7 @@ async function exportCsv(sessions: readonly Session[], tags: readonly Tag[], now
   link.download = file.name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
 }
 
 function Choices({ legend, value, children }: { legend: string; value?: string; children: ReactNode }) {

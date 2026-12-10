@@ -1,6 +1,7 @@
 // The account behind Settings' Account row (#42, #43; DESIGN.md, Account):
 // sign in with a passkey or a 6-digit email code, add a passkey, or, signed
-// in, sign out. Signing in adds this device's History to the account (#44).
+// in, sign out or delete the account (#46). Signing in adds this device's
+// History to the account (#44).
 // And the privacy note, linked from here and from Settings.
 import { useCallback, useEffect, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 import {
@@ -10,6 +11,8 @@ import {
   addPasskey,
   CEREMONY_EARLY_MS,
   type Ceremony,
+  deleteAccount,
+  type DeleteResult,
   fresh,
   joinHistory,
   looksLikeEmail,
@@ -29,7 +32,9 @@ import {
 } from "@/lib/account/client";
 import type { DeviceStore } from "@/lib/alerts/device";
 import type { TimerController } from "@/components/timer/timer-controller";
-import { useDevice, useDeviceStore } from "./settings";
+import type { Session } from "@/lib/session/engine";
+import type { Tag } from "@/lib/session/tags";
+import { exportCsv, useDevice, useDeviceStore } from "./settings";
 
 const primaryButton =
   "flex h-14 w-full items-center justify-center rounded-button bg-ink text-[17px] font-semibold text-on-ink";
@@ -38,6 +43,9 @@ const secondaryButton = "settings-choice flex h-14 w-full items-center justify-c
 const field = "timer-field h-12 w-full rounded-[14px] bg-surface px-4 text-base placeholder:text-muted";
 const quiet = "flex h-11 items-center text-base font-medium text-muted";
 const card = "settings-group rounded-2xl bg-surface px-4";
+/** The pair of buttons in a card's question: the answer it leads to, then the way back. */
+const filled = "flex h-11 flex-1 items-center justify-center rounded-xl bg-ink text-[15px] font-semibold text-on-ink";
+const outlined = "settings-choice flex h-11 flex-1 items-center justify-center rounded-xl text-[15px] font-medium";
 const row = "flex min-h-14 w-full items-center justify-between gap-4 py-2.5 text-left";
 
 const SENT: Record<Exclude<SendResult, "sent">, string> = {
@@ -154,17 +162,28 @@ function useCeremony<Options>(prepare: (() => Promise<Ceremony<Options>>) | null
 export const addedText = (count: number) =>
   `Added ${count} ${count === 1 ? "Session" : "Sessions"} from this device.`;
 
+/** What Settings says once the account is deleted. */
+export const DELETED = "Account deleted.";
+/** What Settings says when the device's session had ended, so it couldn't ask for the deletion. */
+export const SIGNED_OUT_INSTEAD = "Signed out. Sign in again to delete the account.";
+
 /**
- * Settings → Account. Signing in or out returns to Settings, whose Account
- * row shows the result; signing in that added this device's Sessions to the
- * account says so there (`done`'s notice).
+ * Settings → Account. Signing in or out, or deleting the account, returns to
+ * Settings, whose Account row shows the result; signing in that added this
+ * device's Sessions to the account, or deleting it, says so there (`done`'s
+ * notice).
  */
 export function AccountView({
   controller,
+  sessions,
+  tags,
   onPrivacy,
   done: returned,
 }: {
   controller: TimerController;
+  /** For the export offered before deleting the account. */
+  sessions: readonly Session[];
+  tags: readonly Tag[];
   onPrivacy: () => void;
   done: (notice?: string) => void;
 }) {
@@ -215,7 +234,10 @@ export function AccountView({
       open={open}
       onAddPasskey={() => setAdding("asked")}
       onSignOut={(anyway) => signOut(open, { anyway })}
+      onExport={() => exportCsv(sessions, tags, controller.time())}
+      onDelete={() => deleteAccount(open)}
       done={done}
+      deleted={returned}
     />
   ) : (
     <SignIn
@@ -395,13 +417,21 @@ function SignedIn({
   open,
   onAddPasskey,
   onSignOut,
+  onExport,
+  onDelete,
   done,
+  deleted,
 }: {
   email: string;
   open: DeviceStore;
   onAddPasskey: () => void;
   onSignOut: (anyway: boolean) => ReturnType<typeof signOut>;
+  /** False when the export wasn't saved. */
+  onExport: () => Promise<boolean>;
+  onDelete: () => Promise<DeleteResult>;
   done: () => void;
+  /** Returns to Settings, saying what happened. */
+  deleted: (notice: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   // The account's passkeys: no row while loading; when they can't be
@@ -419,6 +449,42 @@ function SignedIn({
   // Changes the server hasn't taken: asked about before signing out.
   const [unsent, setUnsent] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // Deleting the account: the export offered first, then the confirmation.
+  const [deleting, setDeleting] = useState<"export" | "confirm" | null>(null);
+  // Each question replaces the row or answer that led to it: focus moves to
+  // its first step (Export CSV), then its safe answer (Cancel).
+  // Cancelled, focus returns to the row that asked.
+  const answer = useRef<HTMLButtonElement>(null);
+  const deleteRow = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (deleting) answer.current?.focus();
+    else if (asked.current) deleteRow.current?.focus();
+    asked.current = deleting !== null;
+  }, [deleting]);
+
+  const step = async (work: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await work();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const exported = () =>
+    step(async () => {
+      if (await onExport()) setDeleting("confirm");
+    });
+  const remove = () =>
+    step(async () => {
+      const result = await onDelete();
+      if (result === "deleted") return deleted(DELETED);
+      // The session had already ended: signed out, as any device would be.
+      if (result === "signedOut") return deleted(SIGNED_OUT_INSTEAD);
+      setProblem("Couldn’t delete the account. Try again.");
+    });
 
   const leave = async (anyway: boolean) => {
     if (busy) return;
@@ -461,7 +527,46 @@ function SignedIn({
           ))}
       </div>
       <div className={`${card} mt-4`}>
-        {unsent === null ? (
+        {deleting === "export" ? (
+          <div role="alertdialog" aria-labelledby="delete-export" className="py-3">
+            <p id="delete-export" className="text-base">
+              Deleting the account removes your History from the server and signs out every device. Export it first?
+            </p>
+            <div className="mt-3 flex gap-2">
+              <button ref={answer} type="button" className={filled} aria-disabled={busy || undefined} onClick={() => void exported()}>
+                Export CSV
+              </button>
+              <button type="button" className={outlined} aria-disabled={busy || undefined} onClick={() => !busy && setDeleting("confirm")}>
+                Continue
+              </button>
+            </div>
+          </div>
+        ) : deleting === "confirm" ? (
+          <div role="alertdialog" aria-labelledby="delete-confirm" className="py-3">
+            <p id="delete-confirm" className="text-base">
+              Delete the account? This can’t be undone.
+            </p>
+            <div className="mt-3 flex gap-2">
+              <button type="button" className={filled} aria-disabled={busy || undefined} onClick={() => void remove()}>
+                Delete account
+              </button>
+              {/* Held while the deletion is asked for: its answer decides what shows. */}
+              <button
+                ref={answer}
+                type="button"
+                className={outlined}
+                aria-disabled={busy || undefined}
+                onClick={() => {
+                  if (busy) return;
+                  setDeleting(null);
+                  setProblem(null);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : unsent === null ? (
           <button type="button" className={row} aria-disabled={busy || undefined} onClick={() => void leave(false)}>
             <span className="text-base">Sign out</span>
           </button>
@@ -471,24 +576,30 @@ function SignedIn({
               {unsent === 1 ? "1 change hasn’t synced." : `${unsent} changes haven’t synced.`} Sign out anyway?
             </p>
             <div className="mt-3 flex gap-2">
-              <button
-                type="button"
-                className="flex h-11 flex-1 items-center justify-center rounded-xl bg-ink text-[15px] font-semibold text-on-ink"
-                aria-disabled={busy || undefined}
-                onClick={() => void leave(true)}
-              >
+              <button type="button" className={filled} aria-disabled={busy || undefined} onClick={() => void leave(true)}>
                 Sign out
               </button>
-              <button type="button" className="settings-choice flex h-11 flex-1 items-center justify-center rounded-xl text-[15px] font-medium" onClick={() => setUnsent(null)}>
+              <button type="button" className={outlined} onClick={() => setUnsent(null)}>
                 Cancel
               </button>
             </div>
           </div>
         )}
-        {/* Wired by the account-deletion slice. */}
-        <button type="button" className={`settings-row ${row}`} disabled>
-          <span className="text-base">Delete account</span>
-        </button>
+        {deleting === null && unsent === null && (
+          <button
+            ref={deleteRow}
+            type="button"
+            className={`settings-row ${row}`}
+            aria-disabled={busy || undefined}
+            onClick={() => {
+              if (busy) return;
+              setProblem(null);
+              setDeleting("export");
+            }}
+          >
+            <span className="text-base">Delete account</span>
+          </button>
+        )}
       </div>
       <Problem text={problem} />
     </>
@@ -566,8 +677,9 @@ export function PrivacyView() {
       </Part>
       <Part title="Deleting it">
         Signing out removes this device’s subscription and the History it has synced; the account keeps it. Delete
-        account, coming soon, will remove everything the server holds about you. Clearing this site’s data in your
-        browser removes what’s on this device.
+        account removes everything the server holds about you at once, and signs out every device. Without an
+        account, turning Alerts off removes this device’s subscription and Alerts from the server. Clearing this
+        site’s data in your browser removes what’s on this device.
       </Part>
     </div>
   );

@@ -66,6 +66,19 @@ export const NO_ALERTS: AlertsDevice = {
   focusStep: false,
 };
 
+/** What signing out leaves of this device's Alerts, and an account deleted or ended elsewhere: device-only mode. */
+export const SIGNED_OUT: Partial<AlertsDevice> = {
+  identity: null,
+  on: false,
+  broken: false,
+  turnedOff: false,
+  endpoint: null,
+  pending: null,
+  checkIn: null,
+  sendsSeen: null,
+  missed: null,
+};
+
 /** Alerts changed for this device in this window (Settings, the launch check): read them again. */
 export const ALERTS_CHANGED = "flowtime-alerts";
 /** Announces a change to this device's Alerts; `resync` when the pending Alerts were forgotten and should be asked for again. */

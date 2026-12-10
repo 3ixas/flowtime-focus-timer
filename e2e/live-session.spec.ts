@@ -51,6 +51,15 @@ class Account {
   private listening = new Map<WebSocketRoute, string>();
   /** Windows whose Realtime hears nothing (the socket stays up). */
   deaf = new Set<string>();
+  /** Deleted (#46): Supabase Auth no longer knows it. */
+  deleted = false;
+
+  /** Deletes the account, as DELETE /api/account does: its records go, and its topic hears 'deleted'. */
+  delete() {
+    this.deleted = true;
+    this.records = [];
+    this.announce("deleted");
+  }
 
   /** Takes a push as push_records does: a Session that would run beside another is refused, by id. */
   push(changes: Held[]): string[] {
@@ -90,10 +99,10 @@ class Account {
     socket.onClose(() => this.listening.delete(socket));
   }
 
-  private announce() {
+  private announce(event = "changed") {
     for (const [socket, window] of this.listening) {
       if (this.deaf.has(window)) continue;
-      socket.send(JSON.stringify([null, null, TOPIC, "broadcast", { type: "broadcast", event: "changed", payload: {} }]));
+      socket.send(JSON.stringify([null, null, TOPIC, "broadcast", { type: "broadcast", event, payload: {} }]));
     }
   }
 }
@@ -117,6 +126,10 @@ async function device(browser: Browser, account: Account, name: string): Promise
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (request.headers().authorization !== `Bearer ${ACCOUNT_TOKEN}`) return route.fulfill({ status: 401, json: {} });
+    if (path === "/auth/v1/user") {
+      if (account.deleted) return route.fulfill({ status: 403, json: { code: 403, error_code: "user_not_found" } });
+      return route.fulfill({ json: { id: ACCOUNT_ID, email: EMAIL, is_anonymous: false } });
+    }
     if (path === "/rest/v1/rpc/push_records") return route.fulfill({ json: account.push(request.postDataJSON().changes as Held[]) });
     if (path === "/rest/v1/records") {
       const after = Number(/^gt\.(\d+)$/.exec(new URL(request.url()).searchParams.get("seq") ?? "")?.[1] ?? 0);
@@ -276,3 +289,39 @@ for (const keep of ["that", "this"] as const) {
     }
   });
 }
+
+/** The identity this window's device holds, if any. */
+const identityOf = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<unknown>((resolve, reject) => {
+        const opening = indexedDB.open("flowtime");
+        opening.onerror = () => reject(opening.error);
+        opening.onsuccess = () => {
+          const db = opening.result;
+          const get = db.transaction("device").objectStore("device").get("alerts");
+          get.onsuccess = () => {
+            db.close();
+            resolve((get.result as { identity?: unknown } | undefined)?.identity ?? null);
+          };
+          get.onerror = () => reject(get.error);
+        };
+      }),
+  );
+
+test("an account deleted elsewhere signs out every open window within 2 seconds; a running Focus stays on the device", async ({ browser }) => {
+  const { account, first, second } = await twoDevices(browser);
+  try {
+    await tap(first.page, "Start Focus");
+    await expect(primary(second.page)).toHaveText("Take a break", { timeout: 2000 });
+
+    const deleted = Date.now();
+    account.delete();
+    for (const { page } of [first, second]) await expect.poll(() => identityOf(page), { timeout: 2000 }).toBeNull();
+    expect(Date.now() - deleted).toBeLessThan(2000);
+    // Signed out as a sign-out leaves a device: the Session still running stays with it.
+    await expect(primary(first.page)).toHaveText("Take a break");
+  } finally {
+    await Promise.all([first.context.close(), second.context.close()]);
+  }
+});
