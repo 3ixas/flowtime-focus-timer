@@ -22,7 +22,7 @@ export async function setOwner(email: string | null) {
 }
 
 /** Supabase Auth, as the app calls it: the publishable key only. */
-export async function auth(path: string, body: object, token?: string, method = "POST") {
+export async function auth(path: string, body: object | null, token?: string, method = "POST") {
   const { url, publishableKey } = localSupabase();
   return fetch(`${url}/auth/v1/${path}`, {
     method,
@@ -31,7 +31,7 @@ export async function auth(path: string, body: object, token?: string, method = 
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: JSON.stringify(body),
+    ...(body && { body: JSON.stringify(body) }),
   });
 }
 

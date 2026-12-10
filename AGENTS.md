@@ -40,12 +40,12 @@ npm run lint
 npm test             # Vitest, including the WCAG contrast test
 npm run build        # next build, then the JS budget check
 npm run test:e2e     # Playwright on WebKit against the build; run npm run build first
-npm run test:integration  # Alert pipeline and RLS against a local Supabase (supabase start)
+npm run test:integration  # Alerts, accounts, passkeys and RLS against a local Supabase (npx supabase start)
 ```
 
 The Alert screens build only with Alert keys: CI builds with the stand-ins in `e2e/alerts.env` and runs `test:e2e` with `E2E_ALERTS=1`.
 
-The first `test:e2e` on a machine needs `npx playwright install webkit`.
+The first `test:e2e` on a machine needs `npx playwright install webkit`. The local Supabase runs on the CLI pinned in `package.json` (`npx supabase …`; CI pins the same version): older CLIs can't read its passkey settings.
 
 ## Gates
 
@@ -73,6 +73,8 @@ Device proof runs on `flowtime.eliasb.dev` after merge, by Elias, at the four mi
 - **Alerts in production:** the Supabase project is `ekvejkgueptqqtvytsgw` (`eu-west-2`), with anonymous sign-ins on and Turnstile as its captcha (the secret lives there). The Turnstile widget is Managed, for `flowtime.eliasb.dev` only. The Alert keys are Vercel Production variables only, so preview builds offer no Alerts; a changed public key reaches the site on the next Git deploy.
 - **Accounts in production:** email codes go through Resend (free tier) as Supabase's custom SMTP, from `codes@flowtime.eliasb.dev` (domain verified in Resend, its DNS in Cloudflare), capped at 30 an hour. The `before_user_created` hook and the `guard_account_email` trigger allow an account only for the address in `public.owner`, set by hand in the production database and never committed (the repository is public). Email confirmation stays on: with it, the `refuse_passwords` trigger keeps anyone from holding a password to the owner's account. Auth settings (hook, SMTP, email confirmation, email templates from `supabase/templates/code.html`, rate limit, 10-minute codes) are set through the Management API; `supabase/config.toml` mirrors them locally, with Mailpit in place of Resend (so the hourly cap isn't exercised there).
 
+- **Passkeys in production:** Supabase Auth's own passkeys (beta), relying-party ID `flowtime.eliasb.dev`, **fixed for good**: every passkey is bound to it, so changing it (or the domain) strands them all and the email code becomes the only way in. Origins: `https://flowtime.eliasb.dev` only, so preview URLs can't use passkeys. Set through the Management API (`passkey_enabled`, `webauthn_rp_id`, `webauthn_rp_display_name`, `webauthn_rp_origins`); locally `localhost`, in `supabase/config.toml`. Only a confirmed, non-anonymous user can add one; the passkey sign-in challenge sits behind Turnstile.
+
 ## Lessons that still apply
 
 From the first version:
@@ -89,3 +91,4 @@ From the rebuild:
 
 - **The framework is most of the budget.** An empty page with Next.js 16.5 and React 19 is about 137 kB of the timer route's 150 kB. Check `npm run build`'s budget line when adding any client dependency, and keep server-only libraries out of the timer route.
 - **`next dev` rewrites the Next.js block at the top of this file.** Keep it committed as written.
+- **Safari runs a WebAuthn ceremony only in the tap's own turn.** Fetch the challenge (and its Turnstile token) before the tap and call `navigator.credentials.get()` or `create()` before any `await` in the handler.

@@ -3,6 +3,7 @@
 // pending Break-end Alert and Check-in in step with the running Session. Loaded with the
 // timer's sheets, never on the timer route's first load. Supabase is reached
 // with plain requests: its client library stays on the server.
+import { fromBase64Url } from "@/lib/base64url";
 import { DEFAULT_SETTINGS, type Session, type Settings } from "@/lib/session/engine";
 import { clockTime } from "@/lib/session/format";
 import { SETTINGS_KEY } from "@/lib/store/local-store";
@@ -84,16 +85,16 @@ export function identityFrom(response: AuthResponse, now = Date.now()): Identity
   };
 }
 
-/** A request to Supabase Auth, with the publishable key and, signed in, the access token. */
-export async function auth(path: string, body: object, token?: string): Promise<Response> {
+/** A request to Supabase Auth, with the publishable key and, signed in, the access token. A null body is a GET. */
+export async function auth(path: string, body: object | null, token?: string): Promise<Response> {
   return fetch(`${SUPABASE_URL}/auth/v1/${path}`, {
-    method: "POST",
+    method: body ? "POST" : "GET",
     headers: {
       apikey: SUPABASE_KEY!,
-      "Content-Type": "application/json",
+      ...(body && { "Content-Type": "application/json" }),
       ...(token && { Authorization: `Bearer ${token}` }),
     },
-    body: JSON.stringify(body),
+    ...(body && { body: JSON.stringify(body) }),
   });
 }
 
@@ -243,12 +244,6 @@ export async function exclusive<T>(work: () => Promise<T>): Promise<T> {
 
 // --- Turning on ---------------------------------------------------------------
 
-/** The VAPID public key as bytes: not every Safari takes it as a string. */
-function base64Url(text: string): Uint8Array<ArrayBuffer> {
-  const binary = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
-}
-
 export type TurnOn = "on" | "denied" | "failed";
 
 /** What every Turn on says when turning on failed. */
@@ -278,7 +273,8 @@ export async function turnOnAlerts(open: DeviceStore, challengeHost?: HTMLElemen
       }
       subscription ??= await registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: base64Url(VAPID_PUBLIC_KEY!),
+        // As bytes: not every Safari takes the key as a string.
+        applicationServerKey: fromBase64Url(VAPID_PUBLIC_KEY!),
       });
       const usable = identity ? await refreshed(identity) : null;
       const next = usable ?? (await createIdentity(challengeHost));
