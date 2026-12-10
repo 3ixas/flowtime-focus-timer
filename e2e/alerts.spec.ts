@@ -1141,3 +1141,164 @@ test("the glance names the missing Alert beside the phase", async ({ page, isMob
   await expect(page.getByText(/^No alert · Break ends 14:0\d$/)).toBeVisible();
   await expectUnclipped(page, "glance, Break without an alert");
 });
+
+// --- An Alert that was never scheduled (#79) -----------------------------------
+
+/** Records whether "No alert" ever showed in the running timer's line, from now on. */
+async function watchForNoAlert(page: Page) {
+  await page.evaluate(() => {
+    const seen = { noAlert: false };
+    Object.assign(window, { noAlertSeen: seen });
+    const look = () => {
+      if (document.querySelector(".timer-main")?.textContent?.includes("No alert")) seen.noAlert = true;
+    };
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
+    look();
+  });
+}
+const noAlertSeen = (page: Page) => page.evaluate(() => (window as unknown as { noAlertSeen: { noAlert: boolean } }).noAlertSeen.noAlert);
+
+/** Unscheduled, the line waits this long for the server's answer (UNHELD_MS), then says so. */
+const UNHELD = 5 * SECOND;
+
+/** Schedules of `kind` don't reach the server while `offline.on`: the connection is gone. */
+async function offlineFor(page: Page, kind: "break-end" | "check-in", offline: { on: boolean }) {
+  await page.route(`**/api/alerts/${kind}`, (route) => (offline.on ? route.abort("internetdisconnected") : route.fallback()));
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`a Focus started offline says no Check-in will come, until it is scheduled, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await browser(page, { permission: "granted", installed: true });
+    await loginItemOffered(page);
+    const seen = await server(page);
+    const offline = { on: true };
+    await offlineFor(page, "check-in", offline);
+    await openAt(page);
+    await turnOn(page);
+
+    await tap(page, "Start Focus");
+    await alertWorkDone(page);
+    await page.clock.runFor(UNHELD);
+    await expect(focusLine(page, "No alert on this device · Check-in at 15:00")).toBeVisible();
+    // Not a link: notifications aren't denied.
+    await expect(page.locator(".timer-main").getByRole("button", { name: "No alert on this device" })).toHaveCount(0);
+    await expectNoAxeViolations(page, `Focus started offline, ${scheme}`);
+
+    // Back online, the retry schedules it, and the line returns.
+    offline.on = false;
+    await page.clock.runFor(16 * SECOND);
+    await expect.poll(() => posted(seen, "/api/alerts/check-in").length).toBe(1);
+    await expect(focusLine(page, "Since 13:00")).toBeVisible();
+    await expect(page.getByText(/No alert on this device/)).toBeHidden();
+  });
+
+  test(`a Break whose Alert the server refused says no Alert will come, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await browser(page, { permission: "granted", installed: true });
+    await loginItemOffered(page);
+    // 429: too many Alerts this hour. Not asked again until the Sessions change.
+    const seen = await server(page, { scheduleStatus: 429 });
+    await openAt(page);
+    await turnOn(page);
+    await tap(page, "Start Focus");
+    await page.clock.runFor(50 * MINUTE);
+    await tap(page, "Take a break");
+    await tap(page, "Start break");
+    await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
+    await alertWorkDone(page);
+    await page.clock.runFor(UNHELD);
+    await expect(page.locator(".timer-main").getByText(/^No alert on this device · Break ends 14:0\d$/)).toBeVisible();
+    await expectNoAxeViolations(page, `Break refused, ${scheme}`);
+  });
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`a Break whose schedule fails says no Alert will come, until a retry schedules it, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await browser(page, { permission: "granted", installed: true });
+    await loginItemOffered(page);
+    const seen = await server(page, { scheduleStatus: 503, failedSchedules: 1 });
+    await openAt(page);
+    await turnOn(page);
+    await tap(page, "Start Focus");
+    await page.clock.runFor(50 * MINUTE);
+    await tap(page, "Take a break");
+    await tap(page, "Start break");
+    await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
+    await alertWorkDone(page);
+    // Still waiting for an answer it might yet get: no change.
+    await page.clock.runFor(UNHELD - SECOND);
+    await expect(page.locator(".timer-main").getByText(/^Until 14:0\d$/)).toBeVisible();
+    await page.clock.runFor(SECOND);
+    await expect(page.locator(".timer-main").getByText(/^No alert on this device · Break ends 14:0\d$/)).toBeVisible();
+    await expectNoAxeViolations(page, `Break schedule failing, ${scheme}`);
+
+    // The retry, 15 s after the failure.
+    await page.clock.runFor(10 * SECOND);
+    await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(2);
+    await expect(page.locator(".timer-main").getByText(/^Until 14:0\d$/)).toBeVisible();
+    await expect(page.getByText(/No alert on this device/)).toBeHidden();
+  });
+}
+
+test("a schedule answered on a normal connection never shows the no-alert line", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  const seen = await server(page);
+  await openAt(page);
+  await turnOn(page);
+  await watchForNoAlert(page);
+  await tap(page, "Start Focus");
+  await expect.poll(() => posted(seen, "/api/alerts/check-in").length).toBe(1);
+  await page.clock.runFor(50 * MINUTE);
+  await tap(page, "Take a break");
+  await tap(page, "Start break");
+  await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
+  await alertWorkDone(page);
+  await page.clock.runFor(2 * UNHELD);
+  await expect(page.locator(".timer-main").getByText(/^Until 14:0\d$/)).toBeVisible();
+  expect(await noAlertSeen(page)).toBe(false);
+});
+
+test("the glance says no Alert will come when the Break's wasn't scheduled", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Mac window sizes");
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  const seen = await server(page);
+  const offline = { on: true };
+  await offlineFor(page, "break-end", offline);
+  await openAt(page);
+  await turnOn(page);
+  await page.setViewportSize({ width: 336, height: 186 });
+  await tap(page, "Start Focus");
+  await expect(page.locator(".glance-only").getByText("Since 13:00", { exact: true })).toBeVisible();
+  await page.clock.runFor(50 * MINUTE);
+  await tap(page, "Take a break");
+  await tap(page, "Start break");
+  await alertWorkDone(page);
+  await page.clock.runFor(UNHELD);
+  await expect(page.getByText(/^No alert · Break ends 14:0\d$/)).toBeVisible();
+  await expectUnclipped(page, "glance, Break not scheduled");
+  await expectNoAxeViolations(page, "glance, Break not scheduled");
+
+  offline.on = false;
+  await page.clock.runFor(16 * SECOND);
+  await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
+  await expect(page.locator(".glance-only").getByText(/^Until 14:0\d$/)).toBeVisible();
+});
+
+test("a Focus whose Check-in was never scheduled still says so once the Check-in time has passed", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  await server(page);
+  await offlineFor(page, "check-in", { on: true });
+  await openAt(page);
+  await turnOn(page);
+  await tap(page, "Start Focus");
+  await alertWorkDone(page);
+  await page.clock.runFor(UNHELD);
+  await expect(focusLine(page, "No alert on this device · Check-in at 15:00")).toBeVisible();
+  await page.clock.runFor(2 * HOUR);
+  await expect(focusLine(page, "No alert on this device · Check-in at 15:00")).toBeVisible();
+});

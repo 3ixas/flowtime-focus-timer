@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "@/lib/session/engine";
-import { alertChange, checkInChange, SENDING_MS, wantedAlert, wantedCheckIn } from "./plan";
+import { alertChange, checkInChange, heldAlert, SENDING_MS, wantedAlert, wantedCheckIn } from "./plan";
 
 const T0 = Date.parse("2026-12-06T14:00:00Z");
 const iso = (time: number) => new Date(time).toISOString();
@@ -242,5 +242,34 @@ describe("the Check-in", () => {
     const next = session({ id: "22222222-2222-4222-8222-222222222222", focusStart: iso(T0 + 24 * MIN), focusEnd: null, breakStart: null, breakPlannedEnd: null });
     expect(checkInChange([ended, next], MARK, checkIn, T0 + 24 * MIN)).toEqual({ cancel: checkIn });
     expect(checkInChange([ended, next], MARK, null, T0 + 24 * MIN)).toEqual({ schedule: { sessionId: next.id, at: iso(T0 + 144 * MIN) } });
+  });
+});
+
+describe("heldAlert", () => {
+  const focus = session({ focusStart: iso(T0), focusEnd: null, breakStart: null, breakPlannedEnd: null });
+  const checkIn = { sessionId: focus.id, at: iso(T0 + 90 * MIN) };
+  const none = { pending: null, checkIn: null };
+
+  it("is held once the server confirmed the running Break's Alert", () => {
+    expect(heldAlert([running], 90, { pending, checkIn: null }, T0 + MIN)).toEqual({ wanted: pending, held: true });
+  });
+
+  it("isn't held while the answer hasn't come, after a refusal, or for another time or Session", () => {
+    for (const stored of [{ ...pending, unconfirmed: true }, null, { ...pending, at: iso(T0 + 12 * MIN) }, { ...pending, sessionId: "other" }]) {
+      expect(heldAlert([running], 90, { pending: stored, checkIn: null }, T0 + MIN)).toEqual({ wanted: pending, held: false });
+    }
+  });
+
+  it("goes by the running Focus's Check-in, not the Break-end Alert", () => {
+    expect(heldAlert([focus], 90, { pending: null, checkIn }, T0 + MIN)).toEqual({ wanted: checkIn, held: true });
+    expect(heldAlert([focus], 90, { pending: checkIn, checkIn: null }, T0 + MIN)).toEqual({ wanted: checkIn, held: false });
+    expect(heldAlert([focus], 90, { pending: null, checkIn: { ...checkIn, unconfirmed: true } }, T0 + MIN)?.held).toBe(false);
+  });
+
+  it("is none when nothing is wanted: no Session running, the Check-in answered or its time come", () => {
+    expect(heldAlert([], 90, none, T0)).toBeNull();
+    expect(heldAlert([session({ focusStart: iso(T0), focusEnd: null, breakStart: null, breakPlannedEnd: null, checkInAnsweredAt: iso(T0 + MIN) })], 90, none, T0 + 2 * MIN)).toBeNull();
+    expect(heldAlert([focus], 90, none, T0 + 90 * MIN)).toBeNull();
+    expect(heldAlert([running], 90, none, T0 + 10 * MIN)).toBeNull();
   });
 });

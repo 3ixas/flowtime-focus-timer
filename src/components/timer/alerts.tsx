@@ -9,6 +9,7 @@ import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useRef
 import { createPortal } from "react-dom";
 import { alertsConfigured, alertsPermission, alertsSupported, checkAlerts, createAlerts, installedApp, type MissedAlert, offerAlerts, safariTab, skipAlerts, TURN_ON_FAILED, turnOnAlerts } from "@/lib/alerts/client";
 import { ALERTS_CHANGED, type AlertsDevice, type DeviceStore, readDevice, updateDevice } from "@/lib/alerts/device";
+import { heldAlert, type PendingAlert } from "@/lib/alerts/plan";
 import type { CheckInMinutes, Session, TimerState } from "@/lib/session/engine";
 import { clockTime } from "@/lib/session/format";
 import type { LocalStore } from "@/lib/store/local-store";
@@ -73,7 +74,8 @@ export function Alerts({
     if (!open) return;
     const next = await readDevice(open);
     // Turned on or off: the pending Alerts follow.
-    if (next.on !== device?.on) void alerts?.sync();
+    // Not before the first read: the launch's own sync covers that.
+    if (device && next.on !== device.on) void alerts?.sync();
     setDevice(next);
     setDenied(alertsPermission() === "denied");
   });
@@ -146,7 +148,11 @@ export function Alerts({
 
   // Unknown until this device's setting is read (or can't be): no "No alert"
   // flash on every launch meanwhile.
-  const working = offer === null ? null : !!device?.on && !device.broken;
+  const reachable = offer === null ? null : !!device?.on && !device.broken;
+  // On and reachable, the running Session's own Alert may still not be
+  // scheduled (started offline, refused, failing): the line says so too.
+  const unheld = useUnheld(reachable ? device : null, sessions, checkInMinutes);
+  const working = reachable === null ? null : reachable && !unheld;
   useEffect(() => reportAlerts({ working, denied }), [working, denied]);
 
   // The newest Alert that didn't reach this device, kept on the device until
@@ -187,7 +193,7 @@ export function Alerts({
 
   const onStart = phase === "start";
   // Turned on, here or in Settings: the Focus-mode step follows, once.
-  const focusStep = !!device && !!working && !device.focusStep;
+  const focusStep = !!device && !!reachable && !device.focusStep;
   // Reported whatever the screen: while the offer waits for the start screen,
   // the login-item step waits behind it.
   const pendingOffer = offer === null ? null : (offer && open !== null) || focusStep;
@@ -225,6 +231,54 @@ export function Alerts({
     </>
   );
 }
+
+/**
+ * How long the running Session's Alert may wait for the server's answer
+ * before the line says none is coming. A schedule on a normal connection
+ * answers well within it, so the line doesn't flicker while it is asked.
+ */
+export const UNHELD_MS = 5_000;
+
+/**
+ * Whether the running Session's Alert (its Break-end Alert, or its Check-in)
+ * has gone UNHELD_MS without the server confirming it holds it. Looked at
+ * again when that time is up and when the Alert's own time comes, after which
+ * the answer stands for the rest of that Focus. A schedule that succeeds
+ * later (back online, a retry) is read from the device, and the line returns.
+ */
+function useUnheld(device: AlertsDevice | null, sessions: readonly Session[], checkInMinutes: number): boolean {
+  const [unheld, setUnheld] = useState(false);
+  // When this window first wanted the current Alert: a new Alert (a new
+  // Session, a new mark) is given its own time to be confirmed.
+  const since = useRef<{ key: string; at: number } | null>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      const now = Date.now();
+      const alert = device && heldAlert(sessions, checkInMinutes, device, now);
+      if (!alert) {
+        // Its time has come, with the Focus still running (a Check-in passed
+        // unanswered): the line stays as it was, so a Check-in never
+        // scheduled still says none came.
+        const passed = device && heldAlert(sessions, checkInMinutes, device, -Infinity);
+        if (passed && since.current?.key === keyOf(passed.wanted)) return;
+        since.current = null;
+        return setUnheld(false);
+      }
+      const key = keyOf(alert.wanted);
+      if (since.current?.key !== key) since.current = { key, at: now };
+      const due = since.current.at + UNHELD_MS;
+      setUnheld(!alert.held && now >= due);
+      const next = Math.min(!alert.held && now < due ? due : Infinity, Date.parse(alert.wanted.at));
+      timer = setTimeout(look, next - now);
+    };
+    look();
+    return () => clearTimeout(timer);
+  }, [device, sessions, checkInMinutes]);
+  return unheld;
+}
+
+const keyOf = ({ sessionId, at }: PendingAlert) => `${sessionId} ${at}`;
 
 const NOTICE = "alert-notice mt-1.5 flex flex-wrap items-center justify-center gap-x-1.5 rounded-[14px] px-3.5 py-3 text-center text-[14.5px] text-muted";
 
