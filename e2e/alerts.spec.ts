@@ -2,9 +2,9 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { expectUnclipped } from "./layout-checks";
 
-// Alerts on the timer (#38): the installed app's first open offers them before
-// the first Focus, and a running Break's Alert is scheduled and cancelled with
-// it. The browser's push, permission and Turnstile are stand-ins, and the
+// Alerts on the timer (#38, #39): the installed app's first open offers them
+// before the first Focus, a running Break's Alert is scheduled and cancelled
+// with it, and so is a running Focus's Check-in. The browser's push, permission and Turnstile are stand-ins, and the
 // Supabase and Alert requests are answered here: the pipeline behind them has
 // its own tests against a local Supabase and a fake push service.
 //
@@ -102,9 +102,19 @@ interface Server {
 /** Supabase Auth and the Alert routes, answering as they would. */
 async function server(
   page: Page,
-  { signup = 200, scheduleAnswer = true, scheduleStatus = 200, failedSchedules = Infinity } = {},
+  {
+    signup = 200,
+    scheduleAnswer = true,
+    scheduleStatus = 200,
+    failedSchedules = Infinity,
+    failedCancels = 0,
+    heldId = undefined as string | undefined,
+    firstCheckIn = undefined as Promise<number> | undefined,
+  } = {},
 ): Promise<Server> {
   let schedules = 0;
+  let cancelled = 0;
+  let checkIns = 0;
   const seen: Server = { requests: [], signups: 0 };
   await page.route(`${SUPABASE}/auth/v1/**`, async (route) => {
     seen.requests.push(route.request());
@@ -123,12 +133,26 @@ async function server(
     if (path.endsWith("break-end") && scheduleStatus !== 200 && schedules++ < failedSchedules) {
       return route.fulfill({ status: scheduleStatus, json: {} });
     }
-    await route.fulfill({ json: path.endsWith("break-end") ? { alertId: "alert-1" } : { ok: true } });
+    // The first Check-in schedule is answered, with this status, only once `firstCheckIn` settles.
+    if (path.endsWith("check-in") && firstCheckIn && checkIns++ === 0) {
+      const status = await firstCheckIn;
+      if (status !== 200) return route.fulfill({ status, json: {} });
+    }
+    // The first `failedCancels` cancels fail.
+    if (path.endsWith("cancel") && cancelled++ < failedCancels) return route.fulfill({ status: 503, json: {} });
+    // The server holds the Alert under the device's id, or under `heldId`: the
+    // same Alert another request scheduled first.
+    const schedule = path.endsWith("break-end") || path.endsWith("check-in");
+    const alertId = heldId ?? route.request().postDataJSON().alertId;
+    await route.fulfill({ json: schedule ? { alertId } : { ok: true } });
   });
   return seen;
 }
 
 const posted = (seen: Server, path: string) => seen.requests.filter((request) => request.url().endsWith(path));
+/** The cancels of one kind of Alert. */
+const cancels = (seen: Server, kind: "breakEnd" | "checkIn") =>
+  posted(seen, "/api/alerts/cancel").filter((request) => request.postDataJSON().kind === kind);
 const alertCalls = (page: Page) => page.evaluate(() => (window as unknown as { alertCalls: string[] }).alertCalls);
 
 async function openAt(page: Page, time: Date | number = T0) {
@@ -278,9 +302,9 @@ test("starting a Break schedules its Alert, and Back to Focus cancels it", async
 
   await page.clock.runFor(3 * MINUTE);
   await tap(page, "Back to Focus");
-  await expect.poll(() => posted(seen, "/api/alerts/cancel").length).toBe(1);
+  await expect.poll(() => cancels(seen, "breakEnd").length).toBe(1);
   // It names the Alert, so it stops one whose schedule reaches the server after it.
-  expect(posted(seen, "/api/alerts/cancel")[0].postDataJSON()).toEqual({ sessionId, alertId });
+  expect(cancels(seen, "breakEnd")[0].postDataJSON()).toEqual({ kind: "breakEnd", sessionId, alertId });
 });
 
 test("Back to Focus cancels the Alert even when the answer to scheduling it was lost", async ({ page }) => {
@@ -298,9 +322,9 @@ test("Back to Focus cancels the Alert even when the answer to scheduling it was 
   const { alertId, sessionId } = posted(seen, "/api/alerts/break-end")[0].postDataJSON();
 
   await tap(page, "Back to Focus");
-  await expect.poll(() => posted(seen, "/api/alerts/cancel").length).toBe(1);
+  await expect.poll(() => cancels(seen, "breakEnd").length).toBe(1);
   // It names the Alert, so it stops one whose schedule reaches the server after it.
-  expect(posted(seen, "/api/alerts/cancel")[0].postDataJSON()).toEqual({ sessionId, alertId });
+  expect(cancels(seen, "breakEnd")[0].postDataJSON()).toEqual({ kind: "breakEnd", sessionId, alertId });
 });
 
 test("a schedule that fails is tried again while the Break runs", async ({ page }) => {
@@ -361,7 +385,7 @@ test("a retry goes by the stored Sessions: a Break another window ended isn't sc
   // The clock is the context's, already paused: the first window's retry is still ahead.
   await other.goto("/");
   await tap(other, "Back to Focus");
-  await expect.poll(() => posted(otherSeen, "/api/alerts/cancel").length).toBe(1);
+  await expect.poll(() => cancels(otherSeen, "breakEnd").length).toBe(1);
   await alertWorkDone(other);
   expect(posted(seen, "/api/alerts/break-end")).toHaveLength(1);
 
@@ -387,7 +411,7 @@ test("a Break that runs out keeps its Alert", async ({ page }) => {
   await page.clock.runFor(3 * MINUTE + SECOND);
   await expect(page.locator(".timer-main").getByText(/^Break ended at /)).toBeVisible();
   await page.clock.runFor(GUARD);
-  expect(posted(seen, "/api/alerts/cancel")).toEqual([]);
+  expect(cancels(seen, "breakEnd")).toEqual([]);
 });
 
 test("the Dock app offers alerts first, then the login item", async ({ page, isMobile }) => {
@@ -414,3 +438,178 @@ for (const size of [{ width: 336, height: 186 }, { width: 1060, height: 640 }]) 
     await expectNoAxeViolations(page, `first-run alerts at ${size.width} × ${size.height}`);
   });
 }
+
+const checkInSheet = (page: Page) => page.getByRole("dialog", { name: "Still focusing?" });
+const focusLine = (page: Page, text: string) => page.locator(".timer-main").getByText(text, { exact: true });
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`starting a Focus schedules its Check-in at the mark, and ending the Focus cancels it, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await browser(page, { permission: "granted", installed: true });
+    await loginItemOffered(page);
+    const seen = await server(page);
+    await openAt(page);
+    await turnOn(page);
+
+    await tap(page, "Start Focus");
+    // The tap, before the guard ran out.
+    const started = (await page.evaluate(() => Date.now())) - GUARD;
+    await expect.poll(() => posted(seen, "/api/alerts/check-in").length).toBe(1);
+    const [scheduled] = posted(seen, "/api/alerts/check-in");
+    const { alertId, sessionId, at, mark, since } = scheduled.postDataJSON();
+    expect(alertId).toMatch(/^[0-9a-f-]{36}$/);
+    // The 2 h mark from the Focus start, and the start as the screen shows it.
+    expect(Date.parse(at)).toBe(started + 2 * HOUR);
+    expect(mark).toBe(120);
+    expect(since).toBe("13:00");
+    expect(await scheduled.headerValue("authorization")).toBe("Bearer access-1");
+    // With Alerts on, the line under the timer no longer warns.
+    await expect(focusLine(page, "Since 13:00")).toBeVisible();
+    await expect(page.getByText(/No alert on this device/)).toBeHidden();
+    await expectNoAxeViolations(page, `running Focus with Alerts on, ${scheme}`);
+
+    await page.clock.runFor(40 * MINUTE);
+    await tap(page, "Take a break");
+    await expect.poll(() => cancels(seen, "checkIn").length).toBe(1);
+    expect(cancels(seen, "checkIn")[0].postDataJSON()).toEqual({ kind: "checkIn", sessionId, alertId });
+    expect(posted(seen, "/api/alerts/check-in")).toHaveLength(1);
+  });
+}
+
+test("ending the Focus cancels the Check-in under the id the server holds it by", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  const heldId = "0b6f3c1e-7a52-4d8e-9c31-5e2a4f8d7b60";
+  const seen = await server(page, { heldId });
+  await openAt(page);
+  await turnOn(page);
+
+  await tap(page, "Start Focus");
+  await expect.poll(() => posted(seen, "/api/alerts/check-in").length).toBe(1);
+  const { alertId, sessionId } = posted(seen, "/api/alerts/check-in")[0].postDataJSON();
+  expect(alertId).not.toBe(heldId);
+  await alertWorkDone(page);
+
+  await page.clock.runFor(40 * MINUTE);
+  await tap(page, "Take a break");
+  await expect.poll(() => cancels(seen, "checkIn").length).toBe(1);
+  expect(cancels(seen, "checkIn")[0].postDataJSON()).toEqual({ kind: "checkIn", sessionId, alertId: heldId });
+});
+
+test("a Break-end schedule that keeps failing doesn't hold up the Check-in's cancel", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  const seen = await server(page, { scheduleStatus: 503, failedCancels: 1 });
+  await openAt(page);
+  await turnOn(page);
+  await tap(page, "Start Focus");
+  await expect.poll(() => posted(seen, "/api/alerts/check-in").length).toBe(1);
+  const { alertId, sessionId } = posted(seen, "/api/alerts/check-in")[0].postDataJSON();
+  await page.clock.runFor(50 * MINUTE);
+  // The Check-in's cancel fails once, and then the Break's schedule fails every time.
+  await tap(page, "Take a break");
+  await expect.poll(() => cancels(seen, "checkIn").length).toBe(1);
+  await alertWorkDone(page);
+  await tap(page, "Start break");
+  await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
+
+  await expect.poll(() => cancels(seen, "checkIn").length).toBe(2);
+  expect(cancels(seen, "checkIn")[1].postDataJSON()).toEqual({ kind: "checkIn", sessionId, alertId });
+});
+
+/** History's gear, then a Check-in mark. */
+async function chooseMark(page: Page, mark: string) {
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  const history = page.getByRole("dialog", { name: "History" });
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(100);
+      return history.isVisible();
+    })
+    .toBe(true);
+  await page.clock.runFor(GUARD);
+  await page.waitForFunction(() => document.getAnimations().length === 0);
+  await history.getByRole("button", { name: "Settings" }).click();
+  await page.clock.runFor(GUARD);
+  const marks = page.getByRole("dialog", { name: "Settings" }).getByRole("group", { name: "Check-in" });
+  await marks.getByText(mark, { exact: true }).click();
+  await expect(marks.getByRole("radio", { name: mark })).toBeChecked();
+}
+
+test("the Check-in follows a mark changed during the Focus", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  const seen = await server(page);
+  await openAt(page);
+  await turnOn(page);
+
+  await tap(page, "Start Focus");
+  await expect.poll(() => posted(seen, "/api/alerts/check-in").length).toBe(1);
+  const first = posted(seen, "/api/alerts/check-in")[0].postDataJSON();
+  await page.clock.runFor(10 * MINUTE);
+
+  await chooseMark(page, "3 h");
+
+  await expect.poll(() => posted(seen, "/api/alerts/check-in").length).toBe(2);
+  const moved = posted(seen, "/api/alerts/check-in")[1].postDataJSON();
+  // Asked for again under a new id: the server replaces the earlier one.
+  expect(moved).toEqual({ ...first, alertId: expect.any(String), at: new Date(Date.parse(first.at) + HOUR).toISOString(), mark: 180 });
+  expect(moved.alertId).not.toBe(first.alertId);
+  expect(cancels(seen, "checkIn")).toEqual([]);
+});
+
+test("a refusal that answers after the mark changed doesn't hold up the new mark's Check-in", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  let answer!: (status: number) => void;
+  const seen = await server(page, { firstCheckIn: new Promise((resolve) => (answer = resolve)) });
+  await openAt(page);
+  await turnOn(page);
+
+  await tap(page, "Start Focus");
+  await expect.poll(() => posted(seen, "/api/alerts/check-in").length).toBe(1);
+  // The 2 h request is still waiting for its answer when the mark changes.
+  await chooseMark(page, "3 h");
+  answer(429);
+
+  await expect.poll(() => posted(seen, "/api/alerts/check-in").length).toBe(2);
+  expect(posted(seen, "/api/alerts/check-in")[1].postDataJSON().mark).toBe(180);
+});
+
+test("answering the Check-in cancels its Alert, so a send still being tried stops", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  const seen = await server(page);
+  await openAt(page);
+  await turnOn(page);
+  await tap(page, "Start Focus");
+  await expect.poll(() => posted(seen, "/api/alerts/check-in").length).toBe(1);
+  const { alertId, sessionId } = posted(seen, "/api/alerts/check-in")[0].postDataJSON();
+
+  await page.clock.runFor(2 * HOUR);
+  await expect(checkInSheet(page)).toBeVisible();
+  await page.clock.runFor(GUARD);
+  await alertWorkDone(page);
+  // Its time has come, Focus still running: nothing to cancel yet.
+  expect(cancels(seen, "checkIn")).toEqual([]);
+  await checkInSheet(page).getByRole("button", { name: "Yes, keep going" }).click();
+  await expect(checkInSheet(page)).toBeHidden();
+  await expect.poll(() => cancels(seen, "checkIn").length).toBe(1);
+  expect(cancels(seen, "checkIn")[0].postDataJSON()).toEqual({ kind: "checkIn", sessionId, alertId });
+  await expect(focusLine(page, "Since 13:00")).toBeVisible();
+});
+
+test("without Alerts the running Focus's line names the Check-in, and none is scheduled", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  const seen = await server(page);
+  await openAt(page);
+  await expect(firstRun(page)).toBeVisible();
+  await firstRun(page).getByRole("button", { name: "Not now" }).click();
+  await page.clock.runFor(GUARD);
+
+  await tap(page, "Start Focus");
+  await expect(focusLine(page, "No alert on this device · Check-in at 15:00")).toBeVisible();
+  await alertWorkDone(page);
+  expect(posted(seen, "/api/alerts/check-in")).toEqual([]);
+});

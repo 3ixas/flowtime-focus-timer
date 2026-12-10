@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { POST as breakEnd } from "@/app/api/alerts/break-end/route";
 import { POST as cancel } from "@/app/api/alerts/cancel/route";
+import { POST as checkIn } from "@/app/api/alerts/check-in/route";
 import { POST as subscription } from "@/app/api/alerts/subscription/route";
 import { SCHEDULES_PER_HOUR } from "@/server/alerts/schedule";
 import { startFakePush } from "./fake-push";
@@ -118,5 +119,50 @@ describe("POST /api/alerts/break-end and /api/alerts/cancel", () => {
     for (const status of statuses) expect([200, 503]).toContain(status);
     const { data } = await asAdmin().from("alerts").select("id").eq("user_id", person.id).eq("status", "scheduled");
     expect(data).toHaveLength(1);
+  });
+});
+
+describe("POST /api/alerts/check-in and /api/alerts/cancel", () => {
+  const checkInBody = (sessionId = randomUUID()) => ({
+    sessionId,
+    at: new Date(Date.now() + 120 * 60_000).toISOString(),
+    mark: 120,
+    since: "09:14",
+  });
+
+  it("schedules the Check-in, then cancels it by kind: 200s", async () => {
+    const person = await anonymousPerson();
+    await call(subscription, "/api/alerts/subscription", push.subscription("ok"), person.token);
+    const body = checkInBody();
+
+    const scheduled = await call(checkIn, "/api/alerts/check-in", body, person.token);
+    expect(scheduled.status).toBe(200);
+    const { alertId } = (await scheduled.json()) as { alertId: string };
+    // A cancel without a kind is the Break end's: the Check-in stays.
+    expect((await call(cancel, "/api/alerts/cancel", { sessionId: body.sessionId }, person.token)).status).toBe(200);
+    const kept = await asAdmin().from("alerts").select("kind, status").eq("id", alertId).single();
+    expect(kept.data).toEqual({ kind: "checkIn", status: "scheduled" });
+
+    const cancelled = await call(cancel, "/api/alerts/cancel", { kind: "checkIn", sessionId: body.sessionId, alertId }, person.token);
+    expect(cancelled.status).toBe(200);
+    const { data } = await asAdmin().from("alerts").select("status").eq("id", alertId).single();
+    expect(data!.status).toBe("cancelled");
+  });
+
+  it("400 for a Check-in past or too far off, a mark not offered or a bad clock time; 401 without a token", async () => {
+    const person = await anonymousPerson();
+    await call(subscription, "/api/alerts/subscription", push.subscription("ok"), person.token);
+    const past = { ...checkInBody(), at: new Date(Date.now() - 60_000).toISOString() };
+    const far = { ...checkInBody(), at: new Date(Date.now() + 4 * 3_600_000).toISOString() };
+    for (const body of [past, far, { ...checkInBody(), mark: 45 }, { ...checkInBody(), since: "soon" }]) {
+      expect((await call(checkIn, "/api/alerts/check-in", body, person.token)).status).toBe(400);
+    }
+    expect((await call(cancel, "/api/alerts/cancel", { kind: "test", sessionId: randomUUID() }, person.token)).status).toBe(400);
+    expect((await call(checkIn, "/api/alerts/check-in", checkInBody())).status).toBe(401);
+  });
+
+  it("409 when the person has no live subscription", async () => {
+    const person = await anonymousPerson();
+    expect((await call(checkIn, "/api/alerts/check-in", checkInBody(), person.token)).status).toBe(409);
   });
 });

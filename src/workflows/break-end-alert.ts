@@ -14,7 +14,7 @@ export interface BreakEndRun {
    * before it was added.
    */
   personId?: string;
-  /** The planned Break end, ISO. */
+  /** The Alert's time, ISO: the planned Break end, or the Check-in. */
   at: string;
   push: DeclarativePush;
   /** The person's subscriptions when it was scheduled: used if Supabase can't be read at the time. */
@@ -35,10 +35,11 @@ export async function breakEndAlert(run: BreakEndRun): Promise<Outcome> {
 }
 
 /**
- * The check and the send are one step: each step costs Workflow events against
+ * The check and the send are one step, shared with the Check-in's run
+ * (workflows/check-in-alert.ts): each step costs Workflow events against
  * the monthly allowance, and a retried step checks again before it sends.
  */
-async function checkAndSend({ alertId, personId, push, subscriptions }: BreakEndRun): Promise<Outcome> {
+export async function checkAndSend({ alertId, personId, push, subscriptions }: BreakEndRun): Promise<Outcome> {
   "use step";
   const { attempt, maxAttempts } = getStepMetadata();
   const recipients = await currentRecipients(alertId, personId, subscriptions);

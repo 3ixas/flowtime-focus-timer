@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createECDH, randomBytes } from "node:crypto";
-import { parseBreakEnd, parseCancel, parseSubscription } from "./schedule";
+import { parseBreakEnd, parseCancel, parseCheckIn, parseSubscription } from "./schedule";
 
 const NOW = Date.parse("2026-12-06T14:00:00Z");
 const ID = "11111111-1111-4111-8111-111111111111";
@@ -83,18 +83,52 @@ describe("parseSubscription", () => {
   });
 });
 
+describe("parseCheckIn", () => {
+  const request = { sessionId: ID, at: "2026-12-06T16:00:00.000Z", mark: 120, since: "14:00" };
+
+  it("takes a Check-in ahead, with its mark and the Focus start as the app shows it", () => {
+    expect(parseCheckIn(request, NOW)).toEqual(request);
+    expect(parseCheckIn({ ...request, alertId: ALERT.toUpperCase() }, NOW)).toEqual({ ...request, alertId: ALERT });
+    expect(parseCheckIn({ ...request, since: "2:00 PM" }, NOW)?.since).toBe("2:00 PM");
+    for (const mark of [60, 90, 180]) expect(parseCheckIn({ ...request, mark }, NOW)?.mark).toBe(mark);
+  });
+
+  it("refuses a Check-in already past, one further off than the longest mark, or a malformed request", () => {
+    expect(parseCheckIn({ ...request, at: "2026-12-06T14:00:00Z" }, NOW)).toBeNull();
+    // Three hours, with ten minutes for a device clock a little ahead.
+    expect(parseCheckIn({ ...request, at: "2026-12-06T17:10:00Z" }, NOW)).not.toBeNull();
+    expect(parseCheckIn({ ...request, at: "2026-12-06T17:10:01Z" }, NOW)).toBeNull();
+    expect(parseCheckIn({ ...request, mark: 45 }, NOW)).toBeNull();
+    expect(parseCheckIn({ ...request, mark: "120" }, NOW)).toBeNull();
+    expect(parseCheckIn({ ...request, mark: undefined }, NOW)).toBeNull();
+    expect(parseCheckIn({ ...request, since: "<b>early</b>" }, NOW)).toBeNull();
+    expect(parseCheckIn({ ...request, since: undefined }, NOW)).toBeNull();
+    expect(parseCheckIn({ ...request, sessionId: "nope" }, NOW)).toBeNull();
+    expect(parseCheckIn({ ...request, alertId: `${ALERT},status.eq.sent` }, NOW)).toBeNull();
+    expect(parseCheckIn(null, NOW)).toBeNull();
+  });
+});
+
 describe("parseCancel", () => {
   it("takes a Session id", () => {
-    expect(parseCancel({ sessionId: ID })).toEqual({ sessionId: ID });
+    expect(parseCancel({ sessionId: ID })).toEqual({ kind: "breakEnd", sessionId: ID });
     expect(parseCancel({ sessionId: "x" })).toBeNull();
   });
 
   it("takes the device's Alert id when it is a uuid", () => {
-    expect(parseCancel({ sessionId: ID, alertId: ALERT })).toEqual({ sessionId: ID, alertId: ALERT });
-    expect(parseCancel({ sessionId: ID, alertId: ALERT.toUpperCase() })).toEqual({ sessionId: ID, alertId: ALERT });
-    expect(parseCancel({ sessionId: ALERT.toUpperCase() })).toEqual({ sessionId: ALERT });
-    expect(parseCancel({ sessionId: ALERT.toUpperCase(), alertId: ALERT.toUpperCase() })).toEqual({ sessionId: ALERT, alertId: ALERT });
+    expect(parseCancel({ sessionId: ID, alertId: ALERT })).toEqual({ kind: "breakEnd", sessionId: ID, alertId: ALERT });
+    expect(parseCancel({ sessionId: ID, alertId: ALERT.toUpperCase() })).toEqual({ kind: "breakEnd", sessionId: ID, alertId: ALERT });
+    expect(parseCancel({ sessionId: ALERT.toUpperCase() })).toEqual({ kind: "breakEnd", sessionId: ALERT });
+    expect(parseCancel({ sessionId: ALERT.toUpperCase(), alertId: ALERT.toUpperCase() })).toEqual({ kind: "breakEnd", sessionId: ALERT, alertId: ALERT });
     expect(parseCancel({ sessionId: ID, alertId: "x" })).toBeNull();
     expect(parseCancel({ sessionId: ID, alertId: null })).toBeNull();
+  });
+
+  it("takes either kind, the Break-end Alert unless named, and nothing else", () => {
+    expect(parseCancel({ kind: "checkIn", sessionId: ID, alertId: ALERT })).toEqual({ kind: "checkIn", sessionId: ID, alertId: ALERT });
+    expect(parseCancel({ kind: "breakEnd", sessionId: ID })).toEqual({ kind: "breakEnd", sessionId: ID });
+    expect(parseCancel({ kind: "test", sessionId: ID })).toBeNull();
+    expect(parseCancel({ kind: null, sessionId: ID })).toBeNull();
+    expect(parseCancel({ kind: "toString", sessionId: ID })).toBeNull();
   });
 });
