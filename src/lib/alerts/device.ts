@@ -4,11 +4,14 @@ import type { IDBPDatabase } from "idb";
 import type { FlowtimeDB } from "@/lib/store/local-store";
 import type { PendingAlert } from "./plan";
 
+/** This device's identity with Supabase: anonymous (for Alerts), or the account signed in. */
 export interface Identity {
   accessToken: string;
   refreshToken: string;
   /** When the access token expires, ms. */
   expiresAt: number;
+  /** The account's email: present only when signed in, absent for an anonymous identity. */
+  email?: string;
 }
 
 /** An Alert that didn't reach this device: its kind and its time. */
@@ -24,7 +27,10 @@ export interface AlertsDevice {
   on: boolean;
   /** Turned off in Settings: a choice, so the start screen doesn't offer them back. */
   turnedOff: boolean;
-  /** The anonymous identity holding this device's push subscription. */
+  /**
+   * The identity holding this device's push subscription: anonymous, or the
+   * account once signed in (it has an email then).
+   */
   identity: Identity | null;
   /** That subscription's endpoint: its sends can be looked up after the browser has lost it. */
   endpoint: string | null;
@@ -62,7 +68,12 @@ export const NO_ALERTS: AlertsDevice = {
 
 /** Alerts changed for this device in this window (Settings, the launch check): read them again. */
 export const ALERTS_CHANGED = "flowtime-alerts";
-export const alertsChanged = () => window.dispatchEvent(new Event(ALERTS_CHANGED));
+/** Announces a change to this device's Alerts; `resync` when the pending Alerts were forgotten and should be asked for again. */
+export const alertsChanged = ({ resync = false } = {}) =>
+  window.dispatchEvent(new CustomEvent<AlertsChange>(ALERTS_CHANGED, { detail: { resync } }));
+export interface AlertsChange {
+  resync: boolean;
+}
 
 export type Database = IDBPDatabase<FlowtimeDB>;
 /**

@@ -8,7 +8,7 @@
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { alertsConfigured, alertsPermission, alertsSupported, checkAlerts, createAlerts, installedApp, type MissedAlert, offerAlerts, safariTab, skipAlerts, TURN_ON_FAILED, turnOnAlerts } from "@/lib/alerts/client";
-import { ALERTS_CHANGED, type AlertsDevice, type DeviceStore, readDevice, updateDevice } from "@/lib/alerts/device";
+import { ALERTS_CHANGED, type AlertsChange, type AlertsDevice, type DeviceStore, readDevice, updateDevice } from "@/lib/alerts/device";
 import { heldAlert, type PendingAlert } from "@/lib/alerts/plan";
 import type { CheckInMinutes, Session, TimerState } from "@/lib/session/engine";
 import { clockTime } from "@/lib/session/format";
@@ -70,12 +70,14 @@ export function Alerts({
   const checked = useRef(0);
 
   /** Reads this device's Alerts again: another window, Settings or the launch check changed them. */
-  const reread = useEffectEvent(async () => {
+  const reread = useEffectEvent(async (resync: boolean) => {
     if (!open) return;
     const next = await readDevice(open);
-    // Turned on or off: the pending Alerts follow.
-    // Not before the first read: the launch's own sync covers that.
-    if (device && next.on !== device.on) void alerts?.sync();
+    // Turned on or off, signed in or out, or the pending Alerts forgotten: they
+    // follow, as the identity that holds them now. Not before the first read:
+    // the launch's own sync covers that.
+    const moved = next.on !== device?.on || next.identity?.email !== device?.identity?.email;
+    if (device && (resync || moved)) void alerts?.sync();
     setDevice(next);
     setDenied(alertsPermission() === "denied");
   });
@@ -116,7 +118,10 @@ export function Alerts({
 
   // Settings and the launch check announce their changes; a return to the app checks again.
   useEffect(() => {
-    const changed = () => void reread().catch((error: unknown) => console.error("Couldn't read the Alerts setting", error));
+    const changed = (event: Event) =>
+      void reread((event as CustomEvent<AlertsChange | null>).detail?.resync === true).catch((error: unknown) =>
+        console.error("Couldn't read the Alerts setting", error),
+      );
     const visible = () => {
       if (document.visibilityState === "visible") check();
     };

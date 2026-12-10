@@ -1,7 +1,7 @@
 // The local store: IndexedDB through `idb`, this device's source of truth.
 // Sessions and tags are kept by id; settings are one record; `device` holds
-// what stays with this device (Alerts). Later slices add the outbox and the
-// sync cursor as further object stores.
+// what stays with this device (Alerts, the identity); `outbox` holds changes
+// the server hasn't taken yet (outbox.ts). The sync slice adds the cursor.
 
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import {
@@ -19,9 +19,10 @@ import {
 } from "@/lib/session/engine";
 import type { Tag } from "@/lib/session/tags";
 import type { AlertsDevice } from "@/lib/alerts/device";
+import type { OutboxEntry } from "./outbox";
 
 const DB_NAME = "flowtime";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 export const SETTINGS_KEY = "settings";
 
 export interface FlowtimeDB extends DBSchema {
@@ -29,6 +30,7 @@ export interface FlowtimeDB extends DBSchema {
   settings: { key: string; value: Settings };
   tags: { key: string; value: Tag };
   device: { key: "alerts"; value: AlertsDevice };
+  outbox: { key: string; value: OutboxEntry };
 }
 
 export interface LocalStore {
@@ -72,6 +74,7 @@ export function openLocalStore(): LocalStore {
         }
         if (from < 2) database.createObjectStore("tags", { keyPath: "id" });
         if (from < 3) database.createObjectStore("device");
+        if (from < 4) database.createObjectStore("outbox", { keyPath: "id" });
       },
       // Another window needs a newer version: step aside so its upgrade can run.
       blocking() {

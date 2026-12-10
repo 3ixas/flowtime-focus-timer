@@ -59,10 +59,10 @@ export function parseSubscription(body: unknown): SubscriptionRequest | null {
   return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
 }
 
-/** The person the access token belongs to, as Supabase Auth checks it. */
-export async function personOf(token: string): Promise<Result<{ id: string }>> {
+/** The person the access token belongs to, as Supabase Auth checks it, and whether it is an anonymous identity. */
+export async function personOf(token: string): Promise<Result<{ id: string; anonymous: boolean }>> {
   const { data, error } = await asService().auth.getUser(token);
-  if (data.user) return { id: data.user.id };
+  if (data.user) return { id: data.user.id, anonymous: data.user.is_anonymous === true };
   if (error?.status === 401 || error?.status === 403) return { failure: "unauthorized" };
   console.error("Couldn't check the access token", error);
   return { failure: "unavailable" };
@@ -70,7 +70,7 @@ export async function personOf(token: string): Promise<Result<{ id: string }>> {
 
 /**
  * Keeps this device's push subscription for the person. Only this route
- * writes subscriptions, so every stored endpoint has passed the push-service
+ * adds subscriptions, so every stored endpoint has passed the push-service
  * check, and a person keeps at most MOST_SUBSCRIPTIONS live ones: the oldest
  * past that are retired.
  *
@@ -112,6 +112,24 @@ export async function registerSubscription(token: string, request: SubscriptionR
       .lte("created_at", excess[0].created_at);
     if (unretired) console.error("Couldn't retire the oldest subscriptions", unretired);
   }
+  return { ok: true };
+}
+
+export interface SubscriptionRemoval {
+  endpoint: string;
+}
+
+export function parseRemoval(body: unknown): SubscriptionRemoval | null {
+  const { endpoint } = (body ?? {}) as { endpoint?: unknown };
+  return allowedPushEndpoint(endpoint) ? { endpoint } : null;
+}
+
+/** Removes this device's push subscription from the person, on signing out: nothing is sent to it for them. */
+export async function removeSubscription(token: string, { endpoint }: SubscriptionRemoval): Promise<Result<{ ok: true }>> {
+  const person = await personOf(token);
+  if ("failure" in person) return person;
+  const { error } = await asService().from("push_subscriptions").delete().eq("user_id", person.id).eq("endpoint", endpoint);
+  if (error) return failed(error, "Couldn't remove the subscription");
   return { ok: true };
 }
 
@@ -193,9 +211,9 @@ export async function cancelAlerts(db: Db, personId: string, kind: AlertKind | "
   return null;
 }
 
-function cancelRun(runId: string) {
+export function cancelRun(runId: string, cancelReason = "No longer due: ended early, answered, changed or replaced") {
   return getRun(runId)
-    .cancel({ cancelReason: "No longer due: ended early, answered, changed or replaced" })
+    .cancel({ cancelReason })
     .catch((reason: unknown) => console.error("Couldn't cancel the Alert run", runId, reason));
 }
 

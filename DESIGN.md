@@ -222,7 +222,7 @@ How the loop feels in the hand: start Focus, take a Break, return, end the Sessi
 Settings open from the gear in History's header, on the flat ground, with a back chevron to History and no Session bar. Decided in [#33](https://github.com/3ixas/flowtime-focus-timer/issues/33). Renders: [`settings-iphone.png`](docs/design/screens/settings-iphone.png) and [`settings-mac.png`](docs/design/screens/settings-mac.png), light then dark.
 
 - **Groups, no headings.** Rows sit on `surface` cards (16 px radius) divided by `line` hairlines, in this order:
-  1. **Account:** "Account" with "Sign in" as its value. Signed in, the value becomes the email, and the row leads to sign out and Delete account.
+  1. **Account:** "Account" with "Sign in" as its value. Signed in, the value becomes the email, and the row leads to sign out and Delete account ([Account](#account)).
   2. **Timer:**
      - **Break ratio:** four presets (1/3, 1/4, 1/5, 1/6) in one row of 44 px choices, the chosen one filled with `ink`. The example for the chosen ratio sits to the right of the label ("9 min after 45 min"). It is the same setting as the Break length sheet.
      - **Check-in:** 1 h, 1 h 30, 2 h, 3 h, the same choices; 2 h by default. A change moves the running Focus's Check-in too, so while its Check-in is unanswered, a mark it has already passed is disabled: choosing it would make a Focus still being worked a Forgotten Focus at once.
@@ -232,7 +232,7 @@ Settings open from the gear in History's header, on the flat ground, with a back
   4. **Tags:** a row leading to the tags ([Tags](#tags)).
   5. **Data:** "Export CSV", then "Privacy", leading to the privacy note.
 - **Choices and switches** are outlined in `control` (3:1) and filled with `ink` when chosen or on.
-- **Rows a later slice wires** (Account, Privacy) show disabled at reduced opacity until then, so Settings reads whole from the start.
+- **Rows a later slice wires** show disabled at reduced opacity until then, so Settings reads whole from the start: Delete account until #46.
 - **Settings sync** with the account: Break ratio, Check-in and Chime. Alerts and Single-key shortcuts stay with the device.
 - **Export CSV** writes every ended Session, oldest first: Date, Focus start, Focus end, Focus minutes, Break start, Break end, Break minutes, Intention, Note, Tags (named, in name order, separated by "; "). Times are local ("2026-12-06 14:05"); a Break still running has its start only. Fields with a comma, quote or line break are quoted, with quotes doubled; rows end in CRLF, after a byte-order mark. The file is `flowtime-YYYY-MM-DD.csv`: the share sheet saves it on an iPhone (an installed app can't keep a download), and a Mac downloads it.
 
@@ -280,6 +280,18 @@ Flowtime never lets Elias rely on an Alert that won't come. Built in [#40](https
 - **Settings → Alerts:** the switch turns Alerts on (asking for permission in the tap) or off on this device; off cancels its pending Alerts. Its detail reads "Break end and Check-in"; outside the installed app it is disabled with "Only in the installed app", and where notifications can't work at all, "Not available here". After a denial the status line says "Notifications are off for Flowtime. Allow them in Settings → Notifications → Flowtime, then try again." (the Mac names System Settings); a failure, "Couldn't turn on alerts. Try again." or "Couldn't change alerts. Try again."
 - **Send test alert:** enabled while Alerts are on. A real Alert, "Test alert" / "Alerts reach this device.", about 10 seconds after the tap, to every live subscription of the identity. At most one a minute and ten in any 24 hours, held on the server. The status line under it says "A test alert arrives in about 10 seconds.", "One test alert a minute. Try again shortly.", "That's 10 test alerts in 24 hours. Try again later.", "Alerts stopped working. Turn them off and on again." or "Couldn't send a test alert. Try again."
 - **Mac glance:** with no working Alert the absolute time beside the phase names what is missing: "No alert · Check-in at 10:53" during Focus and "No alert · Break ends 15:01" during a Break, in place of "Since …" and "Until …". The start-screen notices wait for a larger window.
+
+## Account
+
+Signing in with an email code, signing out and the privacy note, behind Settings. Built in [#42](https://github.com/3ixas/flowtime-focus-timer/issues/42). Renders: [`account-iphone.png`](docs/design/screens/account-iphone.png) and [`account-mac.png`](docs/design/screens/account-mac.png), light then dark: the email step, the code step, signed in, the sign-out warning and the privacy note.
+
+- **Settings → Account:** the row's value is "Sign in", or the email once signed in, with a chevron. It opens the Account view on the flat ground, back chevron to Settings, no Session bar. A build without Supabase's and Turnstile's keys (a preview) shows the row disabled.
+- **Email step:** one "Email" field and "Send code" in the primary button's shape; Return sends too. Invisible Turnstile runs first; a challenge Cloudflare asks to be tapped shows under the button. "Privacy" sits below as a quiet text button.
+- **Code step:** "Enter the code sent to owner@example.com.", then a "Code" field (6 digits, one-time-code autofill, digits only, spaces and dashes dropped) and "Sign in". Below, "Send a new code" (status "New code sent.") and "Change email".
+- **Messages** (in `focus-ink`, under the field): "Flowtime isn't open for new accounts yet." for any address but the owner's until Open to others; "Check the email address."; "Too many tries. Try again in a few minutes."; "Couldn't send the code. Try again."; "That code didn't work. Check it, or send a new one."; "Couldn't sign in. Try again."
+- **Signed in:** signing in returns to Settings, whose row now shows the email. The Account view shows the email on a `surface` card, then "Sign out" and "Delete account" (disabled until account deletion, #46).
+- **Sign out** returns to Settings showing "Sign in". The device is back in device-only mode: no identity and Alerts off, so the start screen offers "Alerts off · Turn on". Until History sync (#44), History stays on the device; that slice clears it on sign-out once it is held on the account. If changes are still waiting to be sent, it asks first, in the card: "3 changes haven't synced. Sign out anyway?" ("1 change hasn't synced."), with "Sign out" filled in `ink` and "Cancel" outlined. If the device itself fails, "Couldn't sign out. Try again." shows under the card.
+- **Privacy:** a note in five short parts under semibold headings: On this device, On the server, Services, Where, and who can see it, Deleting it. It opens from Settings → Privacy and from the email step, and goes back to where it was opened. Its text scrolls as a focusable region.
 
 ## Mac
 
