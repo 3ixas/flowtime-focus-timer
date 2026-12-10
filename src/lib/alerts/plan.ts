@@ -140,3 +140,24 @@ function settle(
   // one, which would then have nothing to replace: cancel it so its id is spent.
   return pending.unconfirmed ? { cancel: pending } : { forget: pending };
 }
+
+/**
+ * The Alert the running Session wants now (its Break-end Alert during a
+ * Break, its Check-in during a Focus) and whether the server confirmed it
+ * holds that Alert. Null when none is wanted: no Session running, the Check-in
+ * answered, or the Alert's time already come.
+ */
+export function heldAlert(
+  sessions: readonly Session[],
+  checkInMinutes: number,
+  { pending, checkIn }: { pending: PendingAlert | null; checkIn: PendingAlert | null },
+  now: number,
+): { wanted: PendingAlert; held: boolean } | null {
+  const breakEnd = wantedAlert(sessions, now);
+  const wanted = breakEnd ?? wantedCheckIn(sessions, checkInMinutes, now);
+  if (!wanted) return null;
+  const stored = breakEnd ? pending : checkIn;
+  const held =
+    !!stored && !stored.unconfirmed && stored.sessionId === wanted.sessionId && ms(stored.at) === ms(wanted.at);
+  return { wanted, held };
+}

@@ -563,6 +563,10 @@ export function createAlerts(open: DeviceStore, flushed: () => Promise<void>, no
               // Two kinds: each may need a cancel and a schedule.
               for (let steps = 0; steps < 6 && !stopped && !again && (await step(settled, failed)); steps++);
             });
+            // The timer's line goes by what the device holds, which this look
+            // (or another window's, found to need nothing) may have changed:
+            // a retry that lands, back online, brings the line back.
+            alertsChanged();
             // The other kind's changes went ahead; the failed one is tried again.
             if (failures.length) throw failures[0];
           } catch (error) {
