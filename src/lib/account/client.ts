@@ -288,7 +288,7 @@ async function listPasskeys(token: string): Promise<Passkey[] | null> {
  * The signed-in account's access token, refreshed (and kept) near expiry;
  * null when the device isn't signed in or its session is gone.
  */
-async function accountToken(open: DeviceStore): Promise<string | null> {
+export async function accountToken(open: DeviceStore): Promise<string | null> {
   return exclusive(async () => {
     const { identity } = await readDevice(open);
     if (!identity?.email) return null;
