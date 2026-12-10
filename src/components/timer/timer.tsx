@@ -53,6 +53,8 @@ export function Timer() {
     load();
     return () => clearTimeout(retry);
   }, [audio]);
+  // History sync, signed in, from when the sheets have loaded.
+  useEffect(() => sheets?.keepInSync(controller), [sheets, controller]);
   const snapshot = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,

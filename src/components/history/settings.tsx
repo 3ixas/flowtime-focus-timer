@@ -33,6 +33,7 @@ export function Settings({
   sessions,
   state,
   tags,
+  notice,
   onTags,
   onAccount,
   onPrivacy,
@@ -41,6 +42,8 @@ export function Settings({
   sessions: readonly Session[];
   state: TimerState;
   tags: readonly Tag[];
+  /** Said under the Account row: what signing in added to the account. */
+  notice: string | null;
   onTags: () => void;
   onAccount: () => void;
   onPrivacy: () => void;
@@ -75,6 +78,9 @@ export function Settings({
             {accountsConfigured() && <RowChevron />}
           </span>
         </button>
+        <p role="status" className="-mt-1 pb-3 text-[14.5px] text-muted empty:hidden">
+          {notice}
+        </p>
       </div>
 
       <div className={group}>

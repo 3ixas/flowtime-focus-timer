@@ -355,13 +355,13 @@ function scriptedStore(script: {
       }
       return store.edit(basis, write);
     },
-    async saveSettings(settings) {
+    async saveSettings(change, now) {
       await wait(script.write);
       if (failWrites > 0) {
         failWrites -= 1;
         throw new Error("write failed");
       }
-      return store.saveSettings(settings);
+      return store.saveSettings(change, now);
     },
   };
 }

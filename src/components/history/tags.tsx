@@ -12,6 +12,7 @@ import {
   type TagProblem,
 } from "@/lib/session/tags";
 import { loadTags, removeTag, RETRY_MS, saveTag, untilWritten } from "@/lib/store/tag-store";
+import { HISTORY_CHANGED } from "@/lib/sync/client";
 import type { TimerController } from "@/components/timer/timer-controller";
 
 const PROBLEMS: Record<TagProblem, string> = {
@@ -72,11 +73,15 @@ export function useTags(controller: TimerController): TagsApi {
     const onShow = () => {
       if (document.visibilityState === "visible") void load();
     };
+    // Another device's change, taken by sync.
+    const synced = () => void load();
     window.addEventListener("focus", onShow);
     document.addEventListener("visibilitychange", onShow);
+    window.addEventListener(HISTORY_CHANGED, synced);
     return () => {
       window.removeEventListener("focus", onShow);
       document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener(HISTORY_CHANGED, synced);
     };
   }, [load]);
 

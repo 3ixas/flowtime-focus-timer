@@ -1,6 +1,7 @@
 // The account behind Settings' Account row (#42, #43; DESIGN.md, Account):
 // sign in with a passkey or a 6-digit email code, add a passkey, or, signed
-// in, sign out. And the privacy note, linked from here and from Settings.
+// in, sign out. Signing in adds this device's History to the account (#44).
+// And the privacy note, linked from here and from Settings.
 import { useCallback, useEffect, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 import {
   accountOf,
@@ -10,6 +11,7 @@ import {
   CEREMONY_EARLY_MS,
   type Ceremony,
   fresh,
+  joinHistory,
   looksLikeEmail,
   normalEmail,
   type Passkey,
@@ -148,18 +150,29 @@ function useCeremony<Options>(prepare: (() => Promise<Ceremony<Options>>) | null
   return { start, again };
 }
 
-/** Settings → Account. Signing in or out returns to Settings, whose Account row shows the result. */
+/** What Settings says once this device's History has joined the account. */
+export const addedText = (count: number) =>
+  `Added ${count} ${count === 1 ? "Session" : "Sessions"} from this device.`;
+
+/**
+ * Settings → Account. Signing in or out returns to Settings, whose Account
+ * row shows the result; signing in that added this device's Sessions to the
+ * account says so there (`done`'s notice).
+ */
 export function AccountView({
   controller,
   onPrivacy,
-  done,
+  done: returned,
 }: {
   controller: TimerController;
   onPrivacy: () => void;
-  done: () => void;
+  done: (notice?: string) => void;
 }) {
   const open = useDeviceStore(controller);
   const device = useDevice(open);
+  // Set once the sign-in has added this device's History to the account.
+  const notice = useRef<string | undefined>(undefined);
+  const done = () => returned(notice.current);
   // Signing in: the sign-in steps stay until it has finished, though the
   // device is already the account's.
   const [signingIn, setSigningIn] = useState(false);
@@ -173,6 +186,14 @@ export function AccountView({
     setSigningIn(true);
     try {
       const result = await work();
+      if (result === "signedIn" || result === "addPasskey") {
+        // Joined without asking; said only once the Sessions are on the account.
+        const added = await joinHistory(open).catch((error: unknown) => {
+          console.error("Couldn't add this device's History", error);
+          return 0;
+        });
+        if (added > 0) notice.current = addedText(added);
+      }
       then?.(result);
       return result;
     } finally {
@@ -395,7 +416,7 @@ function SignedIn({
       live = false;
     };
   }, [open]);
-  // Changes the server hasn't taken: asked about before they're dropped.
+  // Changes the server hasn't taken: asked about before signing out.
   const [unsent, setUnsent] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -529,11 +550,12 @@ export function PrivacyView() {
   return (
     <div className="mt-1 flex flex-col gap-5 pb-6 text-base">
       <Part title="On this device">
-        Your Sessions, Notes, tags and settings. They stay on this device.
+        Your Sessions, Notes, tags and settings. Without an account, they stay on this device.
       </Part>
       <Part title="On the server">
         With Alerts on, this device’s push subscription and its Alerts: when each was due and whether it was delivered.
-        With an account, your email address and your passkeys’ public keys.
+        With an account, your email address, your passkeys’ public keys, and your Sessions, Notes, tags and settings,
+        so your devices share them.
       </Part>
       <Part title="Services">
         Supabase holds the server’s data, Vercel runs the app and schedules Alerts, Apple Push delivers them, Resend
@@ -543,8 +565,9 @@ export function PrivacyView() {
         The server’s data is held in the UK. Flowtime’s owner can technically see what is stored there.
       </Part>
       <Part title="Deleting it">
-        Signing out removes this device’s subscription. Delete account, coming soon, will remove everything the server
-        holds about you. Clearing this site’s data in your browser removes what’s on this device.
+        Signing out removes this device’s subscription and the History it has synced; the account keeps it. Delete
+        account, coming soon, will remove everything the server holds about you. Clearing this site’s data in your
+        browser removes what’s on this device.
       </Part>
     </div>
   );

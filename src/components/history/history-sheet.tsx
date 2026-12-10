@@ -69,6 +69,8 @@ export default function HistorySheet({
   onClose: () => void;
 }) {
   const [view, setView] = useState<View>({ name: "list" });
+  // Said in Settings after a sign-in added this device's Sessions to the account.
+  const [accountNotice, setAccountNotice] = useState<string | null>(null);
   const { dialogProps, pullProps, close } = useDismissableSheet(onClose);
   const now = controller.time();
   // A Session deleted meanwhile (another window) leaves nothing to edit.
@@ -143,13 +145,24 @@ export default function HistorySheet({
               state={state}
               tags={tags.tags}
               onTags={() => setView({ name: "tags" })}
-              onAccount={() => setView({ name: "account" })}
+              notice={accountNotice}
+              onAccount={() => {
+                setAccountNotice(null);
+                setView({ name: "account" });
+              }}
               onPrivacy={() => setView({ name: "privacy", from: "settings" })}
             />
           )}
           {shown.name === "tags" && <TagsView api={tags} />}
           {shown.name === "account" && (
-            <AccountView controller={controller} onPrivacy={() => setView({ name: "privacy", from: "account" })} done={toSettings} />
+            <AccountView
+              controller={controller}
+              onPrivacy={() => setView({ name: "privacy", from: "account" })}
+              done={(notice) => {
+                setAccountNotice(notice ?? null);
+                toSettings();
+              }}
+            />
           )}
           {shown.name === "privacy" && <PrivacyView />}
           {shown.name === "edit" && editing && (

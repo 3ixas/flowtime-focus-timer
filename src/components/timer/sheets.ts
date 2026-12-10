@@ -4,6 +4,7 @@
 // The chime comes with them: the timer takes no tap until they have loaded.
 export { createChime } from "./chime";
 export { Alerts } from "./alerts";
+export { keepInSync } from "./sync";
 export { BreakLengthSheet } from "./break-length-sheet";
 export { glanceOf, Phase, Stage } from "./stage";
 export { CheckInSheet, CorrectionSheet } from "./check-in-sheets";

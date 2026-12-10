@@ -1,7 +1,9 @@
 // The local store: IndexedDB through `idb`, this device's source of truth.
 // Sessions and tags are kept by id; settings are one record; `device` holds
-// what stays with this device (Alerts, the identity); `outbox` holds changes
-// the server hasn't taken yet (outbox.ts). The sync slice adds the cursor.
+// what stays with this device (Alerts, the identity); `outbox` holds the
+// records changed since the server last took them (outbox.ts), marked in the
+// same transaction as each write; `sync` holds how far this device has
+// pulled the account's changes (`src/lib/sync`).
 
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import {
@@ -19,18 +21,28 @@ import {
 } from "@/lib/session/engine";
 import type { Tag } from "@/lib/session/tags";
 import type { AlertsDevice } from "@/lib/alerts/device";
-import type { OutboxEntry } from "./outbox";
+import type { StoredSettings } from "@/lib/sync/merge";
+import { mark, outboxChanged, type OutboxEntry, outboxKey } from "./outbox";
 
-const DB_NAME = "flowtime";
-const DB_VERSION = 4;
+export const DB_NAME = "flowtime";
+const DB_VERSION = 5;
 export const SETTINGS_KEY = "settings";
+
+/** How far this device has pulled the account's changes. */
+export interface SyncState {
+  /** The account's user id: another account starts from the beginning. */
+  account: string;
+  /** The last change pulled, in the server's order. */
+  cursor: number;
+}
 
 export interface FlowtimeDB extends DBSchema {
   sessions: { key: string; value: Session };
-  settings: { key: string; value: Settings };
+  settings: { key: string; value: StoredSettings };
   tags: { key: string; value: Tag };
   device: { key: "alerts"; value: AlertsDevice };
   outbox: { key: string; value: OutboxEntry };
+  sync: { key: "state"; value: SyncState };
 }
 
 export interface LocalStore {
@@ -57,16 +69,18 @@ export interface LocalStore {
    */
   edit(basis: Session | null, write: Session): Promise<Landed>;
   loadSettings(): Promise<Settings>;
-  saveSettings(settings: Settings): Promise<void>;
+  /** Writes a change to the settings, each changed field stamped at `now` for sync. */
+  saveSettings(change: Partial<Settings>, now: number): Promise<void>;
   /** The database, for what loads later: the tags (`tag-store.ts`) and Alerts. */
   database?(): Promise<IDBPDatabase<FlowtimeDB>>;
 }
 
-export function openLocalStore(): LocalStore {
+/** `name`: another database, for a simulated device in tests. */
+export function openLocalStore(name = DB_NAME): LocalStore {
   let db: Promise<IDBPDatabase<FlowtimeDB>> | null = null;
   const connect = () => {
     if (db) return db;
-    const opening = openDB<FlowtimeDB>(DB_NAME, DB_VERSION, {
+    const opening = openDB<FlowtimeDB>(name, DB_VERSION, {
       upgrade(database, from) {
         if (from < 1) {
           database.createObjectStore("sessions", { keyPath: "id" });
@@ -75,6 +89,7 @@ export function openLocalStore(): LocalStore {
         if (from < 2) database.createObjectStore("tags", { keyPath: "id" });
         if (from < 3) database.createObjectStore("device");
         if (from < 4) database.createObjectStore("outbox", { keyPath: "id" });
+        if (from < 5) database.createObjectStore("sync");
       },
       // Another window needs a newer version: step aside so its upgrade can run.
       blocking() {
@@ -99,12 +114,15 @@ export function openLocalStore(): LocalStore {
       return (await connect()).getAll("sessions");
     },
     async commit(basis, sessions) {
-      const tx = (await connect()).transaction("sessions", "readwrite");
+      const tx = (await connect()).transaction(["sessions", "outbox"], "readwrite");
+      const store = tx.objectStore("sessions");
+      const outbox = tx.objectStore("outbox");
+      const changed = mark(outbox, sessions.map((session) => outboxKey.session(session.id)));
       // The writes are queued straight from the read's result, while the
       // transaction is still active. `tx.done` is awaited alongside, so an
       // abort is reported once rather than also as an unhandled rejection.
       const writing = (async () => {
-        const stored = await tx.store.getAll();
+        const stored = await store.getAll();
         const byId = new Map(stored.map((session) => [session.id, session]));
         // Undo reopening a Focus across a Session another window added since
         // is refused like a phase change: its end is a phase field.
@@ -120,7 +138,7 @@ export function openLocalStore(): LocalStore {
             return previous ? rebaseEdit(previous, session, basis) : null;
           });
           if (rebased.every((session) => session !== null)) {
-            await Promise.all(rebased.map((session) => tx.store.put(session)));
+            await Promise.all(rebased.map((session) => store.put(session)));
           }
           return false;
         }
@@ -128,33 +146,58 @@ export function openLocalStore(): LocalStore {
         await Promise.all(
           sessions.map((session) => {
             const previous = byId.get(session.id);
-            if (!previous) return tx.store.put(session);
+            if (!previous) return store.put(session);
             const merged = mergeSession(previous, session, basis);
             if (keptStored(merged, session)) asWritten = false;
-            return tx.store.put(merged);
+            return store.put(merged);
           }),
         );
         return asWritten;
       })();
-      const [wrote] = await Promise.all([writing, tx.done]);
+      // Marked even when nothing is written: sending a record unchanged is harmless.
+      const [wrote] = await Promise.all([writing, changed, tx.done]);
+      outboxChanged();
       return wrote;
     },
     async edit(basis, write) {
-      const tx = (await connect()).transaction("sessions", "readwrite");
+      const tx = (await connect()).transaction(["sessions", "outbox"], "readwrite");
+      const store = tx.objectStore("sessions");
       const writing = (async () => {
-        const { record, landed } = landEdit(await tx.store.getAll(), basis, write);
-        if (record) await tx.store.put(record);
+        const { record, landed } = landEdit(await store.getAll(), basis, write);
+        if (record) await Promise.all([store.put(record), mark(tx.objectStore("outbox"), [outboxKey.session(record.id)])]);
         return landed;
       })();
       const [wrote] = await Promise.all([writing, tx.done]);
+      outboxChanged();
       return wrote;
     },
     async loadSettings() {
       const stored = await (await connect()).get("settings", SETTINGS_KEY);
-      return { ...DEFAULT_SETTINGS, ...stored };
+      // The edit times are sync's.
+      return {
+        breakRatio: stored?.breakRatio ?? DEFAULT_SETTINGS.breakRatio,
+        checkInMinutes: stored?.checkInMinutes ?? DEFAULT_SETTINGS.checkInMinutes,
+        chime: stored?.chime ?? DEFAULT_SETTINGS.chime,
+      };
     },
-    async saveSettings(settings) {
-      await (await connect()).put("settings", settings, SETTINGS_KEY);
+    async saveSettings(change, now) {
+      const tx = (await connect()).transaction(["settings", "outbox"], "readwrite");
+      const store = tx.objectStore("settings");
+      const writing = (async () => {
+        const stored = await store.get(SETTINGS_KEY);
+        const updatedAt = { ...stored?.updatedAt };
+        for (const field of Object.keys(change) as (keyof Settings)[]) {
+          // Later than the edit it replaces, even when a clock set back says otherwise.
+          const previous = updatedAt[field];
+          updatedAt[field] = new Date(previous === undefined ? now : Math.max(now, Date.parse(previous) + 1)).toISOString();
+        }
+        await Promise.all([
+          store.put({ ...DEFAULT_SETTINGS, ...stored, ...change, updatedAt }, SETTINGS_KEY),
+          mark(tx.objectStore("outbox"), [outboxKey.settings]),
+        ]);
+      })();
+      await Promise.all([writing, tx.done]);
+      outboxChanged();
     },
   };
 }

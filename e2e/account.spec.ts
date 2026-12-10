@@ -3,8 +3,10 @@ import { expect, type Locator, test, type Page, type Request } from "@playwright
 
 // The account (#42, #43): Settings → Account signs in with a passkey or a
 // 6-digit email code behind invisible Turnstile, offers a passkey after a code
-// sign-in, converts the device's anonymous identity, and signs out to
-// device-only mode, warning first about changes not yet sent; the privacy
+// sign-in, converts the device's anonymous identity, adds the device's
+// History to the account (#44), and signs out to device-only mode, clearing
+// the History the account holds and warning first about changes not yet
+// sent; the privacy
 // note opens from sign-in and from Settings. Every test runs as the installed
 // Home Screen app, where the passkey prompt comes from the system. The passkey
 // itself is stood in for here (WebKit under Playwright has no authenticator);
@@ -113,12 +115,27 @@ async function installedApp(page: Page) {
   });
 }
 
+/** A synced record, as the server holds it. */
+interface Held {
+  kind: string;
+  id: string;
+  fields: Record<string, unknown>;
+  stamps: Record<string, string>;
+  seq: number;
+}
+
 interface Server {
   requests: Request[];
+  /** The account's synced records: what History sync pushed, and any the test put there. */
+  records: Held[];
 }
 
 const ANONYMOUS = { access_token: "anonymous-1", refresh_token: "anonymous-refresh", expires_in: 3600, user: { id: "visitor", is_anonymous: true } };
-const ACCOUNT = { access_token: "account-1", refresh_token: "account-refresh", expires_in: 3600, user: { id: "owner", email: EMAIL, is_anonymous: false } };
+/** An access token as Supabase Auth issues them: a JWT naming the account. */
+const jwt = (claims: object) =>
+  ["{\"alg\":\"HS256\"}", JSON.stringify(claims), "signature"].map((part) => Buffer.from(part).toString("base64url")).join(".");
+const ACCOUNT_TOKEN = jwt({ sub: "6f0c3d2e-0000-4000-8000-000000000001", is_anonymous: false });
+const ACCOUNT = { access_token: ACCOUNT_TOKEN, refresh_token: "account-refresh", expires_in: 3600, user: { id: "owner", email: EMAIL, is_anonymous: false } };
 /** A passkey challenge, each one new: valid for 5 minutes of the page's clock. */
 const challenges = { count: 0 };
 const challenge = () => {
@@ -142,9 +159,11 @@ async function server(
     passkeyVerify = 200,
     failedChallenges = 0,
     challengeRefusal = 500,
+    push = 200,
+    records = [] as Held[],
   } = {},
 ): Promise<Server> {
-  const seen: Server = { requests: [] };
+  const seen: Server = { requests: [], records };
   await page.route(`${SUPABASE}/**`, async (route) => {
     seen.requests.push(route.request());
     const path = new URL(route.request().url()).pathname;
@@ -193,6 +212,21 @@ async function server(
       return route.fulfill({ json: ACCOUNT });
     }
     if (path === "/auth/v1/logout") return route.fulfill({ status: 204 });
+    // History sync: the records, merged by the server (here, the later push replaces).
+    if (path === "/rest/v1/rpc/push_records") {
+      if (push !== 200) return route.fulfill({ status: push, json: {} });
+      for (const change of route.request().postDataJSON().changes as Held[]) {
+        const index = records.findIndex((held) => held.kind === change.kind && held.id === change.id);
+        const next = { ...change, seq: Math.max(0, ...records.map((held) => held.seq)) + 1 };
+        if (index === -1) records.push(next);
+        else records[index] = next;
+      }
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/rest/v1/records") {
+      const after = Number(/^gt\.(\d+)$/.exec(new URL(route.request().url()).searchParams.get("seq") ?? "")?.[1] ?? 0);
+      return route.fulfill({ json: records.filter((held) => held.seq > after).sort((a, b) => a.seq - b.seq) });
+    }
     return route.fulfill({ status: 404, json: {} });
   });
   await page.route("**/api/**", async (route) => {
@@ -244,7 +278,7 @@ async function expectNoAxeViolations(page: Page, state: string) {
 }
 
 interface StoreOp {
-  store: "device" | "outbox";
+  store: "device" | "outbox" | "sessions";
   op: "get" | "put" | "count";
   key?: string;
   value?: unknown;
@@ -270,6 +304,39 @@ function local<T>(page: Page, { store, op, key, value }: StoreOp): Promise<T> {
       }),
     { store, op, key, value },
   );
+}
+
+/** A closed Session from `start`, 25 minutes of Focus, every field edited at its end. */
+function closedSession(id: string, start: number) {
+  const iso = (time: number) => new Date(time).toISOString();
+  const end = start + 25 * MINUTE;
+  const fields = {
+    focusStart: iso(start),
+    focusEnd: iso(end),
+    breakRatio: 5,
+    breakStart: null,
+    breakPlannedEnd: null,
+    breakEnd: null,
+    endedAt: iso(end),
+    checkInAnsweredAt: null,
+    intention: null,
+    note: null,
+    tagIds: [],
+    origin: "timer",
+    deletedAt: null,
+  };
+  const stamps = Object.fromEntries(Object.keys(fields).map((field) => [field, iso(end)]));
+  return { fields, stamps, session: { id, ...fields, updatedAt: stamps, lastSeenAt: iso(end) } };
+}
+
+const CLOSED = ["5b1f0000-0000-4000-8000-00000000000a", "5b1f0000-0000-4000-8000-00000000000b", "5b1f0000-0000-4000-8000-00000000000c"];
+
+/** Sessions on this device made before sync (or while signed out): each marked to send. */
+async function sessionsOnDevice(page: Page, ids: string[]) {
+  for (const [index, id] of ids.entries()) {
+    await local(page, { store: "sessions", op: "put", value: closedSession(id, T0.getTime() - (index + 2) * HOUR).session });
+    await local(page, { store: "outbox", op: "put", value: { id: `session:${id}`, madeAt: T0.toISOString(), version: id } });
+  }
 }
 
 const storedDevice = (page: Page) =>
@@ -336,7 +403,7 @@ for (const scheme of ["light", "dark"] as const) {
     expect(verify.postDataJSON()).toEqual({ type: "email", email: EMAIL, token: "123456" });
     // No anonymous identity on this device: nothing to join.
     expect(requested(seen, "/api/account/join")).toEqual([]);
-    expect((await storedDevice(page))?.identity).toMatchObject({ email: EMAIL, accessToken: "account-1" });
+    expect((await storedDevice(page))?.identity).toMatchObject({ email: EMAIL, accessToken: ACCOUNT_TOKEN });
     await expectNoAxeViolations(page, "Settings, signed in");
 
     await accountRow(page).click();
@@ -364,13 +431,13 @@ test("converts the device's anonymous identity: the subscription moves and the r
   await openSettings(page);
   await signIn(page);
   const [join] = requested(seen, "/api/account/join");
-  expect(await bearer(join)).toBe("Bearer account-1");
+  expect(await bearer(join)).toBe(`Bearer ${ACCOUNT_TOKEN}`);
   expect(join.postDataJSON()).toEqual({ anonymous: "anonymous-1" });
   const subscriptions = requested(seen, "/api/alerts/subscription");
-  expect(await bearer(subscriptions.at(-1)!)).toBe("Bearer account-1");
+  expect(await bearer(subscriptions.at(-1)!)).toBe(`Bearer ${ACCOUNT_TOKEN}`);
   // The anonymous identity's Alert was cancelled by the join: the Break's is scheduled again, as the account.
   await expect.poll(() => requested(seen, "/api/alerts/break-end").length).toBe(2);
-  expect(await bearer(requested(seen, "/api/alerts/break-end")[1])).toBe("Bearer account-1");
+  expect(await bearer(requested(seen, "/api/alerts/break-end")[1])).toBe(`Bearer ${ACCOUNT_TOKEN}`);
   // Later requests go as the account.
   expect((await storedDevice(page))?.identity).toMatchObject({ email: EMAIL });
 });
@@ -397,7 +464,7 @@ test("a join that fails leaves the device as it was, and the running Break's Ale
   await account.getByRole("button", { name: "Sign in" }).click();
   await expect(problem(account)).toHaveText("Couldn’t sign in. Try again.");
   // The session the code started is ended; the device keeps its anonymous identity.
-  expect(await bearer(requested(seen, "/auth/v1/logout")[0])).toBe("Bearer account-1");
+  expect(await bearer(requested(seen, "/auth/v1/logout")[0])).toBe(`Bearer ${ACCOUNT_TOKEN}`);
   expect((await storedDevice(page))?.identity).toMatchObject({ accessToken: "anonymous-1" });
   // The join may have cancelled its Alert on the server: it is asked for again.
   await expect.poll(() => requested(seen, "/api/alerts/break-end").length).toBe(2);
@@ -447,7 +514,7 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("signing out returns the device to device-only mode and keeps its History", async ({ page }) => {
+test("signing out returns the device to device-only mode; the account keeps its History, the device keeps the open Session", async ({ page }) => {
   await installedApp(page);
   const seen = await server(page);
   await openAt(page);
@@ -458,9 +525,12 @@ test("signing out returns the device to device-only mode and keeps its History",
   await page.clock.runFor(50 * MINUTE);
   await tap(page, "Take a break");
   await tap(page, "Start break");
+  await sessionsOnDevice(page, [CLOSED[0], CLOSED[1]]);
   await openSettings(page);
   await signIn(page);
   await expect.poll(() => requested(seen, "/api/alerts/break-end").length).toBe(2);
+  // The closed Sessions went to the account; the open one (the running Break) waits until it ends.
+  expect(seen.records.map((held) => held.id).sort()).toEqual([CLOSED[0], CLOSED[1]]);
   const { sessionId, alertId } = requested(seen, "/api/alerts/break-end")[1].postDataJSON();
 
   await accountRow(page).click();
@@ -470,15 +540,18 @@ test("signing out returns the device to device-only mode and keeps its History",
 
   // On the server, as the account: the Break's Alert cancelled, this device's subscription removed, the session ended.
   const cancel = requested(seen, "/api/alerts/cancel").at(-1)!;
-  expect(await bearer(cancel)).toBe("Bearer account-1");
+  expect(await bearer(cancel)).toBe(`Bearer ${ACCOUNT_TOKEN}`);
   expect(cancel.postDataJSON()).toEqual({ kind: "breakEnd", sessionId, alertId });
   const [removed] = requested(seen, "/api/alerts/subscription").filter((request) => request.method() === "DELETE");
   expect(removed.postDataJSON()).toEqual({ endpoint: "https://web.push.apple.com/device" });
-  expect(await bearer(removed)).toBe("Bearer account-1");
-  expect(await bearer(requested(seen, "/auth/v1/logout")[0])).toBe("Bearer account-1");
+  expect(await bearer(removed)).toBe(`Bearer ${ACCOUNT_TOKEN}`);
+  expect(await bearer(requested(seen, "/auth/v1/logout")[0])).toBe(`Bearer ${ACCOUNT_TOKEN}`);
 
-  // Device-only: no identity, Alerts off; History stays until it syncs to the account (#44).
+  // Device-only: no identity, Alerts off; the account's History gone from the device, the open Session kept.
   expect(await storedDevice(page)).toMatchObject({ identity: null, on: false, pending: null });
+  expect(await local<number>(page, { store: "sessions", op: "count" })).toBe(1);
+  // Only the open Session is still marked: it joins the account once it closes and someone signs in.
+  expect(await local<number>(page, { store: "outbox", op: "count" })).toBe(1);
   await view(page, "Settings").getByRole("button", { name: "Back" }).click();
   await expect(view(page, "History").getByText("Focus", { exact: true }).first()).toBeVisible();
   const signedOutRequests = seen.requests.length;
@@ -496,15 +569,16 @@ for (const scheme of ["light", "dark"] as const) {
   test(`signing out warns first about changes not yet sent, ${scheme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await installedApp(page);
-    const seen = await server(page);
+    const seen = await server(page, { push: 503 });
     await openAt(page);
     await page.getByRole("dialog", { name: "Know when time is up" }).getByRole("button", { name: "Not now" }).click();
+    // Three Sessions the server can't take yet.
+    await sessionsOnDevice(page, CLOSED);
     await openSettings(page);
     await signIn(page);
-    // Three changes the server hasn't taken (History sync fills the outbox).
-    for (const id of ["a", "b", "c"]) {
-      await local(page, { store: "outbox", op: "put", value: { id, madeAt: T0.toISOString() } });
-    }
+    expect(requested(seen, "/rest/v1/rpc/push_records").length).toBeGreaterThan(0);
+    // Not added: nothing says so.
+    await expect(view(page, "Settings").getByText(/^Added /)).toHaveCount(0);
 
     await accountRow(page).click();
     const account = view(page, "Account");
@@ -521,7 +595,38 @@ for (const scheme of ["light", "dark"] as const) {
     await account.getByRole("button", { name: "Sign out" }).click();
     await account.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click();
     await expect(accountRow(page)).toHaveAccessibleName(/Account\s*Sign in/);
+    // What the account doesn't hold stays on the device, marked, to join it at the next sign-in.
+    expect(await local<number>(page, { store: "sessions", op: "count" })).toBe(3);
+    expect(await local<number>(page, { store: "outbox", op: "count" })).toBe(3);
+  });
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`signing in adds the device's History to the account, and says so, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await installedApp(page);
+    // One Session the account already holds, from another device.
+    const other = closedSession(CLOSED[2], T0.getTime() - 30 * HOUR);
+    const seen = await server(page, { records: [{ kind: "session", id: CLOSED[2], fields: other.fields, stamps: other.stamps, seq: 1 }] });
+    await openAt(page);
+    await page.getByRole("dialog", { name: "Know when time is up" }).getByRole("button", { name: "Not now" }).click();
+    await sessionsOnDevice(page, [CLOSED[0], CLOSED[1]]);
+    await openSettings(page);
+    await signIn(page);
+
+    await expect(view(page, "Settings").getByRole("status")).toHaveText("Added 2 Sessions from this device.");
+    const [pushed] = requested(seen, "/rest/v1/rpc/push_records");
+    expect(await bearer(pushed)).toBe(`Bearer ${ACCOUNT_TOKEN}`);
+    expect(seen.records.map((held) => held.id).sort()).toEqual([...CLOSED].sort());
+    // The account's Session came to this device too.
+    expect(await local<number>(page, { store: "sessions", op: "count" })).toBe(3);
     expect(await local<number>(page, { store: "outbox", op: "count" })).toBe(0);
+    await expectNoAxeViolations(page, "Settings, History added");
+
+    // Opening Account clears the notice.
+    await accountRow(page).click();
+    await view(page, "Account").getByRole("button", { name: "Back" }).click();
+    await expect(view(page, "Settings").getByText(/^Added /)).toHaveCount(0);
   });
 }
 
@@ -564,6 +669,9 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(privacy.getByRole("heading", { name: heading })).toBeVisible();
     }
     await expect(privacy).toContainText("held in the UK");
+    // Synced History is on the server, and signing out takes this device's copy.
+    await expect(privacy).toContainText("your Sessions, Notes, tags and settings, so your devices share them");
+    await expect(privacy).toContainText("Signing out removes this device’s subscription and the History it has synced; the account keeps it.");
     await expect(privacy).toContainText("Flowtime’s owner can technically see what is stored there.");
     for (const service of ["Supabase", "Vercel", "Apple Push", "Resend", "Cloudflare"]) await expect(privacy).toContainText(service);
     await expectNoAxeViolations(page, "privacy note");
@@ -630,7 +738,7 @@ for (const scheme of ["light", "dark"] as const) {
       response: { authenticatorData: "ZGF0YQ", signature: "c2lnbmF0dXJl", userHandle: "b3duZXI" },
     });
     expect(requested(seen, "/auth/v1/otp")).toEqual([]);
-    expect((await storedDevice(page))?.identity).toMatchObject({ email: EMAIL, accessToken: "account-1" });
+    expect((await storedDevice(page))?.identity).toMatchObject({ email: EMAIL, accessToken: ACCOUNT_TOKEN });
   });
 }
 
@@ -647,9 +755,9 @@ test("a passkey sign-in converts the device's anonymous identity, as the email c
   await view(page, "Account").getByRole("button", { name: "Sign in with passkey" }).click();
   await expect(accountRow(page)).toHaveAccessibleName(new RegExp(EMAIL));
   const [join] = requested(seen, "/api/account/join");
-  expect(await bearer(join)).toBe("Bearer account-1");
+  expect(await bearer(join)).toBe(`Bearer ${ACCOUNT_TOKEN}`);
   expect(join.postDataJSON()).toEqual({ anonymous: "anonymous-1" });
-  expect(await bearer(requested(seen, "/api/alerts/subscription").at(-1)!)).toBe("Bearer account-1");
+  expect(await bearer(requested(seen, "/api/alerts/subscription").at(-1)!)).toBe(`Bearer ${ACCOUNT_TOKEN}`);
 });
 
 for (const scheme of ["light", "dark"] as const) {
@@ -706,9 +814,9 @@ for (const scheme of ["light", "dark"] as const) {
     await account.getByRole("button", { name: "Sign in" }).click();
 
     await expect(account.getByText("Sign in with a passkey next time, instead of a code.")).toBeVisible();
-    expect(await bearer(requested(seen, "/auth/v1/passkeys").at(-1)!)).toBe("Bearer account-1");
+    expect(await bearer(requested(seen, "/auth/v1/passkeys").at(-1)!)).toBe(`Bearer ${ACCOUNT_TOKEN}`);
     await expect.poll(() => requested(seen, "/auth/v1/passkeys/registration/options").length).toBe(1);
-    expect(await bearer(requested(seen, "/auth/v1/passkeys/registration/options")[0])).toBe("Bearer account-1");
+    expect(await bearer(requested(seen, "/auth/v1/passkeys/registration/options")[0])).toBe(`Bearer ${ACCOUNT_TOKEN}`);
     await expectNoAxeViolations(page, "passkey offer");
 
     await account.getByRole("button", { name: "Add passkey" }).click();
@@ -717,7 +825,7 @@ for (const scheme of ["light", "dark"] as const) {
     expect(call.kind).toBe("create");
     expect(call.activated).toBe(true);
     const [verify] = requested(seen, "/auth/v1/passkeys/registration/verify");
-    expect(await bearer(verify)).toBe("Bearer account-1");
+    expect(await bearer(verify)).toBe(`Bearer ${ACCOUNT_TOKEN}`);
     expect(verify.postDataJSON()).toMatchObject({
       challenge_id: expect.stringMatching(/^challenge-/),
       credential: { id: "AQIDBA", type: "public-key", response: { attestationObject: "YXR0ZXN0YXRpb24", transports: ["internal", "hybrid"] } },
