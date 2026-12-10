@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { dayLight, subscribeMinutes } from "./day-light";
+import { dayLight, mixColours, subscribeMinutes } from "./day-light";
 
 const at = (h: number, m = 0) => dayLight(new Date(2026, 11, 6, h, m, 30));
 
@@ -64,5 +64,15 @@ describe("subscribeMinutes", () => {
     stop();
     document.dispatchEvent(new Event("visibilitychange"));
     expect(wake).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("mixColours", () => {
+  it("mixes as color-mix in srgb does, rounding each channel", () => {
+    expect(mixColours("#000000", "#ffffff", 0)).toBe("#000000");
+    expect(mixColours("#000000", "#ffffff", 1)).toBe("#ffffff");
+    expect(mixColours("#111218", "#2a211b", 0.5)).toBe("#1e1a1a");
+    // Resolved custom properties can carry a leading space.
+    expect(mixColours(" #f4e6d6", " #e3e3ea", 0.25)).toBe("#f0e5db");
   });
 });
