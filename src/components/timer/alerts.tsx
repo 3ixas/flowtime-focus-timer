@@ -5,7 +5,7 @@
 // didn't arrive. While they are on, the server's pending Break-end Alert and
 // Check-in follow the running Session. A Safari tab on an iPhone gets the
 // steps for adding Flowtime to the Home Screen, once. Loaded with the timer's sheets.
-import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { alertsConfigured, alertsPermission, alertsSupported, checkAlerts, createAlerts, installedApp, type MissedAlert, offerAlerts, safariTab, skipAlerts, TURN_ON_FAILED, turnOnAlerts } from "@/lib/alerts/client";
 import { ALERTS_CHANGED, type AlertsDevice, type DeviceStore, readDevice, updateDevice } from "@/lib/alerts/device";
@@ -159,7 +159,21 @@ export function Alerts({
     if (phase === "focus" && (lastPhase === "start" || lastPhase === "breakEnded")) setSaid(null);
   }
   const stored = device?.missed ?? null;
-  const saying = !!(slot && (phase === "start" || phase === "breakEnded") && open && device);
+  // On screen, not just in the page: the Mac glance hides the notices until
+  // the window is larger, and a notice nobody saw isn't said.
+  const slotShown = useSyncExternalStore(
+    useCallback(
+      (changed: () => void) => {
+        const view = slot?.ownerDocument.defaultView;
+        view?.addEventListener("resize", changed);
+        return () => view?.removeEventListener("resize", changed);
+      },
+      [slot],
+    ),
+    () => !!slot && slot.getClientRects().length > 0,
+    () => false,
+  );
+  const saying = !!(slotShown && (phase === "start" || phase === "breakEnded") && open && device);
   if (saying && stored && !sameAlert(stored, said)) setSaid(stored);
   useEffect(() => {
     if (!said || !open) return;

@@ -910,6 +910,37 @@ test("with the subscription gone, a send that failed before is still said", asyn
   expect(posted(seen, "/api/alerts/health").at(-1)!.postDataJSON().endpoint).toBe(endpoint);
 });
 
+test("a failed send found in the Mac glance waits for a larger window", async ({ page, isMobile }) => {
+  test.skip(isMobile, "The glance is a Mac window size");
+  const failedAt = new Date("2026-12-05T13:32:00.000Z").toISOString();
+  const sentAt = new Date("2026-12-05T13:32:05.000Z").toISOString();
+  const seen = await alertsOnBefore(page, () =>
+    server(page, {
+      health: () => {
+        const since = posted(seen, "/api/alerts/health").at(-1)?.postDataJSON().since;
+        return { subscription: "live", failed: since && since < sentAt ? { kind: "breakEnd", at: failedAt, sentAt } : null };
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 336, height: 186 });
+  await page.reload();
+  await expect(primary(page)).toHaveText("Start Focus");
+  await expect.poll(() => posted(seen, "/api/alerts/health").length).toBe(1);
+  await alertWorkDone(page);
+  // Hidden in the glance: kept, not said, however long the glance stays.
+  for (let look = 0; look < 5; look++) {
+    expect((await storedDevice(page))?.missed).toEqual({ kind: "breakEnd", at: failedAt });
+    await page.clock.runFor(GUARD);
+  }
+  // Opened again in the glance, then made larger: said there.
+  await page.reload();
+  await expect.poll(() => posted(seen, "/api/alerts/health").length).toBe(2);
+  await alertWorkDone(page);
+  await page.setViewportSize({ width: 1060, height: 640 });
+  await expect(notice(page, "Your Break alert at 13:32 couldn’t be delivered.")).toBeVisible();
+  await expect.poll(async () => (await storedDevice(page))?.missed).toBeNull();
+});
+
 test("a schedule refused for want of a subscription says Alerts stopped working", async ({ page }) => {
   const seen = await alertsOnBefore(page, () => server(page, { scheduleStatus: 409 }));
   await tap(page, "Start Focus");
