@@ -1089,3 +1089,114 @@ test("the glance names the missing Alert beside the phase", async ({ page, isMob
   await expect(page.getByText(/^No alert · Break ends 14:0\d$/)).toBeVisible();
   await expectUnclipped(page, "glance, Break without an alert");
 });
+// --- RENDER (temporary, not committed) ---
+const OUT = process.env.RENDER_OUT ?? "/tmp";
+async function shot(page: Page, name: string) {
+  await page.clock.runFor(700);
+  // The in-place cross-fade runs on real time.
+  await page.waitForFunction(() => document.getAnimations().length === 0);
+  await page.screenshot({ path: `${OUT}/${name}.png` });
+}
+const slow = expect.configure({ timeout: 15_000 });
+for (const scheme of ["light", "dark"] as const) {
+  test(`render iPhone ${scheme}`, async ({ page, isMobile }) => {
+    test.skip(!process.env.RENDER || !isMobile);
+    await page.emulateMedia({ colorScheme: scheme });
+    const failedAt = new Date("2026-12-05T13:32:00.000Z").toISOString();
+    const sentAt = new Date("2026-12-05T13:32:05.000Z").toISOString();
+    let subscription: HealthAnswer["subscription"] = "live";
+    let failed: HealthAnswer["failed"] = null;
+    await browser(page, { permission: "granted", installed: true });
+    await loginItemOffered(page);
+    await server(page, { health: () => ({ subscription, failed }) });
+    await openAt(page);
+    await firstRun(page).getByRole("button", { name: "Turn on alerts" }).click();
+    await slow(focusStep(page)).toBeVisible();
+    await shot(page, `${scheme}-1-focus-step`);
+    await focusStepDone(page);
+    // Alerts stopped working + failed send
+    subscription = "dead";
+    failed = { kind: "breakEnd", at: failedAt, sentAt };
+    await page.reload();
+    await slow(notice(page, "Alerts stopped working")).toBeVisible();
+    await slow(notice(page, /couldn’t be delivered/)).toBeVisible();
+    await shot(page, `${scheme}-2-stopped-failed`);
+    // Settings, test alert
+    subscription = "live";
+    failed = null;
+    await notice(page, "Alerts stopped working").getByRole("button", { name: "Turn back on" }).click();
+    await slow(notice(page, /Alerts/)).toHaveCount(0);
+    await openSettings(page);
+    await page.getByRole("button", { name: "Send test alert" }).click();
+    await slow(page.getByText("A test alert arrives in about 10 seconds.")).toBeVisible();
+    await page.getByRole("button", { name: "Send test alert" }).scrollIntoViewIfNeeded();
+    await shot(page, `${scheme}-3-settings-test`);
+  });
+
+  test(`render iPhone denied ${scheme}`, async ({ page, isMobile }) => {
+    test.skip(!process.env.RENDER || !isMobile);
+    await page.emulateMedia({ colorScheme: scheme });
+    await browser(page, { permission: "denied", installed: true });
+    await loginItemOffered(page);
+    await server(page);
+    await openAt(page);
+    await firstRun(page).getByRole("button", { name: "Turn on alerts" }).click();
+    await page.clock.runFor(GUARD);
+    await slow(notice(page, "Alerts off")).toBeVisible();
+    await shot(page, `${scheme}-4-alerts-off`);
+    await tap(page, "Start Focus");
+    await page.clock.runFor(50 * MINUTE);
+    await tap(page, "Take a break");
+    await tap(page, "Start break");
+    await shot(page, `${scheme}-5-break-denied`);
+    await page.locator(".timer-main").getByRole("button", { name: "No alert on this device" }).click();
+    await slow(help(page)).toBeVisible();
+    await shot(page, `${scheme}-6-help`);
+  });
+
+  test(`render iPhone safari ${scheme}`, async ({ page, isMobile }) => {
+    test.skip(!process.env.RENDER || !isMobile);
+    await page.emulateMedia({ colorScheme: scheme });
+    await browser(page, { permission: "granted", installed: false, safariTab: true });
+    await server(page);
+    await openAt(page);
+    await slow(homeScreen(page)).toBeVisible();
+    await shot(page, `${scheme}-0-home-screen`);
+  });
+
+  test(`render Mac ${scheme}`, async ({ page, isMobile }) => {
+    test.skip(!process.env.RENDER || isMobile);
+    await page.emulateMedia({ colorScheme: scheme });
+    await browser(page, { permission: "granted", installed: true });
+    await loginItemOffered(page);
+    await server(page);
+    await page.setViewportSize({ width: 336, height: 186 });
+    await openAt(page);
+    await firstRun(page).getByRole("button", { name: "Not now" }).click();
+    await page.clock.runFor(GUARD);
+    await tap(page, "Start Focus");
+    await page.clock.runFor(12 * MINUTE);
+    await shot(page, `mac-${scheme}-1-glance-focus`);
+    await page.clock.runFor(38 * MINUTE);
+    await tap(page, "Take a break");
+    await tap(page, "Start break");
+    await shot(page, `mac-${scheme}-2-glance-break`);
+  });
+
+  test(`render Mac start ${scheme}`, async ({ page, isMobile }) => {
+    test.skip(!process.env.RENDER || isMobile);
+    await page.emulateMedia({ colorScheme: scheme });
+    await browser(page, { permission: "granted", installed: true });
+    await loginItemOffered(page);
+    await server(page);
+    await page.setViewportSize({ width: 1060, height: 640 });
+    await openAt(page);
+    await firstRun(page).getByRole("button", { name: "Not now" }).click();
+    await page.clock.runFor(GUARD);
+    await slow(notice(page, "Alerts off")).toBeVisible();
+    await shot(page, `mac-${scheme}-3-alerts-off`);
+    await notice(page, "Alerts off").getByRole("button", { name: "Turn on" }).click();
+    await slow(focusStep(page)).toBeVisible();
+    await shot(page, `mac-${scheme}-4-focus-step`);
+  });
+}
