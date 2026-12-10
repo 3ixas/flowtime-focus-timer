@@ -71,6 +71,7 @@ Device proof runs on `flowtime.eliasb.dev` after merge, by Elias, at the four mi
 - **Fonts:** Figtree for all interface text; Newsreader (`font-timer`) for the live timer number only. Every number uses tabular lining figures, set globally.
 - **External services:** each one (a Supabase project, Resend, Turnstile, VAPID keys) needs Elias's yes before it is created.
 - **Alerts in production:** the Supabase project is `ekvejkgueptqqtvytsgw` (`eu-west-2`), with anonymous sign-ins on and Turnstile as its captcha (the secret lives there). The Turnstile widget is Managed, for `flowtime.eliasb.dev` only. The Alert keys are Vercel Production variables only, so preview builds offer no Alerts; a changed public key reaches the site on the next Git deploy.
+- **Accounts in production:** email codes go through Resend (free tier) as Supabase's custom SMTP, from `codes@flowtime.eliasb.dev` (domain verified in Resend, its DNS in Cloudflare), capped at 30 an hour. The `before_user_created` hook and the `guard_account_email` trigger allow an account only for the address in `public.owner`, set by hand in the production database and never committed (the repository is public). Auth settings (hook, SMTP, email templates from `supabase/templates/code.html`, rate limit, 10-minute codes) are set through the Management API; `supabase/config.toml` mirrors them locally, with Mailpit in place of Resend (so the hourly cap isn't exercised there).
 
 ## Lessons that still apply
 

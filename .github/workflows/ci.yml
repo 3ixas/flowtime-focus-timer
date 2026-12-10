@@ -34,7 +34,7 @@ jobs:
         run: npm test
 
   alerts:
-    name: Alert pipeline and RLS (local Supabase)
+    name: Alerts, accounts and RLS (local Supabase)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -49,9 +49,9 @@ jobs:
         with:
           version: 2.75.0
       - run: npm ci
-      - name: Start local Supabase (database, auth and API only)
-        run: supabase start -x studio,imgproxy,mailpit,logflare,vector,supavisor,edge-runtime,realtime,storage-api,postgres-meta
-      - name: Integration tests (schedule, cancel, check-current, send, 410, RLS)
+      - name: Start local Supabase (database, auth, API and the mail catcher for email codes)
+        run: supabase start -x studio,imgproxy,logflare,vector,supavisor,edge-runtime,realtime,storage-api,postgres-meta
+      - name: Integration tests (Alerts, email codes, sign-up limit, account join, RLS)
         run: npm run test:integration
 
   browser:

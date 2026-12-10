@@ -155,13 +155,15 @@ test("keeps a running Focus from passing its Check-in by a lowered mark", async 
   await expect(page.getByRole("dialog", { name: "Still focusing?" })).toBeVisible();
 });
 
-test("shows the rows later slices wire, disabled", async ({ page }) => {
+test("shows Alerts disabled outside the installed app, and the Account only where this build can sign in", async ({ page }) => {
   await openAt(page);
   await openSettings(page);
-  for (const name of [/^Account/, "Send test alert", "Privacy"]) {
-    await expect(settings(page).getByRole("button", { name })).toBeDisabled();
-  }
+  await expect(settings(page).getByRole("button", { name: "Send test alert" })).toBeDisabled();
   await expect(settings(page).getByRole("switch", { name: /^Alerts/ })).toBeDisabled();
+  await expect(settings(page).getByRole("button", { name: "Privacy" })).toBeEnabled();
+  // A build without Supabase's and Turnstile's keys (a preview) can't sign in.
+  const account = settings(page).getByRole("button", { name: /^Account/ });
+  await (process.env.E2E_ALERTS ? expect(account).toBeEnabled() : expect(account).toBeDisabled());
   // The single-key shortcuts' switch is a Mac's alone.
   const isMac = !test.info().project.use.isMobile;
   await expect(settings(page).getByRole("switch", { name: /^Single-key shortcuts/ })).toHaveCount(isMac ? 1 : 0);

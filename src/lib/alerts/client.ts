@@ -66,24 +66,33 @@ export function offerAlerts(device: AlertsDevice): boolean {
 
 // --- Identity -------------------------------------------------------------
 
-interface AuthResponse {
+export interface AuthResponse {
   access_token: string;
   refresh_token: string;
   expires_in: number;
+  user?: { email?: string; is_anonymous?: boolean };
 }
 
-function identityFrom(response: AuthResponse, now = Date.now()): Identity {
+/** The identity a sign-in or refresh answered with: an account's carries its email. */
+export function identityFrom(response: AuthResponse, now = Date.now()): Identity {
+  const email = response.user && !response.user.is_anonymous ? response.user.email : undefined;
   return {
     accessToken: response.access_token,
     refreshToken: response.refresh_token,
     expiresAt: now + response.expires_in * 1000,
+    ...(email && { email }),
   };
 }
 
-async function auth(path: string, body: object): Promise<Response> {
+/** A request to Supabase Auth, with the publishable key and, signed in, the access token. */
+export async function auth(path: string, body: object, token?: string): Promise<Response> {
   return fetch(`${SUPABASE_URL}/auth/v1/${path}`, {
     method: "POST",
-    headers: { apikey: SUPABASE_KEY!, "Content-Type": "application/json" },
+    headers: {
+      apikey: SUPABASE_KEY!,
+      "Content-Type": "application/json",
+      ...(token && { Authorization: `Bearer ${token}` }),
+    },
     body: JSON.stringify(body),
   });
 }
@@ -101,10 +110,11 @@ let turnstileScript: Promise<void> | null = null;
 
 /**
  * An invisible Turnstile token, which Supabase checks before an anonymous
- * sign-in. If Cloudflare needs a tap, its challenge shows in `host`: inside
- * the first-run dialog, since a modal dialog leaves the rest of the page inert.
+ * sign-in or sending an email code. If Cloudflare needs a tap, its challenge
+ * shows in `host`: inside the first-run dialog or History, since a modal
+ * dialog leaves the rest of the page inert.
  */
-async function turnstileToken(host: HTMLElement = document.body): Promise<string | undefined> {
+export async function turnstileToken(host: HTMLElement = document.body): Promise<string | undefined> {
   if (!TURNSTILE_SITE_KEY) return undefined;
   turnstileScript ??= window.turnstile ? Promise.resolve() : new Promise<void>((resolve, reject) => {
     const script = document.createElement("script");
@@ -154,7 +164,9 @@ async function createIdentity(host?: HTMLElement): Promise<Identity> {
 
 /**
  * A fresh identity for this device, or null when the stored one is gone (the
- * server deletes identities unused for 30 days): the caller starts a new one.
+ * server deletes identities unused for 30 days, and an account's session ends
+ * when it signs out): the caller starts a new one. A gone account leaves the
+ * device signed out, holding the anonymous identity that replaces it.
  */
 async function refreshed(identity: Identity): Promise<Identity | null> {
   const response = await auth("token?grant_type=refresh_token", { refresh_token: identity.refreshToken });
@@ -163,14 +175,19 @@ async function refreshed(identity: Identity): Promise<Identity | null> {
   return identityFrom(await response.json());
 }
 
+/** The identity with an access token good for a while yet, or null when it is gone. */
+export async function usableIdentity(identity: Identity): Promise<Identity | null> {
+  return identity.expiresAt - REFRESH_EARLY_MS > Date.now() ? identity : refreshed(identity);
+}
+
 // --- Requests ---------------------------------------------------------------
 
-async function currentSubscription(): Promise<PushSubscription | null> {
+export async function currentSubscription(): Promise<PushSubscription | null> {
   const registration = await navigator.serviceWorker.ready;
   return registration.pushManager.getSubscription();
 }
 
-function post(path: string, token: string, body: object) {
+export function post(path: string, token: string, body: object) {
   return fetch(path, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -179,7 +196,7 @@ function post(path: string, token: string, body: object) {
 }
 
 /** Registers the subscription for an identity. */
-async function register(identity: Identity, subscription: PushSubscription) {
+export async function register(identity: Identity, subscription: PushSubscription) {
   const response = await post("/api/alerts/subscription", identity.accessToken, subscription.toJSON());
   if (!response.ok) throw new Error(`Couldn't register the subscription: ${response.status}`);
 }
@@ -215,7 +232,7 @@ async function request(open: DeviceStore, path: string, body: object): Promise<R
  * on one device would otherwise each start an identity, or each schedule the
  * same Break. Browsers without Web Locks run it at once.
  */
-async function exclusive<T>(work: () => Promise<T>): Promise<T> {
+export async function exclusive<T>(work: () => Promise<T>): Promise<T> {
   if (!navigator.locks) return work();
   let result: T;
   await navigator.locks.request("flowtime-alerts", async () => {

@@ -1,6 +1,6 @@
 // History: a full sheet over the timer on the flat ground (DESIGN.md, Moving
 // around). Loaded on first open, so it adds nothing to the timer's first load.
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   actionsFor,
   INTENTION_MAX,
@@ -25,17 +25,27 @@ import { Stepper } from "@/components/timer/check-in-sheets";
 import { useDismissableSheet } from "@/components/timer/dismissable-sheet";
 import { PRIMARY } from "@/components/timer/labels";
 import { setTags, tagsOf, type Tag } from "@/lib/session/tags";
+import { AccountView, PrivacyView } from "./account";
 import { Overview } from "./overview";
 import { Settings } from "./settings";
 import { TagLabels, TagPicker, TagsView, useTags, type TagsApi } from "./tags";
 import type { TimerController } from "@/components/timer/timer-controller";
 
-type View = { name: "list" } | { name: "settings" } | { name: "tags" } | { name: "edit"; id: string } | { name: "add" };
+type View =
+  | { name: "list" }
+  | { name: "settings" }
+  | { name: "tags" }
+  | { name: "account" }
+  | { name: "privacy"; from: "settings" | "account" }
+  | { name: "edit"; id: string }
+  | { name: "add" };
 
 const TITLES: Record<View["name"], string> = {
   list: "History",
   settings: "Settings",
   tags: "Tags",
+  account: "Account",
+  privacy: "Privacy",
   edit: "Edit Session",
   add: "Add a Session",
 };
@@ -65,8 +75,23 @@ export default function HistorySheet({
   const editing = view.name === "edit" ? sessions.find((s) => s.id === view.id && s.deletedAt === null) : null;
   const shown: View = view.name === "edit" && !editing ? { name: "list" } : view;
   const back = () => setView({ name: "list" });
-  // Tags open from Settings, so they go back there.
-  const up = shown.name === "tags" ? () => setView({ name: "settings" }) : back;
+  // Tags and the Account open from Settings, so they go back there; the
+  // privacy note goes back to where it was opened.
+  const toSettings = () => setView({ name: "settings" });
+  const up =
+    shown.name === "privacy"
+      ? () => setView(shown.from === "account" ? { name: "account" } : { name: "settings" })
+      : shown.name === "tags" || shown.name === "account"
+        ? toSettings
+        : back;
+  // The Account and the privacy note open at their top, not at the scroll
+  // Settings was left at.
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (shown.name === "account" || shown.name === "privacy") scroller.current?.scrollTo({ top: 0 });
+  }, [shown.name]);
+  // Settings and what opens from them have no Session bar.
+  const inSettings = shown.name === "settings" || shown.name === "tags" || shown.name === "account" || shown.name === "privacy";
   const tags = useTags(controller);
 
   const icon = "flex size-11 items-center justify-center rounded-[14px]";
@@ -105,22 +130,35 @@ export default function HistorySheet({
           )}
         </div>
       </div>
-      <div className="history-scroll">
+      {/* The privacy note is text alone: its scroll region takes focus, so a keyboard can scroll it. */}
+      <div ref={scroller} className="history-scroll" {...(shown.name === "privacy" && { tabIndex: 0, role: "region", "aria-labelledby": "history-title" })}>
         <div className="sheet-body">
           {shown.name === "list" && (
             <List sessions={sessions} tags={tags.tags} checkInMinutes={controller.getSettings().checkInMinutes} now={now} onAdd={() => setView({ name: "add" })} onEdit={(id) => setView({ name: "edit", id })} />
           )}
           {shown.name === "settings" && (
-            <Settings controller={controller} sessions={sessions} state={state} tags={tags.tags} onTags={() => setView({ name: "tags" })} />
+            <Settings
+              controller={controller}
+              sessions={sessions}
+              state={state}
+              tags={tags.tags}
+              onTags={() => setView({ name: "tags" })}
+              onAccount={() => setView({ name: "account" })}
+              onPrivacy={() => setView({ name: "privacy", from: "settings" })}
+            />
           )}
           {shown.name === "tags" && <TagsView api={tags} />}
+          {shown.name === "account" && (
+            <AccountView controller={controller} onPrivacy={() => setView({ name: "privacy", from: "account" })} done={toSettings} />
+          )}
+          {shown.name === "privacy" && <PrivacyView />}
           {shown.name === "edit" && editing && (
             <Edit key={editing.id} controller={controller} sessions={sessions} session={editing} state={state} tags={tags} now={now} done={back} />
           )}
           {shown.name === "add" && <Add controller={controller} tags={tags} now={now} done={back} />}
         </div>
       </div>
-      {shown.name !== "settings" && shown.name !== "tags" && <RunningBar controller={controller} state={state} onTimer={close} />}
+      {!inSettings && <RunningBar controller={controller} state={state} onTimer={close} />}
     </dialog>
   );
 }

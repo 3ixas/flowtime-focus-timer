@@ -1,9 +1,9 @@
 // Settings, behind the gear in History's header (DESIGN.md, Settings). Every
-// option is here, so none crowds the timer. Rows a later slice wires (the
-// Account and the privacy note) show disabled until then.
+// option is here, so none crowds the timer.
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { alertsSupported, installedApp, sendTestAlert, type TestResult, TURN_ON_FAILED, turnOffAlerts, turnOnAlerts } from "@/lib/alerts/client";
 import { ALERTS_CHANGED, type AlertsDevice, type DeviceStore, readDevice } from "@/lib/alerts/device";
+import { accountOf, accountsConfigured } from "@/lib/account/client";
 import {
   BREAK_RATIOS,
   breakLengthMs,
@@ -34,12 +34,16 @@ export function Settings({
   state,
   tags,
   onTags,
+  onAccount,
+  onPrivacy,
 }: {
   controller: TimerController;
   sessions: readonly Session[];
   state: TimerState;
   tags: readonly Tag[];
   onTags: () => void;
+  onAccount: () => void;
+  onPrivacy: () => void;
 }) {
   // Read live, so a re-read after another window's change shows here too.
   const options = controller.getSettings();
@@ -55,13 +59,21 @@ export function Settings({
   const passed = (minutes: CheckInMinutes) =>
     state.kind === "focus" && state.checkIn !== "answered" && state.focusStart + minutes * 60_000 <= controller.time();
   const example = durationText(breakLengthMs(45 * 60_000, options.breakRatio));
+  const open = useDeviceStore(controller);
+  const device = useDevice(open);
+  const email = accountOf(device);
 
   return (
     <>
       <div className={group}>
-        <button type="button" className={`settings-row ${row}`} disabled>
+        {/* A build without Supabase's and Turnstile's keys (a preview) can't sign in. */}
+        <button type="button" className={`settings-row ${row}`} disabled={!accountsConfigured()} onClick={onAccount}>
           <span className="text-base">Account</span>
-          <span className="text-base text-muted">Sign in</span>
+          {/* Read first, so a signed-in device never flashes "Sign in". */}
+          <span className="flex min-w-0 items-center gap-1 text-base text-muted">
+            {device && <span className="truncate">{email ?? "Sign in"}</span>}
+            {accountsConfigured() && <RowChevron />}
+          </span>
         </button>
       </div>
 
@@ -92,7 +104,7 @@ export function Settings({
         {isMac() && <ShortcutsRow />}
       </div>
 
-      <AlertsGroup controller={controller} />
+      <AlertsGroup open={open} device={device} />
 
       <div className={group}>
         <button type="button" className={row} onClick={onTags}>
@@ -105,7 +117,7 @@ export function Settings({
         <button type="button" className={row} onClick={() => exportCsv(sessions, tags, controller.time())}>
           <span className="text-base">Export CSV</span>
         </button>
-        <button type="button" className={`settings-row ${row}`} disabled>
+        <button type="button" className={row} onClick={onPrivacy}>
           <span className="text-base">Privacy</span>
           <RowChevron />
         </button>
@@ -204,23 +216,22 @@ const TESTED: Record<TestResult, string> = {
   failed: "Couldn’t send a test alert. Try again.",
 };
 
-/** Alerts on or off for this device, and a test Alert (DESIGN.md, Settings). */
-function AlertsGroup({ controller }: { controller: TimerController }) {
+/** Each read and write opens the store afresh: iOS closes a suspended app's database. */
+export function useDeviceStore(controller: TimerController): DeviceStore | null {
   const store = controller.store;
-  const open = useMemo<DeviceStore | null>(() => (store.database ? () => store.database!() : null), [store]);
+  return useMemo<DeviceStore | null>(() => (store.database ? () => store.database!() : null), [store]);
+}
+
+/** What this device keeps about Alerts and the account, read again whenever either changes; null until read. */
+export function useDevice(open: DeviceStore | null): AlertsDevice | null {
   const [device, setDevice] = useState<AlertsDevice | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
-  // Where Turnstile shows a challenge, if Cloudflare asks for a tap: inside
-  // History, since a modal sheet leaves the rest of the page inert.
-  const challenge = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     let live = true;
     const read = () =>
       readDevice(open).then(
         (next) => live && setDevice(next),
-        (error: unknown) => console.error("Couldn't read the Alerts setting", error),
+        (error: unknown) => console.error("Couldn't read this device's settings", error),
       );
     void read();
     window.addEventListener(ALERTS_CHANGED, read);
@@ -229,6 +240,16 @@ function AlertsGroup({ controller }: { controller: TimerController }) {
       window.removeEventListener(ALERTS_CHANGED, read);
     };
   }, [open]);
+  return device;
+}
+
+/** Alerts on or off for this device, and a test Alert (DESIGN.md, Settings). */
+function AlertsGroup({ open, device }: { open: DeviceStore | null; device: AlertsDevice | null }) {
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  // Where Turnstile shows a challenge, if Cloudflare asks for a tap: inside
+  // History, since a modal sheet leaves the rest of the page inert.
+  const challenge = useRef<HTMLDivElement>(null);
 
   const installed = installedApp();
   const usable = !!open && !!device && installed && alertsSupported();
