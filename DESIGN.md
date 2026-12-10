@@ -421,6 +421,7 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
 - 2026-12-06, #33 (PR #70): Elias approved the Settings design: the row groups, the inline Break ratio and Check-in choices, disabled rows for later slices, and the passed-mark rule for a running Focus.
 - 2026-12-06, #36 (PR #71): Elias approved the Tags design: managing tags in Settings → Tags, tag pills in Edit and Add a Session with New tag in place, small labels on History rows, and tagging after the Focus rather than on the timer.
 - 2026-12-06, #37 (PR #72): Elias approved the Rhythm insights design: the not-ready card in place of Longest and Usual start, "Your rhythm" after the year grid as numbers, parts of the day each after 7 days, and the split by tag.
+- 2026-12-10, #40 (PR #78): Elias approved the Alert health and onboarding design as rendered: the "Alerts stopped working · Turn back on" notice, the once-said failed-send line, the no-alert line when Alerts aren't working, and the Settings Alerts rows with the test Alert and its limits.
 
 Routing: lead=opus-5.5×1 (interface-design, this thread).
 Routing (#16): lead=opus-5.5 (interface-design, pickup thread); principal=fable-5.2@medium×1 (reference decision).
