@@ -84,7 +84,7 @@ The values below are estimates taken from the prototypes. Implementation should 
 
 The primary button is `ink` with `surface`-coloured text in light mode (`#F6F4F0`) and `bg`-coloured text in dark mode (`#161514`). It is 56 px tall with an 18 px radius. Sheets use a 30 px top radius.
 
-**Day light (timer screens only):** each time stop is a three-stop vertical gradient (top, middle, bottom). Interpolate between stops by local time: night until 05:00, morning in full at 08:00, afternoon at 14:00, evening at 19:00 and night again from 21:00, moving evenly between them. The ground changes at most once a minute, with no animation.
+**Day light (timer screens only):** each time stop is a three-stop vertical gradient (top, middle, bottom). Interpolate between stops by local time: night until 05:00, morning in full at 08:00, afternoon at 14:00, evening at 19:00 and night again from 21:00, moving evenly between them. The ground changes at most once a minute, with no animation. On iPhone the status bar takes the ground's current top colour (`theme-color`, repainted with the ground and on a scheme change), so the ground runs up behind it with no band; the page never rubber-bands.
 
 | Stop | Light: top · middle · bottom | Dark: top · middle · bottom |
 |---|---|---|
@@ -384,6 +384,7 @@ The Mac surface is the Safari Dock web app (`display: standalone`), so all navig
 - [ ] Reduce Motion produces no movement apart from fades.
 - [ ] At 336 × 186 the glance layout shows the phase, the time and one primary action, with nothing clipped, in every state.
 - [ ] The Dock app's title bar matches the top of the window in light and dark.
+- [ ] In the installed iPhone app, the status bar matches the top of the day light in light and dark, and the page doesn't bounce.
 - [ ] The primary button keeps the same position and size in every timer state, and the quiet slot keeps its space when empty.
 - [ ] Two taps 80 ms apart on Take a break never start a Break. Undo returns to the same Focus with its start time unchanged.
 - [ ] With the keyboard open on the start screen, Start Focus stays visible.

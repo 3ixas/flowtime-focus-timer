@@ -35,13 +35,11 @@ for (const scheme of ["light", "dark"] as const) {
       const body = page.locator("body");
       await expect(body).toHaveCSS("background-color", GROUND[scheme].bg);
       await expect(body).toHaveCSS("color", GROUND[scheme].ink);
-      const themeColor = page.locator(
-        `meta[name="theme-color"][media="(prefers-color-scheme: ${scheme})"]`,
-      );
-      await expect(themeColor).toHaveAttribute(
-        "content",
-        scheme === "light" ? "#ece9e4" : "#161514",
-      );
+      // The page is served with bg as the theme colour, which the Mac's Dock app captures; on
+      // iPhone the timer then repaints it to the day light (day-light.spec.ts, status bar).
+      const html = await (await page.request.get("/")).text();
+      const meta = html.match(new RegExp(`<meta[^>]*media="\\(prefers-color-scheme: ${scheme}\\)"[^>]*>`))?.[0];
+      expect(meta).toContain(`content="${scheme === "light" ? "#ece9e4" : "#161514"}"`);
     });
   });
 }

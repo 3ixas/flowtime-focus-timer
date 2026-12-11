@@ -149,6 +149,11 @@
   * {
     @apply border-line outline-ink;
   }
+  html,
+  body {
+    /* One screen that never scrolls: no rubber-band bounce in the installed app. */
+    overscroll-behavior: none;
+  }
   html {
     @apply font-sans;
     /* Tabular lining figures everywhere, so digits don't shift while counting. */

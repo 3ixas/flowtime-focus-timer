@@ -151,3 +151,42 @@ for (const scheme of ["light", "dark"] as const) {
     expect(running.violations, "running Focus").toEqual([]);
   });
 }
+
+test.describe("status bar", () => {
+  const themeColours = (page: Page) =>
+    page.locator('meta[name="theme-color"]').evaluateAll((metas) => metas.map((m) => (m as HTMLMetaElement).content));
+
+  test("takes the ground's top colour, following the scheme", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await openAt(page, at("11:00:00"));
+    if (await isMac(page)) {
+      // The Mac's title bar keeps bg, as its ground does.
+      expect(new Set(await themeColours(page))).toEqual(new Set(["#ece9e4", "#161514"]));
+      return;
+    }
+    // Both scheme metas carry the current top colour, within the one step color-mix may round.
+    const matchesTop = async () => {
+      const [top] = await stops(page);
+      const colours = await themeColours(page);
+      expect(colours).toHaveLength(2);
+      for (const colour of colours) {
+        for (const c of [1, 3, 5]) {
+          expect(
+            Math.abs(parseInt(colour.slice(c, c + 2), 16) - parseInt(top.slice(c, c + 2), 16)),
+            `${colour} against ${top}`,
+          ).toBeLessThanOrEqual(1);
+        }
+      }
+    };
+    await expect.poll(async () => (await themeColours(page))[0]).not.toBe("#ece9e4");
+    await matchesTop();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect.poll(async () => (await themeColours(page))[0]).not.toMatch(/^#e/);
+    await matchesTop();
+    // Ten minutes on, the ground has moved toward afternoon, and the status bar with it.
+    const before = (await themeColours(page))[0];
+    await page.clock.runFor(10 * MINUTE);
+    await expect.poll(async () => (await themeColours(page))[0]).not.toBe(before);
+    await matchesTop();
+  });
+});

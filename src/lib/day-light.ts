@@ -40,3 +40,28 @@ export function subscribeMinutes(onChange: () => void): () => void {
     document.removeEventListener("visibilitychange", onChange);
   };
 }
+
+/** Two "#rrggbb" colours mixed as CSS `color-mix(in srgb, a, b t%)` does, t from 0 to 1. */
+export function mixColours(a: string, b: string, t: number): string {
+  const channels = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.trim().slice(at, at + 2), 16));
+  const [from, to] = [channels(a), channels(b)];
+  return `#${from
+    .map((value, i) =>
+      Math.round(value + (to[i] - value) * t)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`;
+}
+
+/**
+ * Gives the installed app's status bar the day light's top colour, so the
+ * ground runs up behind it with no band (DESIGN.md, Day light). iPhone takes
+ * the bar's colour from `theme-color`; `main` carries the stops as resolved
+ * colours, in the current scheme.
+ */
+export function paintStatusBar(main: HTMLElement, mix: number) {
+  const style = getComputedStyle(main);
+  const top = mixColours(style.getPropertyValue("--a-top"), style.getPropertyValue("--b-top"), mix / 100);
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = top;
+}
