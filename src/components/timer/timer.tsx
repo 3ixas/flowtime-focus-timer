@@ -1,7 +1,7 @@
 "use client";
 
 import { type CSSProperties, lazy, Suspense, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
-import { dayLight, paintStatusBar, subscribeMinutes } from "@/lib/day-light";
+import { dayLight, paintStatusBar, subscribeMinutes, type TimeStop } from "@/lib/day-light";
 import { setNote } from "@/lib/session/engine";
 import { openLocalStore } from "@/lib/store/local-store";
 import type { Shortcut } from "./mac-sheets";
@@ -79,15 +79,7 @@ export function Timer() {
     useSyncExternalStore(subscribeMinutes, () => dayLight(new Date()), () => null)?.split(" ") ?? [];
   // The status bar follows the day light; the Mac's title bar keeps bg, as its ground does.
   useEffect(() => {
-    if (!from || isMac()) return;
-    const paint = () => {
-      const main = document.querySelector<HTMLElement>(".timer-screen[data-from]");
-      if (main) paintStatusBar(main, +mix);
-    };
-    paint();
-    const dark = matchMedia("(prefers-color-scheme: dark)");
-    dark.addEventListener("change", paint);
-    return () => dark.removeEventListener("change", paint);
+    if (from && !isMac()) paintStatusBar(from as TimeStop, to as TimeStop, +mix);
   }, [from, to, mix]);
   // The Check-in, or the Correction of a Forgotten Focus: over the running timer until answered.
   const checkIn = state.kind === "focus" ? state.checkIn : null;

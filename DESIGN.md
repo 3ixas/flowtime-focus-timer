@@ -84,7 +84,7 @@ The values below are estimates taken from the prototypes. Implementation should 
 
 The primary button is `ink` with `surface`-coloured text in light mode (`#F6F4F0`) and `bg`-coloured text in dark mode (`#161514`). It is 56 px tall with an 18 px radius. Sheets use a 30 px top radius.
 
-**Day light (timer screens only):** each time stop is a three-stop vertical gradient (top, middle, bottom). Interpolate between stops by local time: night until 05:00, morning in full at 08:00, afternoon at 14:00, evening at 19:00 and night again from 21:00, moving evenly between them. The ground changes at most once a minute, with no animation. On iPhone the status bar takes the ground's current top colour (`theme-color`, repainted with the ground and on a scheme change), so the ground runs up behind it with no band; the page never rubber-bands.
+**Day light (timer screens only):** each time stop is a three-stop vertical gradient (top, middle, bottom). Interpolate between stops by local time: night until 05:00, morning in full at 08:00, afternoon at 14:00, evening at 19:00 and night again from 21:00, moving evenly between them. The ground changes at most once a minute, with no animation. On iPhone the status bar takes the ground's current top colour (`theme-color`, each scheme's meta in that scheme's colour, repainted with the ground), so the ground runs up behind it with no band; the page never rubber-bands.
 
 | Stop | Light: top · middle · bottom | Dark: top · middle · bottom |
 |---|---|---|

@@ -156,7 +156,7 @@ test.describe("status bar", () => {
   const themeColours = (page: Page) =>
     page.locator('meta[name="theme-color"]').evaluateAll((metas) => metas.map((m) => (m as HTMLMetaElement).content));
 
-  test("takes the ground's top colour, following the scheme", async ({ page }) => {
+  test("each scheme's colour is that scheme's top of the ground", async ({ page }) => {
     await page.emulateMedia({ colorScheme: "light" });
     await openAt(page, at("11:00:00"));
     if (await isMac(page)) {
@@ -164,29 +164,25 @@ test.describe("status bar", () => {
       expect(new Set(await themeColours(page))).toEqual(new Set(["#ece9e4", "#161514"]));
       return;
     }
-    // Both scheme metas carry the current top colour, within the one step color-mix may round.
-    const matchesTop = async () => {
-      const [top] = await stops(page);
-      const colours = await themeColours(page);
-      expect(colours).toHaveLength(2);
-      for (const colour of colours) {
-        for (const c of [1, 3, 5]) {
-          expect(
-            Math.abs(parseInt(colour.slice(c, c + 2), 16) - parseInt(top.slice(c, c + 2), 16)),
-            `${colour} against ${top}`,
-          ).toBeLessThanOrEqual(1);
-        }
+    // Each scheme's meta carries that scheme's top colour, within the one step color-mix may round,
+    // whichever scheme is showing: iOS renders the app in the other appearance too.
+    const near = (colour: string, top: string) => {
+      for (const c of [1, 3, 5]) {
+        const step = Math.abs(parseInt(colour.slice(c, c + 2), 16) - parseInt(top.slice(c, c + 2), 16));
+        expect(step, `${colour} against ${top}`).toBeLessThanOrEqual(1);
       }
     };
     await expect.poll(async () => (await themeColours(page))[0]).not.toBe("#ece9e4");
-    await matchesTop();
+    const [light, dark] = await themeColours(page);
+    near(light, (await stops(page))[0]);
     await page.emulateMedia({ colorScheme: "dark" });
-    await expect.poll(async () => (await themeColours(page))[0]).not.toMatch(/^#e/);
-    await matchesTop();
-    // Ten minutes on, the ground has moved toward afternoon, and the status bar with it.
-    const before = (await themeColours(page))[0];
-    await page.clock.runFor(10 * MINUTE);
-    await expect.poll(async () => (await themeColours(page))[0]).not.toBe(before);
-    await matchesTop();
+    await expect.poll(async () => (await stops(page))[0]).toMatch(/^#[0-3]/);
+    near(dark, (await stops(page))[0]);
+    expect(await themeColours(page)).toEqual([light, dark]);
+    // Two hours on, the ground has moved well toward afternoon, and both metas with it.
+    await page.clock.runFor(2 * HOUR);
+    await expect.poll(async () => (await themeColours(page))[1]).not.toBe(dark);
+    near((await themeColours(page))[1], (await stops(page))[0]);
+    expect((await themeColours(page))[0]).not.toBe(light);
   });
 });
