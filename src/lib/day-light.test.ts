@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { dayLight, mixColours, subscribeMinutes } from "./day-light";
+import { dayLight, mixColours, subscribeMinutes, TOPS } from "./day-light";
 
 const at = (h: number, m = 0) => dayLight(new Date(2026, 11, 6, h, m, 30));
 
@@ -72,7 +73,18 @@ describe("mixColours", () => {
     expect(mixColours("#000000", "#ffffff", 0)).toBe("#000000");
     expect(mixColours("#000000", "#ffffff", 1)).toBe("#ffffff");
     expect(mixColours("#111218", "#2a211b", 0.5)).toBe("#1e1a1a");
-    // Resolved custom properties can carry a leading space.
-    expect(mixColours(" #f4e6d6", " #e3e3ea", 0.25)).toBe("#f0e5db");
+    expect(mixColours("#f4e6d6", "#e3e3ea", 0.25)).toBe("#f0e5db");
+  });
+});
+
+describe("TOPS", () => {
+  it("holds the top tokens from globals.css, light then dark", () => {
+    const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+    for (const [stop, colours] of Object.entries(TOPS)) {
+      const declared = [...css.matchAll(new RegExp(`--daylight-${stop}-top:\\s*(#[0-9a-f]{6})`, "gi"))].map((m) =>
+        m[1].toLowerCase(),
+      );
+      expect(declared, stop).toEqual([...colours]);
+    }
   });
 });

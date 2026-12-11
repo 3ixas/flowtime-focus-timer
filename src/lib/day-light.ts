@@ -43,7 +43,7 @@ export function subscribeMinutes(onChange: () => void): () => void {
 
 /** Two "#rrggbb" colours mixed as CSS `color-mix(in srgb, a, b t%)` does, t from 0 to 1. */
 export function mixColours(a: string, b: string, t: number): string {
-  const channels = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.trim().slice(at, at + 2), 16));
+  const channels = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
   const [from, to] = [channels(a), channels(b)];
   return `#${from
     .map((value, i) =>
@@ -54,14 +54,24 @@ export function mixColours(a: string, b: string, t: number): string {
     .join("")}`;
 }
 
+/** Each stop's top colour, light then dark: the `--daylight-*-top` tokens in globals.css (day-light.test.ts holds them equal). */
+export const TOPS: Record<TimeStop, readonly [light: string, dark: string]> = {
+  morning: ["#f4e6d6", "#2a211b"],
+  afternoon: ["#eae5dc", "#1b1a18"],
+  evening: ["#e4e2e8", "#14141a"],
+  night: ["#e3e3ea", "#111218"],
+};
+
 /**
  * Gives the installed app's status bar the day light's top colour, so the
  * ground runs up behind it with no band (DESIGN.md, Day light). iPhone takes
- * the bar's colour from `theme-color`; `main` carries the stops as resolved
- * colours, in the current scheme.
+ * the bar's colour from `theme-color`. Each scheme's meta gets that scheme's
+ * colour: iOS also renders the app in the other appearance (app-switcher
+ * snapshots), so painting both with the current one leaves the wrong colour.
  */
-export function paintStatusBar(main: HTMLElement, mix: number) {
-  const style = getComputedStyle(main);
-  const top = mixColours(style.getPropertyValue("--a-top"), style.getPropertyValue("--b-top"), mix / 100);
-  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = top;
+export function paintStatusBar(from: TimeStop, to: TimeStop, mix: number) {
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+    const scheme = meta.media.includes("dark") ? 1 : 0;
+    meta.content = mixColours(TOPS[from][scheme], TOPS[to][scheme], mix / 100);
+  }
 }
