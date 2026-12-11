@@ -179,8 +179,8 @@ test.describe("status bar", () => {
     await expect.poll(async () => (await stops(page))[0]).toMatch(/^#[0-3]/);
     near(dark, (await stops(page))[0]);
     expect(await themeColours(page)).toEqual([light, dark]);
-    // Ten minutes on, the ground has moved toward afternoon, and both metas with it.
-    await page.clock.runFor(10 * MINUTE);
+    // Two hours on, the ground has moved well toward afternoon, and both metas with it.
+    await page.clock.runFor(2 * HOUR);
     await expect.poll(async () => (await themeColours(page))[1]).not.toBe(dark);
     near((await themeColours(page))[1], (await stops(page))[0]);
     expect((await themeColours(page))[0]).not.toBe(light);

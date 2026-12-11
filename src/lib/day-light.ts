@@ -1,6 +1,7 @@
 // The day light (DESIGN.md, Tokens): which two time stops a timer screen's
-// ground sits between at a local time, and how far along. The colours stay in
-// globals.css, so light and dark follow the system without script.
+// ground sits between at a local time, and how far along. The ground's colours
+// stay in globals.css, so light and dark follow the system without script; only
+// the status bar's colours are copied here (TOPS).
 
 export type TimeStop = "morning" | "afternoon" | "evening" | "night";
 
