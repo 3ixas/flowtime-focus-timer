@@ -34,7 +34,7 @@ export function Timer() {
   const [offering, setOffering] = useState<boolean | null>(null);
   // Whether an Alert can reach this device: the running Focus's and Break's
   // line warns until one can.
-  const [alerts, setAlerts] = useState<AlertLine>({ working: null, denied: false });
+  const [alerts, setAlerts] = useState<AlertLine>({ working: null, denied: false, unheld: null });
   // The steps for turning notifications on, after a denial.
   const [alertHelp, setAlertHelp] = useState(false);
   // Where the start screen and Break ended show the Alerts' notices.

@@ -1242,6 +1242,8 @@ for (const scheme of ["light", "dark"] as const) {
     await browser(page, { permission: "granted", installed: true });
     await loginItemOffered(page);
     const seen = await server(page);
+    // The connection goes: the request fails as fetch fails offline. (A context
+    // set offline still answers routed requests, so it can't stand in here.)
     const offline = { on: true };
     await offlineFor(page, "check-in", offline);
     await openAt(page);
@@ -1331,32 +1333,35 @@ test("a schedule answered on a normal connection never shows the no-alert line",
   expect(await noAlertSeen(page)).toBe(false);
 });
 
-test("the glance says no Alert will come when the Break's wasn't scheduled", async ({ page, isMobile }) => {
-  test.skip(isMobile, "Mac window sizes");
-  await browser(page, { permission: "granted", installed: true });
-  await loginItemOffered(page);
-  const seen = await server(page);
-  const offline = { on: true };
-  await offlineFor(page, "break-end", offline);
-  await openAt(page);
-  await turnOn(page);
-  await page.setViewportSize({ width: 336, height: 186 });
-  await tap(page, "Start Focus");
-  await expect(page.locator(".glance-only").getByText("Since 13:00", { exact: true })).toBeVisible();
-  await page.clock.runFor(50 * MINUTE);
-  await tap(page, "Take a break");
-  await tap(page, "Start break");
-  await alertWorkDone(page);
-  await page.clock.runFor(UNHELD);
-  await expect(page.getByText(/^No alert · Break ends 14:0\d$/)).toBeVisible();
-  await expectUnclipped(page, "glance, Break not scheduled");
-  await expectNoAxeViolations(page, "glance, Break not scheduled");
+for (const scheme of ["light", "dark"] as const) {
+  test(`the glance says no Alert will come when the Break's wasn't scheduled, ${scheme}`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "Mac window sizes");
+    await page.emulateMedia({ colorScheme: scheme });
+    await browser(page, { permission: "granted", installed: true });
+    await loginItemOffered(page);
+    const seen = await server(page);
+    const offline = { on: true };
+    await offlineFor(page, "break-end", offline);
+    await openAt(page);
+    await turnOn(page);
+    await page.setViewportSize({ width: 336, height: 186 });
+    await tap(page, "Start Focus");
+    await expect(page.locator(".glance-only").getByText("Since 13:00", { exact: true })).toBeVisible();
+    await page.clock.runFor(50 * MINUTE);
+    await tap(page, "Take a break");
+    await tap(page, "Start break");
+    await alertWorkDone(page);
+    await page.clock.runFor(UNHELD);
+    await expect(page.getByText(/^No alert · Break ends 14:0\d$/)).toBeVisible();
+    await expectUnclipped(page, "glance, Break not scheduled");
+    await expectNoAxeViolations(page, `glance, Break not scheduled, ${scheme}`);
 
-  offline.on = false;
-  await page.clock.runFor(16 * SECOND);
-  await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
-  await expect(page.locator(".glance-only").getByText(/^Until 14:0\d$/)).toBeVisible();
-});
+    offline.on = false;
+    await page.clock.runFor(16 * SECOND);
+    await expect.poll(() => posted(seen, "/api/alerts/break-end").length).toBe(1);
+    await expect(page.locator(".glance-only").getByText(/^Until 14:0\d$/)).toBeVisible();
+  });
+}
 
 test("a Focus whose Check-in was never scheduled still says so once the Check-in time has passed", async ({ page }) => {
   await browser(page, { permission: "granted", installed: true });
@@ -1371,4 +1376,57 @@ test("a Focus whose Check-in was never scheduled still says so once the Check-in
   await expect(focusLine(page, "No alert on this device · Check-in at 15:00")).toBeVisible();
   await page.clock.runFor(2 * HOUR);
   await expect(focusLine(page, "No alert on this device · Check-in at 15:00")).toBeVisible();
+});
+
+test("a Check-in confirmed only after its time brings the line back", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  let answer!: (status: number) => void;
+  await server(page, { firstCheckIn: new Promise<number>((resolve) => (answer = resolve)) });
+  await openAt(page);
+  await turnOn(page);
+  await tap(page, "Start Focus");
+  await page.clock.runFor(UNHELD);
+  await expect(focusLine(page, "No alert on this device · Check-in at 15:00")).toBeVisible();
+  await page.clock.runFor(2 * HOUR);
+  await expect(focusLine(page, "No alert on this device · Check-in at 15:00")).toBeVisible();
+
+  // The server had it all along: its answer was slow.
+  answer(200);
+  await alertWorkDone(page);
+  await expect(focusLine(page, "Since 13:00")).toBeVisible();
+});
+
+test("a new mark never shows the last mark's no-alert answer", async ({ page }) => {
+  await browser(page, { permission: "granted", installed: true });
+  await loginItemOffered(page);
+  const seen = await server(page);
+  const offline = { on: true };
+  await offlineFor(page, "check-in", offline);
+  await openAt(page);
+  await turnOn(page);
+  await tap(page, "Start Focus");
+  await alertWorkDone(page);
+  await page.clock.runFor(UNHELD);
+  await expect(focusLine(page, "No alert on this device · Check-in at 15:00")).toBeVisible();
+
+  // Every line the timer showed, even for one render: a line replaced at once
+  // is still caught as it leaves.
+  await page.evaluate(() => {
+    const lines: string[] = [];
+    Object.assign(window, { shownLines: lines });
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of [...record.addedNodes, ...record.removedNodes]) lines.push(node.textContent ?? "");
+        lines.push(record.target.textContent ?? "");
+      }
+    }).observe(document.querySelector(".timer-main")!, { subtree: true, childList: true, characterData: true });
+  });
+  offline.on = false;
+  await chooseMark(page, "3 h");
+  await expect.poll(() => posted(seen, "/api/alerts/check-in").length).toBe(1);
+  await alertWorkDone(page);
+  await expect(focusLine(page, "Since 13:00")).toBeVisible();
+  const shown = await page.evaluate(() => (window as unknown as { shownLines: string[] }).shownLines);
+  expect(shown.filter((line) => line.includes("No alert") && line.includes("16:00"))).toEqual([]);
 });
