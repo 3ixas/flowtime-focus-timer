@@ -17,6 +17,20 @@ export interface AlertLine {
   working: boolean | null;
   /** Notifications were denied: "No alert on this device" links to the steps for turning them on. */
   denied: boolean;
+  /** The running Session's Alert the server hasn't confirmed: its Session and time, ms. */
+  unheld: { sessionId: string; at: number } | null;
+}
+
+/**
+ * No Alert is coming for what is on screen: none can reach this device, or
+ * this Focus's Check-in or this Break's end was never scheduled. Matched by
+ * Session and time, so a new mark never shows the last one's answer.
+ */
+function noAlert(state: TimerState, { working, unheld }: AlertLine): boolean {
+  if (working === false) return true;
+  if (!unheld || (state.kind !== "focus" && state.kind !== "break")) return false;
+  const at = state.kind === "focus" ? state.checkInAt : state.breakPlannedEnd;
+  return unheld.sessionId === state.session.id && unheld.at === at;
 }
 
 /**
@@ -26,7 +40,7 @@ export interface AlertLine {
  */
 export function glanceOf(
   state: TimerState,
-  { working }: AlertLine,
+  alerts: AlertLine,
 ): { aside?: string; line?: string; number?: string; size?: string } {
   switch (state.kind) {
     case "start":
@@ -35,7 +49,7 @@ export function glanceOf(
       const number = timerText(state.elapsedMs);
       const at = clockTime(state.checkInAt);
       return {
-        aside: working !== false
+        aside: !noAlert(state, alerts)
           ? `Since ${clockTime(state.focusStart)}`
           : `No alert · Check-in at ${at}`,
         number,
@@ -46,7 +60,7 @@ export function glanceOf(
       const number = countdownText(state.remainingMs);
       const end = clockTime(state.breakPlannedEnd);
       return {
-        aside: working !== false ? `Until ${end}` : `No alert · Break ends ${end}`,
+        aside: !noAlert(state, alerts) ? `Until ${end}` : `No alert · Break ends ${end}`,
         number,
         size: GLANCE_SIZES[number.length] ?? "glance-longest",
       };
@@ -183,7 +197,7 @@ export function Stage({
           />
           <LiveNumber text={timerText(state.elapsedMs)} />
           {/* Without a working Alert, no Check-in reaches this device but the one on screen. */}
-          {alerts.working !== false ? (
+          {!noAlert(state, alerts) ? (
             <p className="text-[17px] text-muted">
               Since {clockTime(state.focusStart)}
             </p>
@@ -243,7 +257,7 @@ export function Stage({
       return (
         <div className="flex flex-1 flex-col items-center justify-center gap-2.5 text-center">
           <LiveNumber text={countdownText(state.remainingMs)} />
-          {alerts.working !== false ? (
+          {!noAlert(state, alerts) ? (
             <p className="text-[17px] text-muted">
               Until {clockTime(state.breakPlannedEnd)}
             </p>

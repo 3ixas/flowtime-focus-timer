@@ -156,9 +156,20 @@ export function Alerts({
   const reachable = offer === null ? null : !!device?.on && !device.broken;
   // On and reachable, the running Session's own Alert may still not be
   // scheduled (started offline, refused, failing): the line says so too.
+  // Named by its Session and time, so the line never pairs one Alert's answer
+  // with another's time while the report catches up.
   const unheld = useUnheld(reachable ? device : null, sessions, checkInMinutes);
-  const working = reachable === null ? null : reachable && !unheld;
-  useEffect(() => reportAlerts({ working, denied }), [working, denied]);
+  const unheldSession = unheld?.sessionId ?? null;
+  const unheldAt = unheld ? Date.parse(unheld.at) : null;
+  useEffect(
+    () =>
+      reportAlerts({
+        working: reachable,
+        denied,
+        unheld: unheldSession !== null && unheldAt !== null ? { sessionId: unheldSession, at: unheldAt } : null,
+      }),
+    [reachable, denied, unheldSession, unheldAt],
+  );
 
   // The newest Alert that didn't reach this device, kept on the device until
   // said: on the start screen or Break ended, where it stays until the next
@@ -245,16 +256,18 @@ export function Alerts({
 export const UNHELD_MS = 5_000;
 
 /**
- * Whether the running Session's Alert (its Break-end Alert, or its Check-in)
+ * The running Session's Alert (its Break-end Alert, or its Check-in) if it
  * has gone UNHELD_MS without the server confirming it holds it. Looked at
  * again when that time is up and when the Alert's own time comes, after which
  * the answer stands for the rest of that Focus. A schedule that succeeds
  * later (back online, a retry) is read from the device, and the line returns.
  */
-function useUnheld(device: AlertsDevice | null, sessions: readonly Session[], checkInMinutes: number): boolean {
-  const [unheld, setUnheld] = useState(false);
-  // When this window first wanted the current Alert: a new Alert (a new
-  // Session, a new mark) is given its own time to be confirmed.
+function useUnheld(device: AlertsDevice | null, sessions: readonly Session[], checkInMinutes: number): PendingAlert | null {
+  // The answer, with the Alert it is about: a new Alert (a new Session, a new
+  // mark) never shows the last one's answer, even for one render.
+  const [unheld, setUnheld] = useState<{ key: string; value: boolean } | null>(null);
+  // When this window first wanted the current Alert: a new Alert is given its
+  // own time to be confirmed.
   const since = useRef<{ key: string; at: number } | null>(null);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -264,23 +277,29 @@ function useUnheld(device: AlertsDevice | null, sessions: readonly Session[], ch
       if (!alert) {
         // Its time has come, with the Focus still running (a Check-in passed
         // unanswered): the line stays as it was, so a Check-in never
-        // scheduled still says none came.
+        // scheduled still says none came, unless the server's confirmation
+        // arrived after all.
         const passed = device && heldAlert(sessions, checkInMinutes, device, -Infinity);
-        if (passed && since.current?.key === keyOf(passed.wanted)) return;
+        if (passed && since.current?.key === keyOf(passed.wanted)) {
+          if (passed.held) setUnheld({ key: since.current.key, value: false });
+          return;
+        }
         since.current = null;
-        return setUnheld(false);
+        return setUnheld(null);
       }
       const key = keyOf(alert.wanted);
       if (since.current?.key !== key) since.current = { key, at: now };
       const due = since.current.at + UNHELD_MS;
-      setUnheld(!alert.held && now >= due);
+      setUnheld({ key, value: !alert.held && now >= due });
       const next = Math.min(!alert.held && now < due ? due : Infinity, Date.parse(alert.wanted.at));
       timer = setTimeout(look, next - now);
     };
     look();
     return () => clearTimeout(timer);
   }, [device, sessions, checkInMinutes]);
-  return unheld;
+  // The Alert the running Session wants, whatever the time: no clock in render.
+  const current = device && heldAlert(sessions, checkInMinutes, device, -Infinity);
+  return unheld?.value && current && unheld.key === keyOf(current.wanted) ? current.wanted : null;
 }
 
 const keyOf = ({ sessionId, at }: PendingAlert) => `${sessionId} ${at}`;
