@@ -92,8 +92,10 @@ export function Timer() {
   const glance = ready && sheets ? sheets.glanceOf(shown, alerts) : {};
 
   const pressPrimary = () => {
-    const started = controller.press("primary", label === "start" ? { intention } : {});
-    if (started && label === "start") setIntention("");
+    // The Intention leaves its field only once a Focus has it, and only if
+    // nothing more was typed meanwhile.
+    const onStarted = () => setIntention((typed) => (typed === intention ? "" : typed));
+    controller.press("primary", label === "start" ? { intention, onStarted } : {});
   };
   const openHistory = () => {
     controller.holdTaps();

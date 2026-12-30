@@ -40,6 +40,11 @@ export const RETRY_MS = 1000;
 
 export type Slot = "primary" | "quiet";
 
+interface PressOptions {
+  intention?: string;
+  onStarted?: () => void;
+}
+
 export interface TimerSnapshot {
   ready: boolean;
   /** The local store couldn't be read yet; reads keep being retried. */
@@ -342,9 +347,11 @@ export class TimerController {
 
   /**
    * Taps the action slot or the quiet slot. On the start screen, `intention`
-   * is what was typed in its field. Returns whether the tap did anything.
+   * is what was typed in its field; `onStarted` runs once a Focus has started
+   * with it, and never if the tap gave way to one running on another device.
+   * Returns whether the tap was taken.
    */
-  press(slot: Slot, options: { intention?: string } = {}): boolean {
+  press(slot: Slot, options: PressOptions = {}): boolean {
     if (!this.tapsOpen()) return false;
     const action = actionsFor(this.snapshot.state)[slot];
     if (!action) return false;
@@ -470,7 +477,7 @@ export class TimerController {
     this.guardUntil = Math.max(this.guardUntil, this.monotonic() + TAP_GUARD_MS);
   }
 
-  private perform(action: Action, options: { intention?: string } = {}, at = this.now(), checked = false): boolean {
+  private perform(action: Action, options: PressOptions = {}, at = this.now(), checked = false): boolean {
     const check = this.beforeFocus;
     if (check && !checked && STARTS_FOCUS.has(action)) {
       // A Focus may be running on another device already: ask the server
@@ -490,7 +497,7 @@ export class TimerController {
       return true;
     }
     const writes = applyAction(action, this.sessions, this.settings, at, this.newId, {
-      ...options,
+      intention: options.intention,
       checkInFloor: this.checkInFloor(),
       startedOn: this.device,
     });
@@ -500,6 +507,7 @@ export class TimerController {
     if (action === "takeBreak") this.undoEnds = null;
     this.write(writes);
     this.refresh();
+    options.onStarted?.();
     return true;
   }
 

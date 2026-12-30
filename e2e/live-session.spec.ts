@@ -232,6 +232,38 @@ test("a window about to start a Focus finds the one already running, and shows i
   }
 });
 
+test("an Intention typed for a Focus that gives way to the one already running is kept for the next", async ({ browser }) => {
+  const { account, first, second } = await twoDevices(browser);
+  try {
+    const field = second.page.getByRole("textbox", { name: "Intention (optional)" });
+    account.deaf.add("second");
+    await tap(first.page, "Start Focus");
+    await expect.poll(() => account.running().length).toBe(1);
+    await field.fill("Draft the quarterly review");
+    await tap(second.page, "Start Focus");
+
+    // The other device's Focus shows, without the Intention: it wasn't typed for that one.
+    await expect(primary(second.page)).toHaveText("Take a break");
+    await expect(second.page.getByRole("button", { name: "Add an intention" })).toBeVisible();
+
+    await second.page.clock.fastForward("10:00");
+    await tap(second.page, "Take a break");
+    await tap(second.page, "End session", "quiet");
+    await expect(field).toHaveValue("Draft the quarterly review");
+
+    // Now it starts a Focus, and the field is empty after it.
+    await expect.poll(() => account.running().length).toBe(0);
+    await tap(second.page, "Start Focus");
+    await expect(second.page.getByRole("button", { name: "Draft the quarterly review" })).toBeVisible();
+    await second.page.clock.fastForward("10:00");
+    await tap(second.page, "Take a break");
+    await tap(second.page, "End session", "quiet");
+    await expect(field).toHaveValue("");
+  } finally {
+    await Promise.all([first.context.close(), second.context.close()]);
+  }
+});
+
 for (const keep of ["that", "this"] as const) {
   test(`two Focuses started offline end in one: the window that syncs second asks once, keep ${keep} one`, async ({ browser }) => {
     const { account, first, second } = await twoDevices(browser);
