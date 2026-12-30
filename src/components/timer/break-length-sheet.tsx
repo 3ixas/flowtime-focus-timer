@@ -30,7 +30,7 @@ export function BreakLengthSheet({
           className="sheet-pull -mx-6 -mt-2.5 px-6 pt-2.5"
           {...pullProps}
         >
-          <div aria-hidden="true" className="mx-auto mb-[18px] h-[5px] w-[38px] rounded-full bg-line" />
+          <div aria-hidden="true" className="sheet-grab mx-auto mb-[18px] h-[5px] w-[38px] rounded-full bg-line" />
           <h2 id="break-length-title" className="text-[22px] font-semibold tracking-[-0.01em]">
             Break length
           </h2>

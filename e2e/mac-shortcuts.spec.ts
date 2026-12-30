@@ -65,6 +65,21 @@ async function expectOpen(page: Page, sheet: ReturnType<Page["getByRole"]>) {
   await settle(page);
 }
 
+/**
+ * Waits for a menu command to start a Focus. It starts once IndexedDB has
+ * answered, in real time, which can be after the clock last ran; the label
+ * then changes on a timer, so the clock runs while this waits.
+ */
+async function expectFocusStarted(page: Page) {
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(100);
+      return primary(page).textContent();
+    })
+    .toBe("Take a break");
+  await settle(page);
+}
+
 async function expectNoAxeViolations(page: Page, state: string, scope = (axe: AxeBuilder) => axe) {
   // axe schedules its own work on timers, so let the clock run.
   await page.clock.resume();
@@ -239,7 +254,7 @@ test.describe("single-key shortcuts", () => {
 test.describe("menu commands", () => {
   test("Start Focus and End Focus act once and leave the address", async ({ page }) => {
     await openAt(page, "/?action=start-focus");
-    await expect(primary(page)).toHaveText("Take a break");
+    await expectFocusStarted(page);
     expect(new URL(page.url()).search).toBe("");
     await page.clock.runFor(20 * MINUTE);
 
@@ -267,7 +282,7 @@ test.describe("menu commands", () => {
     await key(page, "Space");
     await expect(primary(page)).toHaveText("Back to Focus");
     await go(page, "/?action=start-focus");
-    await expect(primary(page)).toHaveText("Take a break");
+    await expectFocusStarted(page);
   });
 });
 

@@ -1329,15 +1329,18 @@ describe("a Focus already running on another device (#45)", () => {
     const check = vi.fn(() => new Promise<void>((resolve) => (answer = resolve)));
     controller.setBeforeFocus(check);
 
-    expect(controller.press("primary")).toBe(true);
+    const onStarted = vi.fn();
+    expect(controller.press("primary", { onStarted })).toBe(true);
     expect(check).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(800);
     // Waiting on the server: nothing starts, and no tap is taken.
     expect(controller.getSnapshot().state.kind).toBe("start");
     expect(controller.tapsOpen()).toBe(false);
     expect(controller.press("primary")).toBe(false);
+    expect(onStarted).not.toHaveBeenCalled();
     answer();
     await settle(controller);
+    expect(onStarted).toHaveBeenCalledTimes(1);
     const { state } = controller.getSnapshot();
     expect(state.kind).toBe("focus");
     if (state.kind !== "focus") return;
@@ -1351,8 +1354,11 @@ describe("a Focus already running on another device (#45)", () => {
     const { controller, state } = open(store);
     await settle(controller);
     controller.setBeforeFocus(() => arrives(store, T0 - 20 * MINUTE));
-    controller.press("primary", { intention: "Draft" });
+    const onStarted = vi.fn();
+    controller.press("primary", { intention: "Draft", onStarted });
     await settle(controller);
+    // The Intention went nowhere, so its field keeps it.
+    expect(onStarted).not.toHaveBeenCalled();
     const now = state();
     expect(now.kind).toBe("focus");
     if (now.kind === "focus") expect(now.session.id).toBe("from-the-mac");

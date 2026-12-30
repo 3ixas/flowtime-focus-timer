@@ -126,6 +126,12 @@ test("chooses the Break length from four presets with examples, and keeps the ch
   await expect(onScreen(page).getByText("10 min", { exact: true })).toBeVisible();
 });
 
+test("shows the Break length sheet's grab handle on the iPhone, and not on the Mac", async ({ page, isMobile }) => {
+  await openAt(page, T0);
+  await openSheet(page);
+  await expect(sheet(page).locator(".sheet-pull > [aria-hidden]")).toBeVisible({ visible: isMobile });
+});
+
 test("closes the Break length sheet with a tap on the scrim or Escape", async ({ page }) => {
   await openAt(page, T0);
   await openSheet(page);
